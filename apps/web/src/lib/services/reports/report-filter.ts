@@ -21,7 +21,7 @@ import {
 } from "@/lib/contracts/report-filters";
 import { flexBucketsByCategory } from "@/lib/planning/forecast-month-engine";
 import { requireForecastMode } from "../budget-mode-guard";
-import { loadForecastStructure } from "../forecast-planning-service";
+import { loadForecastStructure } from "../forecast-structure";
 import {
 	type EffectiveLedgerLineItem,
 	type LedgerReadDb,

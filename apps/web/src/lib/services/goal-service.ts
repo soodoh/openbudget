@@ -8,21 +8,32 @@ import {
 } from "@/lib/contracts/common";
 import {
 	type AccountAllocationSummary,
-	type CreateSaveUpGoalInput,
+	type CreateGoalInput,
+	createPayDownGoalInput,
 	createSaveUpGoalInput,
+	type DoubleCountConflict,
 	fundedGoalRefusal,
 	fundingAccountRefusal,
 	type GoalAllocationSlice,
 	type GoalDto,
 	type GoalFundAllocationDto,
+	type GoalLiabilityDto,
 	type GoalListResponse,
+	isTrackedByGoal,
+	liabilityGoalRefusal,
 	type ReorderGoalsInput,
+	type ResolveDoubleCountInput,
 	reorderGoalsInput,
+	resolveDoubleCountInput,
 	type SetFundAllocationInput,
+	type SetLiabilityTrackingInput,
 	setFundAllocationInput,
+	setLiabilityTrackingInput,
 	type UpdateGoalInput,
-	updateGoalInput,
+	updatePayDownGoalInput,
+	updateSaveUpGoalInput,
 } from "@/lib/contracts/goals";
+import type { AccountSummary } from "@/lib/contracts/ledger";
 import { generateId } from "@/lib/id";
 import type { FxRateRefresher } from "@/lib/market-data/fx-rate-service";
 import { createFxRateService } from "@/lib/market-data/fx-runtime";
@@ -33,6 +44,10 @@ import {
 	trimAllocationsToFit,
 } from "@/lib/planning/goal-allocation";
 import { computeSaveUpProjection } from "@/lib/planning/goal-projection";
+import {
+	combinedMinimumPayment,
+	computePayDownProjection,
+} from "@/lib/planning/pay-down-projection";
 import { AccountService, requireAccount } from "./account-service";
 import { requireModeAllows } from "./budget-mode-guard";
 import {
@@ -40,6 +55,17 @@ import {
 	type GoalLinkTotals,
 	loadGoalLinkTotals,
 } from "./goal-links";
+import { type LoanTermsProvider, loadLoanTerms } from "./liability-terms";
+import {
+	findDoubleCountConflicts,
+	isActiveGoal,
+	type LiabilityContext,
+	liabilityAccounts,
+	loadGoalLiabilities,
+	replaceGoalLiabilities,
+	requireValidPlan,
+	setLiabilityTrackingPath,
+} from "./pay-down-goals";
 import {
 	type DbExecutor,
 	type LedgerDb,
@@ -55,6 +81,11 @@ type GoalRow = typeof goal.$inferSelect;
 interface GoalFunding {
 	accountAllocations: AccountAllocationSummary[];
 	allocationsByGoal: ReadonlyMap<string, GoalFundAllocationDto[]>;
+}
+
+interface GoalDebts {
+	liabilitiesByGoal: ReadonlyMap<string, GoalLiabilityDto[]>;
+	conflicts: readonly DoubleCountConflict[];
 }
 
 /**
@@ -108,7 +139,7 @@ export function sumActiveGoalMonthlyPlanned(
  */
 function loadGoalFunding(
 	db: DbExecutor,
-	accounts: AccountService,
+	accounts: readonly AccountSummary[],
 	budgetId: string,
 	goalRows: GoalRow[],
 ): GoalFunding {
@@ -125,7 +156,6 @@ function loadGoalFunding(
 		.all();
 	const allocationsByGoal = new Map<string, GoalFundAllocationDto[]>();
 	const accountAllocations = accounts
-		.list(budgetId)
 		.filter((account) => fundingAccountRefusal(account) === null)
 		.map((account) => {
 			const slices: GoalAllocationSlice[] = [];
@@ -166,21 +196,41 @@ function toGoalDto(
 	row: GoalRow,
 	currentMonth: Month,
 	{ accountAllocations, allocationsByGoal }: GoalFunding,
+	{ liabilitiesByGoal, conflicts }: GoalDebts,
 	linked: GoalLinkTotals | undefined,
 ): GoalDto {
-	const allocations = allocationsByGoal.get(row.id) ?? [];
-	return {
+	const base = {
 		id: row.id,
 		budgetId: row.budgetId,
-		kind: row.kind,
 		name: row.name,
-		targetAmount: row.targetAmount,
-		targetDate: row.targetDate,
 		monthlyPlanned: row.monthlyPlanned,
-		expectedAnnualGrowthBps: row.expectedAnnualGrowthBps,
 		sortOrder: row.sortOrder,
 		isCompleted: row.isCompleted,
 		isArchived: row.isArchived,
+		createdAt: row.createdAt.toISOString(),
+		updatedAt: row.updatedAt.toISOString(),
+	};
+	if (row.kind === "pay_down") {
+		const liabilities = liabilitiesByGoal.get(row.id) ?? [];
+		return {
+			...base,
+			kind: row.kind,
+			liabilities,
+			hasDoubleCountConflict: conflicts.some(({ goalId }) => goalId === row.id),
+			projection: computePayDownProjection({
+				debts: liabilities.filter(isTrackedByGoal),
+				monthlyPlanned: row.monthlyPlanned,
+				currentMonth,
+			}),
+		};
+	}
+	const allocations = allocationsByGoal.get(row.id) ?? [];
+	return {
+		...base,
+		kind: row.kind,
+		targetAmount: row.targetAmount,
+		targetDate: row.targetDate,
+		expectedAnnualGrowthBps: row.expectedAnnualGrowthBps,
 		allocations,
 		hasOverAllocatedAccount: accountAllocations.some(
 			({ overAllocated, slices }) =>
@@ -197,8 +247,6 @@ function toGoalDto(
 			contributionsLinked: linked?.contributionsLinked,
 			spendFromGoal: linked?.spendFromGoal,
 		}),
-		createdAt: row.createdAt.toISOString(),
-		updatedAt: row.updatedAt.toISOString(),
 	};
 }
 
@@ -246,12 +294,14 @@ function applyRequestedGoalOrder(
 }
 
 /**
- * Forecast Mode **Goal** service: CRUD, archive, complete, reorder and
- * **Fund Allocations** for **Save Up** **Goals**, strictly gated to
- * **Forecast Mode** per ADR-0005. Transactions are linked to Goals through
- * `TransactionService` (see `goal-links.ts`); reads here total those links. `list` and `get` value accounts from cached
- * FX rates; `loadAll` and `load` are the reads for an API response, which cache
- * today's rates first (as in `AccountService`).
+ * Forecast Mode **Goal** service: CRUD, archive, complete and reorder, **Fund
+ * Allocations** for **Save Up** **Goals**, and liability tracking with the
+ * **Double-Count Guard** for **Pay Down** **Goals** (see `pay-down-goals.ts`),
+ * strictly gated to **Forecast Mode** per ADR-0005. Transactions are linked to
+ * Goals through `TransactionService` (see `goal-links.ts`); reads here total
+ * those links. `list` and `get` value accounts from cached FX rates; `loadAll`
+ * and `load` are the reads for an API response, which cache today's rates first
+ * (as in `AccountService`).
  */
 export class GoalService {
 	private readonly accounts: AccountService;
@@ -259,12 +309,40 @@ export class GoalService {
 	constructor(
 		private readonly db: LedgerDb,
 		private readonly fxRates: FxRateRefresher = createFxRateService(db),
+		private readonly loanTerms: LoanTermsProvider = loadLoanTerms,
 	) {
 		this.accounts = new AccountService(db);
 	}
 
 	private scope(budgetId: string, goalId: string) {
 		return and(eq(goal.budgetId, budgetId), eq(goal.id, goalId));
+	}
+
+	private requireGoal(
+		db: DbExecutor,
+		budgetId: string,
+		goalId: string,
+	): GoalRow {
+		const row = db
+			.select()
+			.from(goal)
+			.where(this.scope(budgetId, goalId))
+			.get();
+		if (!row) throw new ServiceError(404, "Goal not found");
+		return row;
+	}
+
+	private liabilityContext(
+		db: DbExecutor,
+		budgetId: string,
+		month: Month,
+	): LiabilityContext {
+		return {
+			budgetId,
+			month,
+			accounts: this.accounts.list(budgetId),
+			loanTerms: this.loanTerms(db, budgetId),
+		};
 	}
 
 	private loadGoalList(
@@ -279,22 +357,37 @@ export class GoalService {
 			.where(eq(goal.budgetId, budgetId))
 			.orderBy(asc(goal.sortOrder), asc(goal.createdAt), asc(goal.id))
 			.all();
-		const funding = loadGoalFunding(db, this.accounts, budgetId, rows);
+		const context = this.liabilityContext(db, budgetId, currentMonth);
+		const funding = loadGoalFunding(db, context.accounts, budgetId, rows);
+		const liabilitiesByGoal = loadGoalLiabilities(db, context);
+		const conflicts = findDoubleCountConflicts(
+			db,
+			context,
+			rows,
+			liabilitiesByGoal,
+		);
 		const linkTotals = loadGoalLinkTotals(db, budgetId);
 		const goals = rows
 			.filter((row) => includeArchived || !row.isArchived)
 			.map((row) =>
-				toGoalDto(row, currentMonth, funding, linkTotals.get(row.id)),
+				toGoalDto(
+					row,
+					currentMonth,
+					funding,
+					{ liabilitiesByGoal, conflicts },
+					linkTotals.get(row.id),
+				),
 			);
 		const totalPlannedGoals = rows.reduce(
-			(sum, row) =>
-				!row.isArchived && !row.isCompleted ? sum + row.monthlyPlanned : sum,
+			(sum, row) => (isActiveGoal(row) ? sum + row.monthlyPlanned : sum),
 			0,
 		);
 		return {
 			goals,
 			totalPlannedGoals,
 			accountAllocations: funding.accountAllocations,
+			liabilityAccounts: liabilityAccounts(context),
+			doubleCountConflicts: conflicts,
 		};
 	}
 
@@ -358,7 +451,7 @@ export class GoalService {
 
 	create(
 		budgetId: string,
-		rawInput: CreateSaveUpGoalInput,
+		rawInput: CreateGoalInput,
 		actorRole: BudgetRole,
 		now = new Date(),
 	): GoalDto {
@@ -366,7 +459,7 @@ export class GoalService {
 			const { timezone } = requireForecastGoals(tx, budgetId, {
 				writeAs: actorRole,
 			});
-			const input = ledgerInput(createSaveUpGoalInput, rawInput);
+			const currentMonth = currentBudgetMonth(timezone, now);
 			const last = tx
 				.select({ sortOrder: goal.sortOrder })
 				.from(goal)
@@ -374,20 +467,34 @@ export class GoalService {
 				.orderBy(desc(goal.sortOrder))
 				.get();
 			const id = generateId();
-			tx.insert(goal)
-				.values({
-					id,
-					budgetId,
-					kind: input.kind,
-					name: input.name,
-					targetAmount: input.targetAmount,
-					targetDate: input.targetDate ?? null,
-					monthlyPlanned: input.monthlyPlanned,
-					expectedAnnualGrowthBps: input.expectedAnnualGrowthBps ?? null,
-					sortOrder: (last?.sortOrder ?? -1) + 1,
-				})
-				.run();
-			return this.loadGoal(tx, budgetId, id, currentBudgetMonth(timezone, now));
+			const row = { id, budgetId, sortOrder: (last?.sortOrder ?? -1) + 1 };
+			if (rawInput?.kind === "pay_down") {
+				const { liabilities, ...input } = ledgerInput(
+					createPayDownGoalInput,
+					rawInput,
+				);
+				const context = this.liabilityContext(tx, budgetId, currentMonth);
+				tx.insert(goal)
+					.values({ ...row, ...input, targetAmount: 0 })
+					.run();
+				replaceGoalLiabilities(tx, context, id, liabilities);
+				if (input.monthlyPlanned === undefined) {
+					const monthlyPlanned = combinedMinimumPayment(
+						loadGoalLiabilities(tx, context).get(id) ?? [],
+					);
+					tx.update(goal)
+						.set({ monthlyPlanned })
+						.where(this.scope(budgetId, id))
+						.run();
+				}
+				requireValidPlan(tx, context, id);
+			} else {
+				const input = ledgerInput(createSaveUpGoalInput, rawInput);
+				tx.insert(goal)
+					.values({ ...row, ...input })
+					.run();
+			}
+			return this.loadGoal(tx, budgetId, id, currentMonth);
 		});
 	}
 
@@ -402,41 +509,132 @@ export class GoalService {
 			const { timezone } = requireForecastGoals(tx, budgetId, {
 				writeAs: actorRole,
 			});
-			const input = ledgerInput(updateGoalInput, rawInput);
-			const updated = tx
-				.update(goal)
-				.set({
-					...(input.name !== undefined && { name: input.name }),
-					...(input.targetAmount !== undefined && {
-						targetAmount: input.targetAmount,
-					}),
-					...(input.targetDate !== undefined && {
-						targetDate: input.targetDate,
-					}),
-					...(input.monthlyPlanned !== undefined && {
-						monthlyPlanned: input.monthlyPlanned,
-					}),
-					...(input.expectedAnnualGrowthBps !== undefined && {
-						expectedAnnualGrowthBps: input.expectedAnnualGrowthBps,
-					}),
-					...(input.isCompleted !== undefined && {
-						isCompleted: input.isCompleted,
-					}),
-					...(input.isArchived !== undefined && {
-						isArchived: input.isArchived,
-					}),
-				})
-				.where(this.scope(budgetId, goalId))
-				.returning({ id: goal.id })
-				.get();
-			if (!updated) throw new ServiceError(404, "Goal not found");
-			return this.loadGoal(
-				tx,
-				budgetId,
-				goalId,
-				currentBudgetMonth(timezone, now),
-			);
+			const currentMonth = currentBudgetMonth(timezone, now);
+			const { kind } = this.requireGoal(tx, budgetId, goalId);
+			if (kind === "pay_down") {
+				const { liabilities, ...fields } = ledgerInput(
+					updatePayDownGoalInput,
+					rawInput,
+				);
+				const context = this.liabilityContext(tx, budgetId, currentMonth);
+				tx.update(goal)
+					.set({ ...fields, updatedAt: new Date() })
+					.where(this.scope(budgetId, goalId))
+					.run();
+				if (liabilities) {
+					replaceGoalLiabilities(tx, context, goalId, liabilities);
+				}
+				// A minimum can rise outside the Goal, which mustn't block a rename.
+				const { name: _name, ...planFields } = fields;
+				if (liabilities || Object.keys(planFields).length > 0) {
+					requireValidPlan(tx, context, goalId);
+				}
+			} else {
+				tx.update(goal)
+					.set(ledgerInput(updateSaveUpGoalInput, rawInput))
+					.where(this.scope(budgetId, goalId))
+					.run();
+			}
+			return this.loadGoal(tx, budgetId, goalId, currentMonth);
 		});
+	}
+
+	/**
+	 * Moves one linked liability between **Pay Down** **Goal**, expense
+	 * **Category** and unplanned. The Goal's `monthlyPlanned` and any overlapping
+	 * Category's **Planned** change in the same transaction, so the payment is
+	 * never counted twice.
+	 */
+	setLiabilityTracking(
+		budgetId: string,
+		goalId: string,
+		accountId: string,
+		rawInput: SetLiabilityTrackingInput,
+		actorRole: BudgetRole,
+		now = new Date(),
+	): GoalListResponse {
+		return this.changeLiabilityTracking(
+			budgetId,
+			goalId,
+			accountId,
+			actorRole,
+			now,
+			() => ledgerInput(setLiabilityTrackingInput, rawInput),
+		);
+	}
+
+	/**
+	 * Resolves a **Double-Count Guard** conflict in one transaction: the Goal
+	 * keeps the liability and the Category's Planned goes to 0 from the current
+	 * month onward, or the Category keeps it and the Goal lets it go. 409 when
+	 * the liability isn't double-counted (any more).
+	 */
+	resolveDoubleCount(
+		budgetId: string,
+		goalId: string,
+		accountId: string,
+		rawInput: ResolveDoubleCountInput,
+		actorRole: BudgetRole,
+		now = new Date(),
+	): GoalListResponse {
+		return this.changeLiabilityTracking(
+			budgetId,
+			goalId,
+			accountId,
+			actorRole,
+			now,
+			(before) => {
+				const { resolution } = ledgerInput(resolveDoubleCountInput, rawInput);
+				if (
+					!before().doubleCountConflicts.some(
+						(conflict) =>
+							conflict.goalId === goalId && conflict.accountId === accountId,
+					)
+				) {
+					throw new ServiceError(
+						409,
+						"This liability is no longer counted twice; refresh to see how it is tracked",
+					);
+				}
+				return {
+					trackingPath:
+						resolution === "use_pay_down_goal"
+							? "pay_down_goal"
+							: "expense_category",
+				};
+			},
+		);
+	}
+
+	private changeLiabilityTracking(
+		budgetId: string,
+		goalId: string,
+		accountId: string,
+		actorRole: BudgetRole,
+		now: Date,
+		decide: (before: () => GoalListResponse) => SetLiabilityTrackingInput,
+	): GoalListResponse {
+		return this.db.transaction(
+			(tx) => {
+				const { timezone } = requireForecastGoals(tx, budgetId, {
+					writeAs: actorRole,
+				});
+				const currentMonth = currentBudgetMonth(timezone, now);
+				const goalRow = this.requireGoal(tx, budgetId, goalId);
+				const refusal = liabilityGoalRefusal(goalRow.kind);
+				if (refusal) throw new ServiceError(422, refusal);
+				const list = () => this.loadGoalList(tx, budgetId, currentMonth);
+				setLiabilityTrackingPath(
+					tx,
+					this.liabilityContext(tx, budgetId, currentMonth),
+					goalRow,
+					accountId,
+					decide(list),
+				);
+				return list();
+			},
+			{ behavior: "immediate" },
+		);
 	}
 
 	reorder(
@@ -489,13 +687,8 @@ export class GoalService {
 					writeAs: actorRole,
 				});
 				const input = ledgerInput(setFundAllocationInput, rawInput);
-				const goalRow = tx
-					.select({ kind: goal.kind })
-					.from(goal)
-					.where(this.scope(budgetId, goalId))
-					.get();
-				if (!goalRow) throw new ServiceError(404, "Goal not found");
-				const goalRefusal = fundedGoalRefusal(goalRow.kind);
+				const { kind } = this.requireGoal(tx, budgetId, goalId);
+				const goalRefusal = fundedGoalRefusal(kind);
 				if (goalRefusal) throw new ServiceError(422, goalRefusal);
 				requireFundingAccount(tx, budgetId, accountId);
 
@@ -581,14 +774,9 @@ export class GoalService {
 	): { deleted: true } {
 		return this.db.transaction((tx) => {
 			requireForecastGoals(tx, budgetId, { writeAs: actorRole });
-			const found = tx
-				.select({ id: goal.id, name: goal.name })
-				.from(goal)
-				.where(this.scope(budgetId, goalId))
-				.get();
-			if (!found) throw new ServiceError(404, "Goal not found");
+			const { id, name } = this.requireGoal(tx, budgetId, goalId);
 			clearGoalLinks(tx, goalId);
-			transitionRulesNamingDeletedRows(tx, budgetId, "goal", [found]);
+			transitionRulesNamingDeletedRows(tx, budgetId, "goal", [{ id, name }]);
 			tx.delete(goal).where(this.scope(budgetId, goalId)).run();
 			return { deleted: true };
 		});

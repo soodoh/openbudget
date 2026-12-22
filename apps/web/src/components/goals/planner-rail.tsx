@@ -5,27 +5,37 @@ import {
 	ArrowDown,
 	ArrowUp,
 	CheckCircle2,
+	Landmark,
 	Pencil,
 	Plus,
+	ShieldAlert,
 	Target,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import type { GoalKind } from "@/lib/contracts/common";
 import type { GoalDto } from "@/lib/contracts/goals";
 import { useFormatAmount } from "@/lib/hide-amounts";
 import { cn } from "@/lib/utils";
+import { payoffLabel } from "./payoff-label";
 
 /**
  * Discriminated selection for the Variant C Master-Detail Planner Rail.
- * Downstream specs extend this with `sectionId: "pay-down"` (T4) and
- * `sectionId: "loan-planner"` (#51) without changing Save Up rail logic.
+ * The Loan Planner (#51) extends it with `LOAN_PLANNER_SECTION_ID` without
+ * changing the Goal rows.
  */
 export type PlannerSelection =
-	| { kind: "save_up"; id: string }
+	| { kind: GoalKind; id: string }
 	| { kind: "custom"; sectionId: string; id: string };
 
-/** Extension seam for additional rail sections (Pay Down Goals, Loan Planner). */
+/**
+ * The Loan Planner's rail section (#51), whose item IDs are account IDs. While
+ * a page has it, Pay Down Goals open their liabilities there.
+ */
+export const LOAN_PLANNER_SECTION_ID = "loan-planner";
+
+/** Extension seam for additional rail sections (Loan Planner). */
 export interface PlannerRailSection {
 	id: string;
 	title: string;
@@ -53,7 +63,7 @@ export function PlannerRail({
 	currency: string;
 	readOnly: boolean;
 	amountLocked: boolean;
-	onCreateGoal: () => void;
+	onCreateGoal: (kind: GoalKind) => void;
 	onEditGoal: (goal: GoalDto) => void;
 	onToggleArchive: (goal: GoalDto) => void;
 	onReorderGoals: (goalIds: string[]) => void;
@@ -64,13 +74,16 @@ export function PlannerRail({
 	const formatAmount = useFormatAmount();
 
 	const activeGoals = goals.filter((g) => !g.isArchived && !g.isCompleted);
+	const saveUpGoals = activeGoals.filter(({ kind }) => kind === "save_up");
+	const payDownGoals = activeGoals.filter(({ kind }) => kind === "pay_down");
 	const completedGoals = goals.filter((g) => !g.isArchived && g.isCompleted);
 	const archivedGoals = goals.filter((g) => g.isArchived);
 
-	function moveActiveGoal(index: number, delta: -1 | 1) {
+	/** Moves a Goal within its section; the other kind keeps its own order. */
+	function moveGoal(section: GoalDto[], index: number, delta: -1 | 1) {
 		const targetIndex = index + delta;
-		if (targetIndex < 0 || targetIndex >= activeGoals.length) return;
-		const reordered = [...activeGoals];
+		if (targetIndex < 0 || targetIndex >= section.length) return;
+		const reordered = [...section];
 		const [moved] = reordered.splice(index, 1);
 		reordered.splice(targetIndex, 0, moved);
 		onReorderGoals(reordered.map((g) => g.id));
@@ -78,9 +91,14 @@ export function PlannerRail({
 
 	function renderGoalRow(
 		goal: GoalDto,
-		reorderControls?: { index: number; total: number },
+		reorderControls?: { index: number; section: GoalDto[] },
 	) {
-		const isSelected = selected?.kind === "save_up" && selected.id === goal.id;
+		const isSelected = selected?.kind === goal.kind && selected.id === goal.id;
+		const needsAttention =
+			goal.kind === "save_up"
+				? goal.projection.status === "at_risk"
+				: goal.hasDoubleCountConflict || goal.projection.payoffMonths === null;
+		const monthlyPlanned = `${formatAmount(goal.monthlyPlanned, currency)}/mo`;
 		return (
 			<div
 				key={goal.id}
@@ -93,7 +111,7 @@ export function PlannerRail({
 			>
 				<button
 					type="button"
-					onClick={() => onSelect({ kind: "save_up", id: goal.id })}
+					onClick={() => onSelect({ kind: goal.kind, id: goal.id })}
 					aria-current={isSelected ? "true" : undefined}
 					className="flex min-w-0 flex-1 items-center justify-between gap-2 px-2.5 py-2 text-left"
 				>
@@ -107,7 +125,7 @@ export function PlannerRail({
 										? "bg-muted-foreground/50"
 										: goal.isCompleted
 											? "bg-emerald-500"
-											: goal.projection.status === "at_risk"
+											: needsAttention
 												? "bg-amber-500"
 												: "bg-emerald-500",
 							)}
@@ -121,7 +139,18 @@ export function PlannerRail({
 										aria-label="Completed"
 									/>
 								)}
-								{goal.hasOverAllocatedAccount && (
+								{goal.kind === "pay_down" && goal.hasDoubleCountConflict && (
+									<ShieldAlert
+										className={cn(
+											"size-3 shrink-0",
+											isSelected
+												? "text-amber-400 dark:text-amber-600"
+												: "text-amber-600 dark:text-amber-400",
+										)}
+										aria-label="Double-counted"
+									/>
+								)}
+								{goal.kind === "save_up" && goal.hasOverAllocatedAccount && (
 									<AlertTriangle
 										className={cn(
 											"size-3 shrink-0",
@@ -141,18 +170,21 @@ export function PlannerRail({
 										: "text-muted-foreground",
 								)}
 							>
-								{goal.projection.progressPct}% ·{" "}
-								{formatAmount(goal.monthlyPlanned, currency)}/mo
+								{goal.kind === "save_up"
+									? `${goal.projection.progressPct}% · ${monthlyPlanned}`
+									: payoffLabel(goal, goal.projection)}
 							</div>
 						</div>
 					</div>
 					<span className="shrink-0 text-xs font-semibold tabular-nums">
-						{formatAmount(goal.projection.netFunded, currency)}
+						{goal.kind === "save_up"
+							? formatAmount(goal.projection.netFunded, currency)
+							: monthlyPlanned}
 					</span>
 				</button>
 
 				<div className="flex shrink-0 items-center gap-0.5 pr-1">
-					{reorderControls && reorderControls.total > 1 && (
+					{reorderControls && reorderControls.section.length > 1 && (
 						<>
 							<Button
 								type="button"
@@ -160,7 +192,9 @@ export function PlannerRail({
 								variant="ghost"
 								disabled={readOnly || reorderControls.index === 0}
 								aria-label={`Move ${goal.name} up`}
-								onClick={() => moveActiveGoal(reorderControls.index, -1)}
+								onClick={() =>
+									moveGoal(reorderControls.section, reorderControls.index, -1)
+								}
 								className={cn(
 									"size-6",
 									isSelected &&
@@ -175,10 +209,12 @@ export function PlannerRail({
 								variant="ghost"
 								disabled={
 									readOnly ||
-									reorderControls.index === reorderControls.total - 1
+									reorderControls.index === reorderControls.section.length - 1
 								}
 								aria-label={`Move ${goal.name} down`}
-								onClick={() => moveActiveGoal(reorderControls.index, 1)}
+								onClick={() =>
+									moveGoal(reorderControls.section, reorderControls.index, 1)
+								}
 								className={cn(
 									"size-6",
 									isSelected &&
@@ -248,7 +284,7 @@ export function PlannerRail({
 								size="sm"
 								variant="outline"
 								disabled={amountLocked}
-								onClick={onCreateGoal}
+								onClick={() => onCreateGoal("save_up")}
 								className="h-7 gap-1 px-2 text-xs"
 							>
 								<Plus className="size-3.5" aria-hidden="true" />
@@ -256,17 +292,46 @@ export function PlannerRail({
 							</Button>
 						</div>
 
-						{activeGoals.length === 0 ? (
+						{saveUpGoals.length === 0 ? (
 							<p className="px-1.5 py-2 text-xs text-muted-foreground">
 								No active Save Up Goals yet.
 							</p>
 						) : (
 							<div className="space-y-1">
-								{activeGoals.map((goal, idx) =>
-									renderGoalRow(goal, {
-										index: idx,
-										total: activeGoals.length,
-									}),
+								{saveUpGoals.map((goal, index) =>
+									renderGoalRow(goal, { index, section: saveUpGoals }),
+								)}
+							</div>
+						)}
+					</div>
+
+					{/* Pay Down Goals section */}
+					<div className="p-2.5">
+						<div className="mb-2 flex items-center justify-between gap-2 px-1.5">
+							<div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+								<Landmark className="size-3.5" aria-hidden="true" />
+								<span>Pay Down Goals</span>
+							</div>
+							<Button
+								type="button"
+								size="sm"
+								variant="outline"
+								disabled={amountLocked}
+								onClick={() => onCreateGoal("pay_down")}
+								className="h-7 gap-1 px-2 text-xs"
+							>
+								<Plus className="size-3.5" aria-hidden="true" />
+								New Pay Down Goal
+							</Button>
+						</div>
+						{payDownGoals.length === 0 ? (
+							<p className="px-1.5 py-2 text-xs text-muted-foreground">
+								No active Pay Down Goals yet.
+							</p>
+						) : (
+							<div className="space-y-1">
+								{payDownGoals.map((goal, index) =>
+									renderGoalRow(goal, { index, section: payDownGoals }),
 								)}
 							</div>
 						)}
@@ -302,7 +367,7 @@ export function PlannerRail({
 						</div>
 					)}
 
-					{/* Extension seam for Pay Down Goals (T4) & Loan Planner (#51) */}
+					{/* Extension seam for the Loan Planner (#51) */}
 					{extraSections.map((section) => (
 						<div key={section.id} className="p-2.5">
 							<div className="mb-1.5 flex items-center justify-between px-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
