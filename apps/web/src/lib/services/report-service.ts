@@ -12,6 +12,7 @@ import type {
 	NetWorthReport,
 	SpendingBreakdownReport,
 } from "@/lib/contracts/planning";
+import type { ReportDrillDown } from "@/lib/contracts/report-drill-down";
 import {
 	NO_REPORT_FILTERS,
 	type ReportFilters,
@@ -28,6 +29,10 @@ import type { FxRateRefresher } from "@/lib/market-data/fx-rate-service";
 import { createFxRateService } from "@/lib/market-data/fx-runtime";
 import { getTodayInTimezone } from "@/lib/planning/occurrences";
 import { requireBudget, ServiceError } from "./payee-service";
+import {
+	computeDrillDown,
+	type ReportDrillDownQuery,
+} from "./reports/drill-down";
 import { computeIncomeExpense } from "./reports/income-expense";
 import { computeNetWorth } from "./reports/net-worth";
 import { loadReportFilter } from "./reports/report-filter";
@@ -84,6 +89,30 @@ export class ReportService {
 		const range = this.resolveRange(budgetId, period);
 		const filter = loadReportFilter(this.db, budgetId, filters);
 		return computeIncomeExpense(this.db, budgetId, range, filter);
+	}
+
+	/** The ledger lines behind one figure of a report with this period and filters. */
+	getDrillDown(
+		budgetId: string,
+		period: ReportPeriod,
+		filters: ReportFilters,
+		query: ReportDrillDownQuery,
+	): ReportDrillDown {
+		const range = this.resolveRange(budgetId, period);
+		const filter = loadReportFilter(this.db, budgetId, filters);
+		const targetFilter = loadReportFilter(
+			this.db,
+			budgetId,
+			query.target.filters,
+		);
+		return computeDrillDown(
+			this.db,
+			budgetId,
+			range,
+			filter,
+			targetFilter,
+			query,
+		);
 	}
 
 	/** Net worth by month, after caching today's FX rates for foreign Holdings. */

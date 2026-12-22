@@ -1,24 +1,13 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import {
-	createMemoryHistory,
-	createRootRoute,
-	createRouter,
-	Outlet,
-	RouterProvider,
-} from "@tanstack/react-router";
 import { afterEach, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import { render } from "vitest-browser-react";
 import {
 	ANA,
 	BEN,
 	renderReports,
+	renderReportsPage,
 	stubReports,
 } from "@/__tests__/components/reports/reports-harness";
-import { TooltipProvider } from "@/components/ui/tooltip";
 import type { BudgetRole } from "@/lib/contracts/common";
-import { HideAmountsProvider } from "@/lib/hide-amounts";
-import { Route as ReportsRoute } from "@/routes/_authenticated/budgets/$budgetId/reports";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -382,54 +371,8 @@ it("reports a filter list that fails to load", async () => {
 it.each<BudgetRole>(["viewer", "editor"])(
 	"lets a member with the %s role use the filters",
 	async (role) => {
-		const { requests, urls } = stubReports();
-		vi.stubGlobal(
-			"fetch",
-			vi.fn(async (url: string) =>
-				url === "/api/budgets"
-					? Response.json([
-							{
-								id: "report-budget",
-								name: "Home",
-								currency: "USD",
-								mode: "zero_based",
-								timezone: "America/Los_Angeles",
-								role,
-							},
-						])
-					: requests(url),
-			),
-		);
-		const client = new QueryClient({
-			defaultOptions: { queries: { retry: false } },
-		});
-		const root = createRootRoute({
-			component: () => (
-				<QueryClientProvider client={client}>
-					<TooltipProvider>
-						<HideAmountsProvider hideAmounts={false}>
-							<Outlet />
-						</HideAmountsProvider>
-					</TooltipProvider>
-				</QueryClientProvider>
-			),
-		});
-		// Mounts the real page, as the generated route tree does.
-		const route = ReportsRoute.update({
-			id: "/budgets/$budgetId/reports",
-			path: "/budgets/$budgetId/reports",
-			getParentRoute: () => root,
-		} as never);
-		await render(
-			<RouterProvider
-				router={createRouter({
-					routeTree: root.addChildren([route]),
-					history: createMemoryHistory({
-						initialEntries: ["/budgets/report-budget/reports"],
-					}),
-				})}
-			/>,
-		);
+		const { urls } = stubReports({ role });
+		await renderReportsPage();
 
 		await openFilters();
 		await button("Accounts").click();

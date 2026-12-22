@@ -11,6 +11,8 @@ type Handler = (args: {
 }) => Promise<unknown>;
 
 const REPORTS = ["spending-breakdown", "income-expense", "net-worth"] as const;
+/** Every endpoint that reads a period and filters. */
+const ENDPOINTS = [...REPORTS, "drill-down"] as const;
 
 describe("in-app report routes", () => {
 	let db: BunSQLiteDatabase<typeof schema>;
@@ -44,7 +46,7 @@ describe("in-app report routes", () => {
 	});
 
 	async function loadHandler(
-		report: (typeof REPORTS)[number],
+		report: (typeof ENDPOINTS)[number],
 	): Promise<Handler> {
 		vi.doMock("@/db", () => ({ db }));
 		vi.doMock("@/lib/auth", () => ({
@@ -69,7 +71,7 @@ describe("in-app report routes", () => {
 	): Promise<Response> {
 		const response = await handler({
 			request: new Request(
-				`http://localhost/api/budgets/${id}/reports/x?${query}`,
+				`http://localhost/api/budgets/${id}/reports/x?${query}&target={}`,
 			),
 			params: { budgetId: id },
 		});
@@ -77,7 +79,7 @@ describe("in-app report routes", () => {
 		return response;
 	}
 
-	it.each(REPORTS)(
+	it.each(ENDPOINTS)(
 		"%s answers a preset or explicit dates with the resolved dates",
 		async (report) => {
 			const handler = await loadHandler(report);
@@ -102,7 +104,7 @@ describe("in-app report routes", () => {
 		},
 	);
 
-	it.each(REPORTS)(
+	it.each(ENDPOINTS)(
 		"%s answers 400 for invalid, reversed and over-cap ranges",
 		async (report) => {
 			const handler = await loadHandler(report);
@@ -122,7 +124,7 @@ describe("in-app report routes", () => {
 		},
 	);
 
-	it.each(REPORTS)(
+	it.each(ENDPOINTS)(
 		"%s lets a Viewer filter, and refuses malformed filters and other Budgets' IDs",
 		async (report) => {
 			const budgets = new BudgetService(db);
@@ -193,4 +195,67 @@ describe("in-app report routes", () => {
 			expect(await foreign.json()).toEqual({ error: "Account not found" });
 		},
 	);
+
+	it("drill-down reads its target, search and cursor, and refuses malformed ones", async () => {
+		db.insert(schema.financialAccount)
+			.values({ id: "checking", budgetId, name: "Checking", type: "checking" })
+			.run();
+		db.insert(schema.transaction)
+			.values(
+				[
+					["rent", "2026-03-01", -90_000],
+					["books", "2026-03-02", -2_000],
+					["april", "2026-04-02", -500],
+				].map(([memo, date, amount]) => ({
+					id: String(memo),
+					accountId: "checking",
+					memo: String(memo),
+					date: String(date),
+					amount: Number(amount),
+				})),
+			)
+			.run();
+		const handler = await loadHandler("drill-down");
+		const request = async (params: Record<string, string>) => {
+			const response = await handler({
+				request: new Request(
+					`http://localhost/x?${new URLSearchParams({
+						startDate: "2026-03-01",
+						endDate: "2026-04-30",
+						...params,
+					})}`,
+				),
+				params: { budgetId },
+			});
+			if (!(response instanceof Response)) throw new Error("Expected Response");
+			return response;
+		};
+		const target = '{"role":"expense","month":"2026-03"}';
+
+		const found = await request({ target, search: "book" });
+		expect(found.status).toBe(200);
+		expect(await found.json()).toMatchObject({
+			total: 92_000,
+			count: 2,
+			matchCount: 1,
+			rows: [{ transactionId: "books", amount: -2_000 }],
+		});
+
+		const noTarget: Record<string, string> = {};
+		for (const malformed of [
+			noTarget,
+			{ target: "{" },
+			{ target: '{"role":"savings"}' },
+			{ target: '{"month":"2026-13"}' },
+			{ target: '{"payee":"x"}' },
+		]) {
+			const response = await request(malformed);
+			expect(response.status, JSON.stringify(malformed)).toBe(400);
+			expect(await response.json()).toEqual({
+				error: "Invalid drill-down target",
+			});
+		}
+		const badCursor = await request({ target, cursor: "x" });
+		expect(badCursor.status).toBe(400);
+	});
 });

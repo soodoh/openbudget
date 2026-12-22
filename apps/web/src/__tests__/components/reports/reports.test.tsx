@@ -1,24 +1,13 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import {
-	createMemoryHistory,
-	createRootRoute,
-	createRouter,
-	RouterProvider,
-} from "@tanstack/react-router";
 import { afterEach, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
-import { render } from "vitest-browser-react";
 import { stubAmountsWorkspaceFetch } from "@/__tests__/components/amounts-workspace";
 import {
 	MAY,
 	renderReports,
+	renderReportsInShell,
 	requestUrl,
 	stubReports,
 } from "@/__tests__/components/reports/reports-harness";
-import { AppShell } from "@/components/app-shell";
-import { Reports } from "@/components/reports/reports";
-import { TooltipProvider } from "@/components/ui/tooltip";
-import { ThemeProvider } from "@/lib/theme";
 
 afterEach(() => {
 	vi.unstubAllGlobals();
@@ -195,47 +184,6 @@ it("shows the server's message when it refuses a range", async () => {
 		.element(page.getByRole("button", { name: "Date preset: This Month" }))
 		.toBeVisible();
 });
-
-/** The page as the app lays it out, to test scrolling. */
-async function renderReportsInShell(width: number) {
-	await page.viewport(width, 600);
-	const { requests } = stubReports();
-	vi.stubGlobal(
-		"fetch",
-		vi.fn(async (url: string) =>
-			url.includes("/reports/") ? requests(url) : Response.json([]),
-		),
-	);
-	const client = new QueryClient({
-		defaultOptions: { queries: { retry: false } },
-	});
-	const router = createRouter({
-		routeTree: createRootRoute({
-			component: () => (
-				<QueryClientProvider client={client}>
-					<ThemeProvider initialTheme="light">
-						<TooltipProvider>
-							<AppShell
-								user={{ id: "user", name: "Ana", email: "ana@example.com" }}
-							>
-								<Reports
-									budgetId="report-budget"
-									currency="USD"
-									timezone="America/Los_Angeles"
-								/>
-							</AppShell>
-						</TooltipProvider>
-					</ThemeProvider>
-				</QueryClientProvider>
-			),
-		}),
-		history: createMemoryHistory(),
-	});
-	await render(<RouterProvider router={router} />);
-	await expect
-		.element(page.getByRole("table", { name: "Ranked spending categories" }))
-		.toBeVisible();
-}
 
 it.each([1280, 360])(
 	"keeps the command bar usable while the report scrolls at %ipx",

@@ -62,6 +62,8 @@ export interface EffectiveLedgerLineItem {
 	goalId: string | null;
 	goalLinkKind: GoalLinkKind | null;
 	date: string;
+	/** When the transaction was entered, which orders lines of the same day. */
+	createdAt: Date;
 	categoryId: string | null;
 	amount: number;
 	isCrossBoundaryTransfer: boolean;
@@ -172,6 +174,7 @@ export function loadOnBudgetVisibleNormalLineItems(
 			goalId: transaction.goalId,
 			goalLinkKind: transaction.goalLinkKind,
 			date: transaction.date,
+			createdAt: transaction.createdAt,
 			categoryId: transaction.categoryId,
 			amount: transaction.amount,
 			transferTransactionId: transaction.transferTransactionId,
@@ -210,6 +213,7 @@ export function loadOnBudgetVisibleNormalLineItems(
 			goalId: transactionSplit.goalId,
 			goalLinkKind: transactionSplit.goalLinkKind,
 			date: transaction.date,
+			createdAt: transaction.createdAt,
 			categoryId: transactionSplit.categoryId,
 			amount: transactionSplit.amount,
 			transferTransactionId: transactionSplit.transferTransactionId,
@@ -241,6 +245,7 @@ export function loadOnBudgetVisibleNormalLineItems(
 				goalId: tx.goalId,
 				goalLinkKind: tx.goalLinkKind,
 				date: tx.date,
+				createdAt: tx.createdAt,
 				categoryId: tx.categoryId,
 				amount: tx.amount,
 				isCrossBoundaryTransfer: tx.transferTransactionId !== null,
@@ -258,6 +263,7 @@ export function loadOnBudgetVisibleNormalLineItems(
 			goalId: split.goalId,
 			goalLinkKind: split.goalLinkKind,
 			date: split.date,
+			createdAt: split.createdAt,
 			categoryId: split.categoryId,
 			amount: split.amount,
 			isCrossBoundaryTransfer: split.transferTransactionId !== null,

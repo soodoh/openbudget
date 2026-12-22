@@ -7,6 +7,7 @@ import type {
 	CreateTransactionInput,
 	TransactionDto,
 } from "@/lib/contracts/ledger";
+import { NO_REPORT_FILTERS } from "@/lib/contracts/report-filters";
 import { monthsReportPeriod } from "@/lib/contracts/report-period";
 import { ExportService } from "@/lib/services/export-service";
 import { ForecastActualService } from "@/lib/services/forecast-actual-service";
@@ -653,6 +654,14 @@ describe("Goal links on transactions and split lines", () => {
 		expect(reports.getIncomeExpense("fc", period).rows[0].expenses).toBe(
 			68_000,
 		);
+
+		expect(
+			reports.getDrillDown("fc", period, NO_REPORT_FILTERS, {
+				target: { role: "expense", filters: NO_REPORT_FILTERS },
+				search: "",
+				cursor: null,
+			}),
+		).toMatchObject({ total: 68_000, count: 1 });
 
 		const { categoryById } = loadBudgetLedgerContext(db, "fc");
 		const spend = loadOnBudgetVisibleNormalLineItems(

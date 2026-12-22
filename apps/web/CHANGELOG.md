@@ -1,5 +1,11 @@
 # web
 
+## 0.42.0
+
+### Minor Changes
+
+- e4bfbda: Click a figure in Spending Breakdown or Income vs. Expense to list the transactions behind it in a drawer under the report, with search and a jump to each one in its account register.
+
 ## 0.41.0
 
 ### Minor Changes
