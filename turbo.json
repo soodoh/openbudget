@@ -19,7 +19,9 @@
 			"cache": false
 		},
 		"test": {},
-		"test:run": {},
+		"test:run": {
+			"inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/Dockerfile"]
+		},
 		"test:smoke": {
 			"cache": false
 		},
