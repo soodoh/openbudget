@@ -120,7 +120,9 @@ cd apps/web && bun run test:run <file> --silent=false
     element is larger than the viewport or cuts off its own content. Grow the
     viewport to fit, or pass `clipped: true` for a capture that is meant to be
     cut off, such as a short-viewport dialog. `architecture.test.ts` enforces
-    this and rejects `fullPage: true` under `e2e/`.
+    this and rejects `fullPage: true` under `e2e/`. `captureWholeElement` grows
+    the viewport to a tall element's height; `visual/fixtures/app-page.tsx`
+    gives a page component the app's content width and a router.
   - To capture a page taller than the viewport, use `expectFullPageScreenshot`
     from `e2e/helpers/full-page-capture.ts`. Playwright's `fullPage: true` does
     not repeat exactly on pages with dotted underlines below the fold.
