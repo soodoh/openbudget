@@ -97,6 +97,23 @@ cd apps/web && bun run test:run <file> --silent=false
 Vitest failure screenshots and other generated artifacts are written under
 `.vitest/` and are ignored by Git.
 
+To look at a component's layout, add a temporary screenshot after `render()`,
+run the test, open the PNG, then remove the call. From a test in
+`src/__tests__/components/<area>/`:
+
+```ts
+import { page } from "vitest/browser";
+
+await page.screenshot({ path: "../../../../.vitest/layout.png" });
+```
+
+This writes `apps/web/.vitest/layout.png`. A relative `path` resolves against
+the test file's directory, not `apps/web`, so adjust the number of `../` for a
+test at another depth. Paths outside the repository, such as `/tmp`, are refused
+with `Access denied`; other paths inside it can leave untracked files. Always
+pass `path`: the default is a `__screenshots__/` directory beside the test,
+which Git does not ignore.
+
 ## Console output
 
 Both Vitest projects load `src/__tests__/console-guard.ts`. A test fails if code
