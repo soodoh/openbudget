@@ -537,11 +537,12 @@ describe("Transaction Rules' Link to Goal action", () => {
 		expect(rule?.actions).not.toHaveProperty("goalLinkKind");
 	});
 
-	it("turns the copied rule off on Fresh Start, which doesn't carry Goals over", () => {
+	it("turns the copied rule off on a Fresh Start into Zero-Based Mode, which takes no Goals", () => {
 		rules.create("fc", linkRule(japanTrip, "spend_from_goal"), "owner");
 		const { id } = new BudgetService(db).freshStart("alex", "fc", {
 			name: "Fresh",
 			month: "2026-06",
+			mode: "zero_based",
 		});
 		const copied = db
 			.select()
