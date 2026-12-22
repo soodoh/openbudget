@@ -9,6 +9,7 @@ import {
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { getUserTheme } from "@/lib/auth-session";
 import { ThemeProvider } from "@/lib/theme";
+import appCss from "@/styles/globals.css?url";
 
 const queryClient = new QueryClient();
 
@@ -23,7 +24,7 @@ export const Route = createRootRoute({
 			{ name: "viewport", content: "width=device-width, initial-scale=1" },
 			{ title: "OpenBudget" },
 		],
-		links: [{ rel: "stylesheet", href: "/src/styles/globals.css" }],
+		links: [{ rel: "stylesheet", href: appCss }],
 	}),
 	component: RootComponent,
 });

@@ -1,0 +1,38 @@
+# syntax=docker/dockerfile:1.29
+
+# Pinned Linux/amd64 visual regression test environment for OpenBudget.
+#
+# Pins both upstream images by linux/amd64 SHA-256 digest so component
+# (Vitest Browser Mode) and full-app (Playwright) screenshots render identically
+# across local Docker, remote DOCKER_HOST / t3code-dind, and GitHub Actions.
+#
+# Base versions match repository manifests:
+# - oven/bun:1.5.0-slim                    (package.json packageManager)
+# - mcr.microsoft.com/playwright:v1.66.1-noble (apps/web @playwright/test)
+
+FROM --platform=linux/amd64 oven/bun:1.5.0-slim@sha256:1b9b0bdbdf500c152046686efee1ed94b6f5a0da8e5f130bfaca82957155ea45 AS bun
+
+FROM --platform=linux/amd64 mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e4815b5ff11cda4a541946976a4d75be8ad3aa034198628327e1e251067d79e
+
+ENV TZ=UTC \
+    LANG=C.UTF-8 \
+    LC_ALL=C.UTF-8 \
+    PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
+
+COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
+RUN ln -sf /usr/local/bin/bun /usr/local/bin/bunx
+
+# Rebuild fontconfig cache for deterministic system font fallback alongside
+# the bundled @fontsource-variable/geist webfont.
+RUN fc-cache -f
+
+WORKDIR /work
+
+# Install workspace dependencies in a cached layer using only manifests so
+# source changes do not invalidate dependency installation.
+COPY package.json bun.lock turbo.json ./
+COPY apps/web/package.json apps/web/
+COPY apps/docs/package.json apps/docs/
+COPY apps/mobile/package.json apps/mobile/
+
+RUN bun install --frozen-lockfile --ignore-scripts

@@ -9,6 +9,9 @@
 **/dist
 **/.tanstack
 **/.vitest
+apps/web/visual-results
+apps/web/test-results
+apps/web/playwright-report
 **/.env*
 !**/.env.example
 **/.secrets
