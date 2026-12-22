@@ -742,6 +742,80 @@ describe("ScheduledSection", () => {
 		expect(updateMutate).not.toHaveBeenCalled();
 	});
 
+	const crossBoundary: Partial<ScheduledTransactionDto> = {
+		transferAccountId: "acc-brokerage",
+		transferAccountName: "Brokerage",
+		payeeId: null,
+		payeeName: null,
+	};
+	const splitLine = {
+		id: "split-1",
+		categoryId: null,
+		payeeId: null,
+		amount: -150000,
+		memo: null,
+		tags: [],
+	};
+	const uncategorized = { categoryId: null, categoryName: null };
+	it.each([
+		["a cross-boundary transfer", "zero_based", crossBoundary, true],
+		[
+			"a split line across the boundary",
+			"zero_based",
+			{ splits: [{ ...splitLine, transferAccountId: "acc-brokerage" }] },
+			true,
+		],
+		["a cross-boundary transfer", "forecast", crossBoundary, false],
+		[
+			"a same-side transfer",
+			"zero_based",
+			{ ...crossBoundary, transferAccountId: "acc-savings" },
+			false,
+		],
+		[
+			"a same-side split line",
+			"zero_based",
+			{ splits: [{ ...splitLine, transferAccountId: "acc-savings" }] },
+			false,
+		],
+	] as const)(
+		"disables Enter Now only where %s needs a Category (%s)",
+		async (_, budgetMode, overrides, withheld) => {
+			useScheduledMock.mockReturnValue({
+				data: [{ ...sampleSchedules[0], ...uncategorized, ...overrides }],
+			});
+			await render(
+				<ScheduledSection
+					budgetId="budget-1"
+					budgetMode={budgetMode}
+					accounts={transferAccounts}
+					groups={groups}
+					currency="USD"
+					timezone="UTC"
+				/>,
+			);
+			await page
+				.getByRole("button", { name: "Scheduled Transactions (1)" })
+				.click();
+			const row = page.getByTestId("scheduled-row-sched-active");
+			const enter = row.getByRole("button", { name: "Enter Now" });
+			if (withheld) {
+				await expect.element(enter).toBeDisabled();
+				await expect
+					.element(enter)
+					.toHaveAttribute(
+						"title",
+						"Add a Category to this schedule to Enter Now",
+					);
+			} else {
+				await expect.element(enter).toBeEnabled();
+			}
+			await expect
+				.element(row.getByRole("button", { name: "Skip" }))
+				.toBeEnabled();
+		},
+	);
+
 	it("exposes all 14 frequencies, custom_days interval, Auto-post toggle with variable-bill helper copy, and status controls in the form", async () => {
 		await render(
 			<ScheduledSection

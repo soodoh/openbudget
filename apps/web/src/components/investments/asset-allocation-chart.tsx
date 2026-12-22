@@ -19,7 +19,7 @@ const ASSET_CLASS_STROKE_COLORS: Record<InvestmentAssetClass, string> = {
 	other: "stroke-pink-500 dark:stroke-pink-400",
 };
 
-const ASSET_CLASS_SWATCH_COLORS: Record<InvestmentAssetClass, string> = {
+export const ASSET_CLASS_SWATCH_COLORS: Record<InvestmentAssetClass, string> = {
 	us_equity: "bg-blue-600 dark:bg-blue-400",
 	intl_equity: "bg-teal-600 dark:bg-teal-400",
 	fixed_income: "bg-emerald-600 dark:bg-emerald-400",
@@ -29,6 +29,16 @@ const ASSET_CLASS_SWATCH_COLORS: Record<InvestmentAssetClass, string> = {
 	commodity: "bg-orange-500 dark:bg-orange-400",
 	other: "bg-pink-500 dark:bg-pink-400",
 };
+
+/** A slice's tooltip and accessible label, masked under Hide Amounts. */
+export function useAllocationSliceLabel(currency: string) {
+	const hideAmounts = useHideAmounts();
+	const formatAmount = useFormatAmount();
+	return (slice: AssetAllocationSlice): string =>
+		hideAmounts
+			? `${slice.label}: ${AMOUNT_MASK}`
+			: `${slice.label}: ${formatAmount(slice.marketValue, currency)} (${slice.percentage}%)`;
+}
 
 const RADIUS = 54;
 const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
@@ -55,12 +65,7 @@ export function AssetAllocationChart({
 		0,
 	);
 
-	const formatTooltipText = (slice: AssetAllocationSlice): string => {
-		if (hideAmounts) {
-			return `${slice.label}: ${AMOUNT_MASK}`;
-		}
-		return `${slice.label}: ${formatAmount(slice.marketValue, currency)} (${slice.percentage}%)`;
-	};
+	const formatTooltipText = useAllocationSliceLabel(currency);
 
 	const hoveredSlice = hoveredClass
 		? allocation.find((slice) => slice.assetClass === hoveredClass)

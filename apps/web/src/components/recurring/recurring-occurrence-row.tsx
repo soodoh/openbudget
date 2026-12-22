@@ -16,8 +16,10 @@ import {
 	type ScheduleStatus,
 } from "@/lib/contracts/common";
 import {
+	isWithheldForCategory,
 	type RecurringOccurrenceDto,
 	recurringOccurrenceName,
+	SCHEDULE_NEEDS_CATEGORY_REASON,
 } from "@/lib/contracts/recurring";
 import { useFormatAmount, useHideAmounts } from "@/lib/hide-amounts";
 import { cn } from "@/lib/utils";
@@ -96,6 +98,11 @@ export function OccurrenceRow({
 				<p className="truncate text-xs text-muted-foreground">
 					{details.join(" · ")}
 				</p>
+				{actions && isWithheldForCategory(occurrence) && (
+					<p className="text-xs text-muted-foreground">
+						{SCHEDULE_NEEDS_CATEGORY_REASON}
+					</p>
+				)}
 			</div>
 			<RecurringStatusBadge
 				status={occurrence.status}

@@ -39,9 +39,9 @@ const PAYEE_REFERENCE_COLUMNS = {
 >;
 
 /**
- * SQL foreign-key tables that point at a Payee. `PayeeMergeService` repoints
- * these columns directly, while JSON Transaction Rule references are counted
- * via `ruleReferenceIds` and repointed through `PayeeMergeHooks`.
+ * SQL foreign-key tables that point at a Payee, counted here and repointed by
+ * `repointReferences`. References held in JSON are not listed: Transaction Rules
+ * are counted via `ruleReferenceIds`.
  */
 export const PAYEE_FOREIGN_KEY_KINDS = (
 	Object.keys(PAYEE_REFERENCE_COLUMNS) as PayeeForeignKeyReferenceKind[]

@@ -32,7 +32,7 @@ import {
 } from "@/lib/contracts/goals";
 import { useFormatAmount } from "@/lib/hide-amounts";
 import { useForecastStructure } from "@/lib/hooks/use-forecast";
-import { combinedMinimumPayment } from "@/lib/planning/pay-down-projection";
+import { combinedMinimumPayment } from "@/lib/planning/loan-planner";
 import type { GoalFormSubmitPayload } from "./goal-form-dialog";
 import { parsePercentToBps } from "./parse-percent";
 
