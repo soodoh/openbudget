@@ -58,6 +58,7 @@ import {
 	scrubRuleUserReferences,
 	withoutRemovedMemberWarnings,
 } from "@/lib/transaction-rule-references";
+import { groupBy } from "../group-by";
 import type {
 	NormalizedBudgetImport,
 	NormalizedPlanTarget,
@@ -552,16 +553,6 @@ function toPlanTarget(row: {
 		case "flex_budget":
 			return { kind: "flex_budget" };
 	}
-}
-
-function groupBy<T>(rows: T[], key: (row: T) => string): Map<string, T[]> {
-	const groups = new Map<string, T[]>();
-	for (const row of rows) {
-		const list = groups.get(key(row));
-		if (list) list.push(row);
-		else groups.set(key(row), [row]);
-	}
-	return groups;
 }
 
 function normalize(backup: Backup): NormalizedBudgetImport {

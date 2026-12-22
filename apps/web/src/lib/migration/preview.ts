@@ -89,6 +89,7 @@ export function buildMigrationPreview({
 				type: account.type,
 				sourceAccountType: metadata?.sourceAccountType ?? null,
 				canOverrideAsCreditCard: metadata?.canOverrideAsCreditCard ?? false,
+				openingAnchor: metadata?.openingAnchor ?? null,
 				family: isInvestmentAccountType(account.type)
 					? ("investment" as const)
 					: isOffBudgetOnlyAccountType(account.type)
