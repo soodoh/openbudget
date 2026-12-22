@@ -1,10 +1,15 @@
-/** A Monarch bundle with a Budget CSV, and the preview the server answers. */
+/**
+ * A Monarch bundle with a Balance History CSV and a Budget CSV, and the preview
+ * the server answers.
+ */
 import type { MigrationPreview } from "@/lib/contracts/migration";
 
 export const MONARCH_TRANSACTION_FILES = [
 	"transactions-2025.csv",
 	"transactions-2026-q1.csv",
 ];
+
+export const MONARCH_BALANCE_HISTORY_FILE = "monarch-balances.csv";
 
 export const MONARCH_BUDGET_FILE = "monarch-budget.csv";
 
@@ -55,7 +60,7 @@ export const MONARCH_PREVIEW: MigrationPreview = {
 		investmentHoldings: 0,
 		investmentTransactions: 0,
 		scheduledTransactions: 0,
-		balanceSnapshots: 0,
+		balanceSnapshots: 36,
 		transactionRules: 0,
 		focusedViews: 0,
 		importMappings: 0,
@@ -67,6 +72,10 @@ export const MONARCH_PREVIEW: MigrationPreview = {
 			type: "checking",
 			sourceAccountType: null,
 			canOverrideAsCreditCard: false,
+			openingAnchor: {
+				latestSnapshot: { date: "2026-03-14", balance: 1_264_310 },
+				opening: { date: "2025-01-02", amount: 250_000 },
+			},
 			family: "budget",
 			onBudget: true,
 			closed: false,
@@ -81,6 +90,10 @@ export const MONARCH_PREVIEW: MigrationPreview = {
 			type: "credit_card",
 			sourceAccountType: null,
 			canOverrideAsCreditCard: false,
+			openingAnchor: {
+				latestSnapshot: { date: "2026-03-14", balance: -182_000 },
+				opening: null,
+			},
 			family: "budget",
 			onBudget: true,
 			closed: false,
@@ -95,6 +108,7 @@ export const MONARCH_PREVIEW: MigrationPreview = {
 			type: "vehicle",
 			sourceAccountType: null,
 			canOverrideAsCreditCard: false,
+			openingAnchor: { latestSnapshot: null, opening: null },
 			family: "tracking",
 			onBudget: false,
 			closed: true,

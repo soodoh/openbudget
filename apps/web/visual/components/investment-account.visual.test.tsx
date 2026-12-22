@@ -9,7 +9,10 @@ import {
 	stubVisualApi,
 } from "../fixtures";
 import { APP_PAGE_CLASS, inRouter } from "../fixtures/app-page";
-import { investmentAccountDetail } from "../fixtures/investment-account";
+import {
+	investmentAccountDetail,
+	investmentBankSync,
+} from "../fixtures/investment-account";
 import { renderVisual } from "../helpers";
 
 beforeEach(freezeVisualDate);
@@ -27,6 +30,7 @@ describe.each(["desktop", "phone"] as const)(
 			const responses: Record<string, unknown> = {
 				"/api/budgets/budget/investments/brokerage":
 					investmentAccountDetail(mode),
+				"/api/budgets/budget/bank-sync": investmentBankSync(mode),
 				"/api/budgets/budget/market-data": marketDataSettings("owner", {
 					refresh: {
 						lastRefreshedAt: "2026-03-13T21:05:00.000Z",
@@ -48,6 +52,11 @@ describe.each(["desktop", "phone"] as const)(
 			await expect
 				.element(page.getByText(/^Prices last updated/))
 				.toBeVisible();
+			if (mode === "holdings") {
+				await expect
+					.element(page.getByRole("region", { name: "Bank Connection" }))
+					.toBeVisible();
+			}
 
 			// The tab strip is wider than a phone, so the page scrolls sideways there
 			// and the capture holds only the first screen width.

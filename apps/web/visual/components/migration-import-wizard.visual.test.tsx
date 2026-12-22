@@ -9,6 +9,7 @@ import {
 } from "../fixtures";
 import { APP_PAGE_CLASS } from "../fixtures/app-page";
 import {
+	MONARCH_BALANCE_HISTORY_FILE,
 	MONARCH_BUDGET_FILE,
 	MONARCH_PREVIEW,
 	MONARCH_TRANSACTION_FILES,
@@ -39,10 +40,17 @@ describe.each(["desktop", "phone"] as const)(
 				.getByLabelText("Choose Monarch Transactions CSV files")
 				.upload(MONARCH_TRANSACTION_FILES.map(csv));
 			await page
+				.getByLabelText("Choose Monarch Balance History CSV file")
+				.upload(csv(MONARCH_BALANCE_HISTORY_FILE));
+			await page
 				.getByLabelText("Choose Monarch Budget CSV file")
 				.upload(csv(MONARCH_BUDGET_FILE));
-			// Both reads are asynchronous.
-			for (const name of [...MONARCH_TRANSACTION_FILES, MONARCH_BUDGET_FILE]) {
+			// The files are read asynchronously.
+			for (const name of [
+				...MONARCH_TRANSACTION_FILES,
+				MONARCH_BALANCE_HISTORY_FILE,
+				MONARCH_BUDGET_FILE,
+			]) {
 				await expect.element(page.getByText(name)).toBeVisible();
 			}
 			return root;
@@ -54,8 +62,6 @@ describe.each(["desktop", "phone"] as const)(
 			await captureWholeElement(root, viewport, `files-${viewport}`);
 		});
 
-		// On a phone the Account balances card cuts off its Check column. The fit
-		// check can't see inside the card, so the baseline records it.
 		it("renders the preview step", async () => {
 			const root = await chooseMonarchBundle();
 			await page.getByRole("button", { name: "Preview Import" }).click();

@@ -1,12 +1,15 @@
 /**
  * A brokerage account: a market-priced ETF, a foreign-currency stock and a
- * custom asset with no price.
+ * custom asset with no price. In Holdings mode a Bank Connection syncs the two
+ * market Holdings.
  */
+import type { BankSyncOverview } from "@/lib/contracts/bank-sync";
 import type {
 	HoldingDto,
 	InvestmentAccountDetail,
 } from "@/lib/contracts/investments";
 import { makeAccount } from "../../src/__tests__/account-fixture";
+import { bankSyncOverview } from "../../src/__tests__/components/bank-sync-fixtures";
 
 function holding(
 	overrides: Pick<
@@ -41,6 +44,7 @@ function holding(
 const holdings: HoldingDto[] = [
 	holding({
 		id: "vti",
+		externalHoldingId: "ext-vti",
 		symbol: "VTI",
 		name: "Vanguard Total Stock Market ETF",
 		assetClass: "us_equity",
@@ -54,6 +58,7 @@ const holdings: HoldingDto[] = [
 	}),
 	holding({
 		id: "sap",
+		externalHoldingId: "ext-sap",
 		symbol: "SAP",
 		name: "SAP SE",
 		assetClass: "intl_equity",
@@ -129,4 +134,45 @@ export function investmentAccountDetail(
 			},
 		],
 	};
+}
+
+/** Bank Sync for the account: linked only in Holdings mode. */
+export function investmentBankSync(
+	valuationMode: InvestmentAccountDetail["valuationMode"],
+): BankSyncOverview {
+	if (valuationMode !== "holdings") return bankSyncOverview();
+	return bankSyncOverview("owner", {
+		connections: [
+			{
+				id: "plaid",
+				provider: "plaid",
+				displayName: "Harbor Brokerage",
+				status: "active",
+				lastError: null,
+				externalAccounts: [],
+				providerErrors: [],
+				syncIntervalMinutes: 1_440,
+				lastSyncedAt: "2026-03-14T06:30:00.000Z",
+				nextSyncAt: "2026-03-16T06:30:00.000Z",
+				syncing: false,
+				createdAt: "2026-03-01T00:00:00.000Z",
+				updatedAt: "2026-03-14T06:30:00.000Z",
+			},
+		],
+		links: [
+			{
+				id: "link",
+				bankConnectionId: "plaid",
+				accountId: "brokerage",
+				accountName: "Family Brokerage",
+				accountType: "inv_brokerage",
+				externalAccountId: "ext-brokerage",
+				syncMode: "balance_only",
+				syncStartDate: "2026-03-01",
+				lastSyncedBalance: HOLDINGS_VALUE + CASH,
+				lastSyncedBalanceAt: "2026-03-14T06:30:00.000Z",
+				warnings: [],
+			},
+		],
+	});
 }
