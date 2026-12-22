@@ -10,6 +10,7 @@ import { and, asc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { bankConnection } from "@/db/schema";
 import { requireBankSyncEnabled } from "@/lib/bank-sync/availability";
+import type { AccountHoldings } from "@/lib/bank-sync/holdings-sync";
 import { requireBankSyncOwner } from "@/lib/bank-sync/permissions";
 import {
 	getBankSyncProvider,
@@ -143,7 +144,15 @@ export function requireBankConnection(
 
 /** What a provider fetch did to a connection's health. */
 export type ProviderFetchOutcome =
-	| { ok: true; result: FetchResult }
+	| {
+			ok: true;
+			result: FetchResult;
+			/**
+			 * What each external account asked for Holdings reported, or null when
+			 * the provider could not supply them. Absent accounts were not asked.
+			 */
+			holdings?: ReadonlyMap<string, AccountHoldings | null>;
+	  }
 	| { ok: false; error: BankSyncProviderError };
 
 /** Status a failed provider call leaves the connection in. */
