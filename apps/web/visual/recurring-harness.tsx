@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, expect, vi } from "vitest";
-import { page, userEvent } from "vitest/browser";
+import { afterEach, beforeEach, vi } from "vitest";
+import { page } from "vitest/browser";
 import { RecurringPage } from "@/components/recurring/recurring-page";
 import type { ScheduledTransactionDto } from "@/lib/contracts/planning";
 import type {
@@ -9,10 +9,10 @@ import type {
 } from "@/lib/contracts/recurring";
 import { makeAccount } from "../src/__tests__/account-fixture";
 import { VISUAL_VIEWPORTS } from "../visual-browser-options.mjs";
+import { type CaptureOptions, captureVisual } from "./capture";
 import { RECURRING_TODAY, WORKED_MONTH } from "./fixtures/recurring";
 import {
 	renderVisual,
-	settleVisualFrame,
 	setVisualViewport,
 	type VisualTheme,
 	type VisualViewportPreset,
@@ -109,18 +109,14 @@ export async function captureRecurring(
 	root: ReturnType<typeof page.getByTestId>,
 	viewport: VisualViewportPreset,
 	name: string,
+	options?: CaptureOptions,
 ): Promise<void> {
 	const { width, height } = VISUAL_VIEWPORTS[viewport];
-	await userEvent.unhover(document.body);
-	if (document.activeElement instanceof HTMLElement) {
-		document.activeElement.blur();
-	}
 	await setVisualViewport({
 		width,
 		height: Math.max(height, Math.ceil(root.element().scrollHeight)),
 	});
-	await settleVisualFrame();
-	await expect(root).toMatchScreenshot(name);
+	await captureVisual(root, name, options);
 }
 
 export async function openRecurringTab(

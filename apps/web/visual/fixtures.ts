@@ -1,6 +1,7 @@
 /** Deterministic clock, API, and focus helpers for component visual specs. */
 import { expect, vi } from "vitest";
-import { type Locator, userEvent } from "vitest/browser";
+import type { Locator } from "vitest/browser";
+import { parkPointer } from "./fixtures/pointer";
 import { settleVisualFrame } from "./helpers";
 
 /** Pins `Date` (and only `Date`) so "today" defaults render the same every run. */
@@ -36,7 +37,7 @@ export function restoreVisualStubs(): void {
 
 /** Removes the pointer's hover and settles the frame. */
 export async function settleUnhovered(): Promise<void> {
-	await userEvent.unhover(document.body);
+	await parkPointer();
 	await settleVisualFrame();
 }
 

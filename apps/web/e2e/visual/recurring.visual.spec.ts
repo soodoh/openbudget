@@ -6,10 +6,10 @@ import {
 	RECURRING_TODAY,
 	WORKED_MONTH,
 } from "../../visual/fixtures/recurring";
+import { expectFullPageScreenshot } from "../helpers/full-page-capture";
 import {
 	createAuthenticatedVisualUser,
 	installVisualClock,
-	settleVisualPage,
 	type VisualApiClient,
 	type VisualTheme,
 } from "../helpers/visual";
@@ -148,20 +148,10 @@ async function openRecurring(
 	return { api, budgetId };
 }
 
-async function capture(page: Page, name: string): Promise<void> {
-	await page.mouse.move(0, 0);
-	await page.evaluate(() => {
-		(document.activeElement as HTMLElement | null)?.blur();
-		window.scrollTo(0, 0);
-	});
-	await settleVisualPage(page);
-	await expect(page).toHaveScreenshot(`${name}.png`, { fullPage: true });
-}
-
 test.describe("Recurring workspace visuals", () => {
 	test("renders the Schedule List and Calendar", async ({ page, baseURL }) => {
 		await openRecurring(page, baseURL as string);
-		await capture(page, "recurring-list");
+		await expectFullPageScreenshot(page, "recurring-list.png");
 
 		await page.getByRole("button", { name: "Calendar" }).click();
 		const phone = (page.viewportSize()?.width ?? 0) < 768;
@@ -172,7 +162,7 @@ test.describe("Recurring workspace visuals", () => {
 					: `recurring-day-${RECURRING_TODAY}`,
 			),
 		).toHaveAttribute("aria-current", "date");
-		await capture(page, "recurring-calendar");
+		await expectFullPageScreenshot(page, "recurring-calendar.png");
 	});
 
 	test("renders All Recurring from seeded schedules and leaves the overdue one alone", async ({
@@ -190,7 +180,7 @@ test.describe("Recurring workspace visuals", () => {
 		await expect(
 			page.getByRole("button", { name: "Add schedule" }),
 		).toBeEnabled();
-		await capture(page, "recurring-all");
+		await expectFullPageScreenshot(page, "recurring-all.png");
 
 		const schedules = await api.request<ScheduledTransactionDto[]>(
 			`/api/budgets/${budgetId}/scheduled-transactions`,
@@ -205,12 +195,12 @@ test.describe("Recurring workspace visuals", () => {
 		baseURL,
 	}) => {
 		await openRecurring(page, baseURL as string, "dark");
-		await capture(page, "recurring-list-dark");
+		await expectFullPageScreenshot(page, "recurring-list-dark.png");
 
 		await page.getByRole("tab", { name: "Detected Recurring" }).click();
 		await expect(
 			page.getByRole("list", { name: "Detected Recurring" }),
 		).toBeVisible();
-		await capture(page, "recurring-detected-dark");
+		await expectFullPageScreenshot(page, "recurring-detected-dark.png");
 	});
 });

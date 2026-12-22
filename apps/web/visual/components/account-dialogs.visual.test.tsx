@@ -7,6 +7,7 @@ import { ReconcileDialog } from "@/components/register/reconcile-dialog";
 import type { GridData } from "@/lib/contracts/budget";
 import type { AccountSummary } from "@/lib/contracts/ledger";
 import { makeAccount } from "../../src/__tests__/account-fixture";
+import { captureVisual } from "../capture";
 import {
 	freezeVisualDate,
 	restoreVisualStubs,
@@ -55,15 +56,13 @@ describe.each(VIEWPORTS)("account dialogs on %s", (viewport) => {
 	it("renders Add Account", async () => {
 		const dialog = await openAddAccount();
 
-		await expect(dialog).toMatchScreenshot(`add-account-${viewport}`);
+		await captureVisual(dialog, `add-account-${viewport}`);
 	});
 
 	it("renders Add Account for an investment", async () => {
 		const dialog = await openAddAccount({ defaultType: "inv_brokerage" });
 
-		await expect(dialog).toMatchScreenshot(
-			`add-account-investment-${viewport}`,
-		);
+		await captureVisual(dialog, `add-account-investment-${viewport}`);
 	});
 
 	it("scrolls Add Account in a short viewport", async () => {
@@ -72,9 +71,13 @@ describe.each(VIEWPORTS)("account dialogs on %s", (viewport) => {
 			SHORT_VIEWPORTS[viewport],
 		);
 
-		await expect(dialog).toMatchScreenshot(`add-account-short-${viewport}`);
+		await captureVisual(dialog, `add-account-short-${viewport}`, {
+			clipped: true,
+		});
 		await scrollToEnd(dialog.element());
-		await expect(dialog).toMatchScreenshot(`add-account-short-end-${viewport}`);
+		await captureVisual(dialog, `add-account-short-end-${viewport}`, {
+			clipped: true,
+		});
 	});
 
 	async function openEditAccount(
@@ -109,7 +112,7 @@ describe.each(VIEWPORTS)("account dialogs on %s", (viewport) => {
 			makeAccount({ notes: "Bills and groceries" }),
 		);
 
-		await expect(dialog).toMatchScreenshot(`edit-account-${viewport}`);
+		await captureVisual(dialog, `edit-account-${viewport}`);
 	});
 
 	const closedHome = makeAccount({
@@ -123,16 +126,16 @@ describe.each(VIEWPORTS)("account dialogs on %s", (viewport) => {
 	it("renders Edit Account for a closed tracking account", async () => {
 		const dialog = await openEditAccount(closedHome);
 
-		await expect(dialog).toMatchScreenshot(`edit-account-closed-${viewport}`);
+		await captureVisual(dialog, `edit-account-closed-${viewport}`);
 	});
 
 	it("scrolls Edit Account in a short viewport", async () => {
 		const dialog = await openEditAccount(closedHome, SHORT_VIEWPORTS[viewport]);
 
 		await scrollToEnd(dialog.element());
-		await expect(dialog).toMatchScreenshot(
-			`edit-account-closed-end-${viewport}`,
-		);
+		await captureVisual(dialog, `edit-account-closed-end-${viewport}`, {
+			clipped: true,
+		});
 	});
 
 	it("renders Move Money with a preset move", async () => {
@@ -152,7 +155,7 @@ describe.each(VIEWPORTS)("account dialogs on %s", (viewport) => {
 		const dialog = page.getByRole("dialog", { name: "Move Money" });
 		await settleDialog(dialog);
 
-		await expect(dialog).toMatchScreenshot(`move-money-${viewport}`);
+		await captureVisual(dialog, `move-money-${viewport}`);
 	});
 
 	async function openReconcile(statementBalance: number) {
@@ -213,13 +216,13 @@ describe.each(VIEWPORTS)("account dialogs on %s", (viewport) => {
 	it("renders Reconcile with a matching balance", async () => {
 		const dialog = await openReconcile(100000);
 
-		await expect(dialog).toMatchScreenshot(`reconcile-matched-${viewport}`);
+		await captureVisual(dialog, `reconcile-matched-${viewport}`);
 	});
 
 	it("renders Reconcile with an adjustment to confirm", async () => {
 		const dialog = await openReconcile(101250);
 
-		await expect(dialog).toMatchScreenshot(`reconcile-adjustment-${viewport}`);
+		await captureVisual(dialog, `reconcile-adjustment-${viewport}`);
 	});
 });
 
