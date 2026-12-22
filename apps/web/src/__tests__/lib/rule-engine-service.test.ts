@@ -36,6 +36,9 @@ function subject(overrides: Partial<RuleSubject> = {}): RuleSubject {
 		isHidden: false,
 		reviewStatus: "needs_review",
 		reviewerId: null,
+		attributedUserId: null,
+		goalId: null,
+		goalLinkKind: null,
 		entryKind: "normal",
 		...overrides,
 	};

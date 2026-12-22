@@ -1,5 +1,11 @@
 # web
 
+## 0.49.1
+
+### Patch Changes
+
+- d9f149f: Transactions created through the API with `apply_rules: true` now follow Member Attribution in Transaction Rules, as imports do: conditions match the member inherited from the account, Set Member Attribution is saved, and Auto-Split lines keep their own member or Shared.
+
 ## 0.49.0
 
 ### Minor Changes
