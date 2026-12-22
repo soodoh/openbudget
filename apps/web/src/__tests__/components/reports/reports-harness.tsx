@@ -48,6 +48,13 @@ const GROUPS = [
 		categories: [category("rent", "Rent")],
 	},
 ];
+const TAGS = [
+	{ id: "vacation", name: "Vacation", isArchived: false },
+	{ id: "reimbursable", name: "Reimbursable", isArchived: false },
+	{ id: "work", name: "Work", isArchived: true },
+];
+export const ANA = { userId: "ana", name: "Ana" };
+export const BEN = { userId: "ben", name: "Ben" };
 const PAYEES = [
 	{ id: "cafe", name: "Cafe", isHidden: false },
 	{ id: "store-b", name: "Store B", isHidden: true },
@@ -75,9 +82,12 @@ export const requestUrl = (report: string, query: string) =>
 
 /**
  * Answers every report, for May 2026 or the custom dates asked for, and the
- * lists the filters offer.
+ * lists the filters offer. The Budget is Ana's alone unless told otherwise.
  */
-export function stubReports() {
+export function stubReports({
+	members = [ANA],
+	showAttributionOnSolo = false,
+} = {}) {
 	const requests = vi.fn(async (url: string) => {
 		const [path, query] = url.split("?");
 		const params = new URLSearchParams(query);
@@ -115,6 +125,11 @@ export function stubReports() {
 		if (path.endsWith("/accounts")) return Response.json(ACCOUNTS);
 		if (path.endsWith("/grid")) return Response.json({ groups: GROUPS });
 		if (path.endsWith("/payees")) return Response.json(PAYEES);
+		if (path.endsWith("/tags")) return Response.json(TAGS);
+		if (path === "/api/budgets")
+			return Response.json([
+				{ id: "report-budget", members, showAttributionOnSolo },
+			]);
 		throw new Error(`Unexpected request ${url}`);
 	});
 	vi.stubGlobal("fetch", requests);

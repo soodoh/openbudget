@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { beforeEach, describe, expect, it } from "vitest";
 import * as schema from "@/db/schema";
@@ -127,6 +127,43 @@ describe("ReportService filters", () => {
 		]);
 	}
 
+	/** Ana (`user`) and Ben in the Budget, and Tags in both Budgets. */
+	function addMembersAndTags() {
+		db.insert(schema.user)
+			.values([
+				{ id: "ben", name: "Ben", email: "ben@example.com" },
+				{ id: "stranger", name: "Sam", email: "sam@example.com" },
+			])
+			.run();
+		db.insert(schema.budgetMember)
+			.values([
+				{ id: "m-ana", budgetId: "budget", userId: "user", role: "owner" },
+				{ id: "m-ben", budgetId: "budget", userId: "ben", role: "viewer" },
+				{ id: "m-sam", budgetId: "other", userId: "stranger", role: "owner" },
+			])
+			.run();
+		db.insert(schema.tag)
+			.values([
+				{ id: "vacation", budgetId: "budget", name: "Vacation" },
+				{ id: "reimbursable", budgetId: "budget", name: "Reimbursable" },
+				{ id: "work", budgetId: "budget", name: "Work", isArchived: true },
+				{ id: "other-tag", budgetId: "other", name: "Other" },
+			])
+			.run();
+	}
+
+	function tagEntry(transactionId: string, ...tagIds: string[]) {
+		db.insert(schema.transactionTag)
+			.values(tagIds.map((tagId) => ({ transactionId, tagId })))
+			.run();
+	}
+
+	function tagSplit(splitId: string, ...tagIds: string[]) {
+		db.insert(schema.transactionSplitTag)
+			.values(tagIds.map((tagId) => ({ splitId, tagId })))
+			.run();
+	}
+
 	/** Each Category's March spending under `filters`, by Category ID. */
 	function spending(filters: ReportFiltersInput) {
 		const { items } = new ReportService(db).getSpendingBreakdown(
@@ -182,6 +219,138 @@ describe("ReportService filters", () => {
 			],
 		});
 		expect(incomeExpense(filters)).toEqual({ income: 0, expenses: 9_000 });
+	});
+
+	it("worked example: Ana's Vacation spending without Reimbursable is $85", () => {
+		addMembersAndTags();
+		const parent = addEntry(-10_000);
+		tagEntry(parent, "vacation");
+		split(parent, [
+			{ categoryId: "groceries", amount: -6_000, attributedUserId: "user" },
+			{ categoryId: "dining", amount: -3_000, attributedUserId: "user" },
+			{ categoryId: "dining", amount: -1_000 },
+		]);
+		tagSplit(`${parent}-1`, "reimbursable");
+		tagEntry(
+			addEntry(-2_500, { categoryId: "dining", attributedUserId: "user" }),
+			"vacation",
+		);
+		addEntry(-4_000, { categoryId: "dining", attributedUserId: "user" });
+		const filters: ReportFiltersInput = {
+			include: { attributedUserIds: ["user"], tagIds: ["vacation"] },
+			exclude: { tagIds: ["reimbursable"] },
+			tagMatch: "all",
+		};
+
+		expect(spending(filters)).toEqual({ groceries: 6_000, dining: 2_500 });
+		expect(incomeExpense(filters)).toEqual({ income: 0, expenses: 8_500 });
+	});
+
+	it("matches any or all included Tags, counting a split line's and its parent's, and an excluded Tag removes the line", () => {
+		addMembersAndTags();
+		tagEntry(addEntry(-1, { categoryId: "rent" }), "vacation");
+		tagEntry(addEntry(-10, { categoryId: "rent" }), "work");
+		addEntry(-100, { categoryId: "rent" });
+		const parent = addEntry(-3_000);
+		tagEntry(parent, "vacation");
+		split(parent, [
+			{ categoryId: "groceries", amount: -1_000 },
+			{ categoryId: "dining", amount: -2_000 },
+		]);
+		tagSplit(`${parent}-0`, "work");
+		// A Tag on one split line stays off its siblings.
+		tagSplit(`${parent}-1`, "reimbursable");
+
+		const include = { tagIds: ["vacation", "work"] };
+		expect(spending({ include })).toEqual({
+			rent: 11,
+			groceries: 1_000,
+			dining: 2_000,
+		});
+		expect(spending({ include, tagMatch: "all" })).toEqual({
+			groceries: 1_000,
+		});
+		expect(spending({ exclude: { tagIds: ["work", "reimbursable"] } })).toEqual(
+			{ rent: 101 },
+		);
+		expect(spending({ include, exclude: { tagIds: ["vacation"] } })).toEqual({
+			rent: 10,
+		});
+		// Tags and the other dimensions must all match.
+		expect(
+			spending({
+				include: { ...include, categoryIds: ["rent"] },
+				exclude: { tagIds: ["work"] },
+			}),
+		).toEqual({ rent: 1 });
+	});
+
+	it("matches each split line's own Member Attribution, with none as Shared", () => {
+		addMembersAndTags();
+		addEntry(-1, { categoryId: "rent" });
+		addEntry(-10, { categoryId: "rent", attributedUserId: "ben" });
+		split(addEntry(-1_100, { attributedUserId: "user" }), [
+			{ categoryId: "groceries", amount: -100 },
+			{ categoryId: "dining", amount: -1_000, attributedUserId: "user" },
+		]);
+		db.update(schema.financialAccount)
+			.set({ attributedUserId: "ben" })
+			.where(eq(schema.financialAccount.id, "checking"))
+			.run();
+
+		expect(spending({ include: { attributedUserIds: [null] } })).toEqual({
+			rent: 1,
+			groceries: 100,
+		});
+		expect(
+			spending({ include: { attributedUserIds: ["user", "ben"] } }),
+		).toEqual({ rent: 10, dining: 1_000 });
+		expect(spending({ exclude: { attributedUserIds: ["ben"] } })).toEqual({
+			rent: 1,
+			groceries: 100,
+			dining: 1_000,
+		});
+		expect(
+			incomeExpense({ exclude: { attributedUserIds: [null, "ben"] } }),
+		).toEqual({ income: 0, expenses: 1_000 });
+		// Attribution combines with the account, Category and Payee filters.
+		expect(
+			spending({
+				include: {
+					accountIds: ["checking"],
+					categoryGroupIds: ["food"],
+					payeeIds: [null],
+					attributedUserIds: ["user", null],
+				},
+				exclude: { categoryIds: ["dining"] },
+			}),
+		).toEqual({ groceries: 100 });
+	});
+
+	it("filters Net Worth by each account's Member Attribution, and ignores Tags", async () => {
+		addMembersAndTags();
+		db.update(schema.financialAccount)
+			.set({ attributedUserId: "user" })
+			.where(inArray(schema.financialAccount.id, ["checking", "brokerage"]))
+			.run();
+		addEntry(1_000, { attributedUserId: "ben" });
+		addEntry(200, { accountId: "old-savings", attributedUserId: "user" });
+		addEntry(-30, { accountId: "visa" });
+
+		expect(
+			await netWorth({ include: { attributedUserIds: ["user"] } }),
+		).toEqual({ assets: 71_000, liabilities: 0 });
+		expect(await netWorth({ include: { attributedUserIds: [null] } })).toEqual({
+			assets: 200,
+			liabilities: 30,
+		});
+		expect(
+			await netWorth({
+				include: { attributedUserIds: ["user"], tagIds: ["vacation"] },
+				exclude: { accountFamilies: ["investments"], tagIds: ["work"] },
+				tagMatch: "all",
+			}),
+		).toEqual({ assets: 1_000, liabilities: 0 });
 	});
 
 	it("matches Categories and Category Groups as alternatives, and an exclusion wins", () => {
@@ -396,12 +565,15 @@ describe("ReportService filters", () => {
 	});
 
 	it("rejects unknown IDs and IDs from another Budget on every report", async () => {
+		addMembersAndTags();
 		const reports = new ReportService(db);
 		for (const [field, foreignId, message] of [
 			["accountIds", "other-checking", "Account not found"],
 			["categoryGroupIds", "other-group", "Category Group not found"],
 			["categoryIds", "other-category", "Category not found"],
 			["payeeIds", "other-payee", "Payee not found"],
+			["tagIds", "other-tag", "Tag not found"],
+			["attributedUserIds", "stranger", "Member not found"],
 		] as const) {
 			for (const id of [foreignId, "unknown"]) {
 				for (const side of ["include", "exclude"] as const) {

@@ -22,10 +22,12 @@ import {
 	PopoverTitle,
 	PopoverTrigger,
 } from "@/components/ui/popover";
+import { TAG_FILTER_MODE_LABELS } from "@/lib/contracts/common";
 import {
 	listReportFilters,
 	NO_REPORT_FILTERS,
 	REPORT_FILTER_DIMENSIONS,
+	REPORT_TAG_MATCH_MODES,
 	type ReportFilterDimension,
 	type ReportFilterEntry,
 	type ReportFilterField,
@@ -49,6 +51,8 @@ const DIMENSION_LABELS: Record<ReportFilterDimension, string> = {
 	account: "Accounts",
 	category: "Categories",
 	payee: "Payees",
+	tag: "Tags",
+	member: "Member Attribution",
 };
 const FIELD_LABELS: Record<ReportFilterField, string> = {
 	accountFamilies: "Account family",
@@ -56,6 +60,8 @@ const FIELD_LABELS: Record<ReportFilterField, string> = {
 	categoryGroupIds: "Category Group",
 	categoryIds: "Category",
 	payeeIds: "Payee",
+	tagIds: "Tag",
+	attributedUserIds: "Member Attribution",
 };
 const RULES = [
 	{ rule: "include", label: "Include", relation: "is" },
@@ -147,7 +153,9 @@ function FilterEditor({
 
 	const term = search.trim().toLocaleLowerCase();
 	const entries = listReportFilters(filters);
-	const sections = REPORT_FILTER_DIMENSIONS.map((dimension) => ({
+	const sections = REPORT_FILTER_DIMENSIONS.filter(
+		(dimension) => dimension !== "member" || data.showsAttribution,
+	).map((dimension) => ({
 		dimension,
 		applies: scope.dimensions.includes(dimension),
 		groups: searchGroups(data.options[dimension], term),
@@ -212,7 +220,19 @@ function FilterEditor({
 								groups={groups}
 								filters={filters}
 								onFiltersChange={onFiltersChange}
-							/>
+							>
+								{dimension === "tag" &&
+									(groups.length > 0 ? (
+										<TagMatchSwitch
+											filters={filters}
+											onFiltersChange={onFiltersChange}
+										/>
+									) : (
+										<p className="px-2.5 text-muted-foreground">
+											No Tags in this Budget.
+										</p>
+									))}
+							</DimensionSection>
 						)
 					),
 				)}
@@ -279,6 +299,36 @@ function FilterChip({
 	);
 }
 
+/** Whether a line needs any one of the included Tags, or all of them. */
+function TagMatchSwitch({
+	filters,
+	onFiltersChange,
+}: {
+	filters: ReportFilters;
+	onFiltersChange: (filters: ReportFilters) => void;
+}) {
+	return (
+		<fieldset className="space-y-1 px-2.5 py-0.5">
+			<legend className="text-xs text-muted-foreground">
+				Match included Tags
+			</legend>
+			<div className="flex gap-1">
+				{REPORT_TAG_MATCH_MODES.map((mode) => (
+					<Button
+						key={mode}
+						variant={filters.tagMatch === mode ? "default" : "outline"}
+						size="xs"
+						aria-pressed={filters.tagMatch === mode}
+						onClick={() => onFiltersChange({ ...filters, tagMatch: mode })}
+					>
+						{TAG_FILTER_MODE_LABELS[mode]}
+					</Button>
+				))}
+			</div>
+		</fieldset>
+	);
+}
+
 function DimensionSection({
 	label,
 	count,
@@ -286,6 +336,7 @@ function DimensionSection({
 	groups,
 	filters,
 	onFiltersChange,
+	children,
 }: {
 	label: string;
 	count: number;
@@ -293,6 +344,8 @@ function DimensionSection({
 	groups: ReportFilterOptionGroup[];
 	filters: ReportFilters;
 	onFiltersChange: (filters: ReportFilters) => void;
+	/** Shown above the options. */
+	children?: React.ReactNode;
 }) {
 	const [open, setOpen] = useState(defaultOpen);
 	const Chevron = open ? ChevronDown : ChevronRight;
@@ -319,6 +372,7 @@ function DimensionSection({
 				)}
 			</CollapsibleTrigger>
 			<CollapsibleContent className="space-y-1 pb-2 pl-2.5">
+				{children}
 				{groups.map(({ parent, options }) => (
 					<ul
 						key={parent ? reportFilterKey(parent) : label}
