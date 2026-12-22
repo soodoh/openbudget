@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, max, sql } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, max, sql } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import type * as schema from "../../db/schema";
 import {
@@ -29,6 +29,10 @@ import { transitionRulesNamingDeletedRows } from "./transaction-rule-warnings";
 
 type Db = BunSQLiteDatabase<typeof schema>;
 type Reader = Pick<Db, "select">;
+
+type CategoryWithGroupKind = typeof category.$inferSelect & {
+	groupKind: CategoryGroupKind;
+};
 
 export class CategoryServiceError extends ServiceError {
 	declare readonly status: 400 | 404 | 422;
@@ -187,6 +191,72 @@ export class CategoryService {
 			...group,
 			categories: categoriesInGroup(this.db, group.id),
 		}));
+	}
+
+	/**
+	 * The budget's groups without their Categories; with `changedAfterRevision`,
+	 * only those changed after that Budget Revision.
+	 */
+	listGroups(
+		budgetId: string,
+		changedAfterRevision?: number,
+	): (typeof categoryGroup.$inferSelect)[] {
+		return this.db
+			.select()
+			.from(categoryGroup)
+			.where(
+				and(
+					eq(categoryGroup.budgetId, budgetId),
+					changedAfterRevision === undefined
+						? undefined
+						: gt(categoryGroup.updatedRevision, changedAfterRevision),
+				),
+			)
+			.orderBy(asc(categoryGroup.sortOrder), asc(categoryGroup.id))
+			.all();
+	}
+
+	/**
+	 * The budget's Categories in grid order, each with its group's kind; with
+	 * `changedAfterRevision`, only those changed after that Budget Revision.
+	 */
+	listCategories(
+		budgetId: string,
+		changedAfterRevision?: number,
+	): CategoryWithGroupKind[] {
+		return this.db
+			.select({ category, groupKind: categoryGroup.kind })
+			.from(category)
+			.innerJoin(categoryGroup, eq(category.groupId, categoryGroup.id))
+			.where(
+				and(
+					eq(categoryGroup.budgetId, budgetId),
+					changedAfterRevision === undefined
+						? undefined
+						: gt(category.updatedRevision, changedAfterRevision),
+				),
+			)
+			.orderBy(
+				asc(categoryGroup.sortOrder),
+				asc(categoryGroup.id),
+				asc(category.sortOrder),
+				asc(category.id),
+			)
+			.all()
+			.map((row) => ({ ...row.category, groupKind: row.groupKind }));
+	}
+
+	getGroup(
+		budgetId: string,
+		groupId: string,
+	): typeof categoryGroup.$inferSelect {
+		return requireGroup(this.db, budgetId, groupId);
+	}
+
+	getCategory(budgetId: string, categoryId: string): CategoryWithGroupKind {
+		const row = requireCategoryInBudget(this.db, budgetId, categoryId);
+		const { kind } = requireGroup(this.db, budgetId, row.groupId);
+		return { ...row, groupKind: kind };
 	}
 
 	createGroup(
