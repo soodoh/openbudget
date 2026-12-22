@@ -6,7 +6,7 @@ Foreign-currency **Holdings** are converted into the **Budget**'s currency with 
 
 - **One shared row per pair and day**: Rejected because any budget's Owner could then set the rates every other budget on the instance is valued with by pointing their budget at a server they control, and a changed server would be ignored until the next day.
 - **No cache for custom-server budgets**: Rejected because every page load would then make outbound requests, and the budget would have no last rate to fall back to when its server is down.
-- **Historical rates per Net Worth month**: Deferred. The Frankfurter adapter and `ensureRates` accept a `YYYY-MM-DD` day, but valuations are not recorded over time, so Net Worth holds a Holdings-mode account flat at today's value across a range. Historical conversion belongs with the daily valuation snapshots of the Market Data refresh slice.
+- **Historical rates per Net Worth month**: Deferred. The Frankfurter adapter and `ensureRates` accept a `YYYY-MM-DD` day, but valuations are not recorded over time, so Net Worth holds a Holdings-mode account flat at today's value across a range. Historical conversion belongs with the daily valuation snapshots of the Market Data refresh slice (since added: ADR-0010).
 
 ## Consequences
 

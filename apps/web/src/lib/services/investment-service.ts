@@ -47,6 +47,7 @@ import {
 	requireWriteRole,
 	ServiceError,
 } from "./payee-service";
+import { recordClosedAccountValuation } from "./write-account-balance-snapshot";
 
 export class InvestmentServiceError extends ServiceError {
 	constructor(status: ServiceError["status"], message: string) {
@@ -138,10 +139,11 @@ function sortHoldings(rows: HoldingRow[]): HoldingRow[] {
 }
 
 export interface InvestmentServiceDeps {
-	/** How Holdings are priced and converted; by default, manual prices and cached FX rates. */
+	/** How Holdings are priced and converted; by default, manual or cached market prices and cached FX rates. */
 	resolvers?: InvestmentValuationResolvers;
 	/** Caches today's FX rates before Holdings are valued; by default, from the network. */
 	fxRates?: FxRateRefresher;
+	now?: () => Date;
 }
 
 /**
@@ -154,13 +156,15 @@ export interface InvestmentServiceDeps {
 export class InvestmentService {
 	private readonly resolvers: InvestmentValuationResolvers;
 	private readonly fxRates: FxRateRefresher;
+	private readonly now: () => Date;
 
 	constructor(
 		private readonly db: LedgerDb,
-		{ resolvers, fxRates }: InvestmentServiceDeps = {},
+		{ resolvers, fxRates, now }: InvestmentServiceDeps = {},
 	) {
 		this.resolvers = resolvers ?? createInvestmentValuationResolvers(db);
 		this.fxRates = fxRates ?? createFxRateService(db);
+		this.now = now ?? (() => new Date());
 	}
 
 	async getPortfolio(budgetId: string): Promise<InvestmentPortfolioSummary> {
@@ -526,7 +530,16 @@ export class InvestmentService {
 					.set(updateValues)
 					.where(eq(financialAccount.id, accountId))
 					.run();
-				return this.buildAccountDetail(tx, budgetId, accountId);
+				const detail = this.buildAccountDetail(tx, budgetId, accountId);
+				if (detail.valuationMode !== account.valuationMode) {
+					recordClosedAccountValuation(
+						tx,
+						budgetId,
+						detail.account,
+						this.now(),
+					);
+				}
+				return detail;
 			},
 			{ behavior: "immediate" },
 		);

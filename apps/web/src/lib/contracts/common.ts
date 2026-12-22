@@ -513,6 +513,50 @@ export const HOLDING_PRICING_SOURCE_LABELS: Record<
 export const FX_RATE_SOURCES = ["frankfurter", "exchangerate_api"] as const;
 export type FxRateSource = (typeof FX_RATE_SOURCES)[number];
 
+/** Security price feeds a **Budget** brings its own API key for. */
+export const MARKET_DATA_PROVIDERS = [
+	"tiingo",
+	"twelve_data",
+	"coingecko_demo",
+] as const;
+export type MarketDataProviderId = (typeof MARKET_DATA_PROVIDERS)[number];
+export const MARKET_DATA_PROVIDER_LABELS: Record<MarketDataProviderId, string> =
+	{
+		tiingo: "Tiingo",
+		twelve_data: "Twelve Data",
+		coingecko_demo: "CoinGecko Demo",
+	};
+
+export function isMarketDataProvider(
+	value: unknown,
+): value is MarketDataProviderId {
+	return (
+		typeof value === "string" &&
+		(MARKET_DATA_PROVIDERS as readonly string[]).includes(value)
+	);
+}
+
+/** What a market symbol names, so a stock and a coin can share a ticker. */
+export const ASSET_KINDS = ["equity", "crypto"] as const;
+export type AssetKind = (typeof ASSET_KINDS)[number];
+
+/** The kind of symbol each provider prices. */
+export const MARKET_DATA_PROVIDER_ASSET_KINDS: Record<
+	MarketDataProviderId,
+	AssetKind
+> = {
+	tiingo: "equity",
+	twelve_data: "equity",
+	coingecko_demo: "crypto",
+};
+
+/** A Holding's symbol is a coin when its asset class is Cryptocurrency. */
+export function assetKindForAssetClass(
+	assetClass: InvestmentAssetClass,
+): AssetKind {
+	return assetClass === "crypto" ? "crypto" : "equity";
+}
+
 export const ACCOUNT_BALANCE_SNAPSHOT_SOURCES = [
 	"manual",
 	"csv",

@@ -183,8 +183,16 @@ The daily exchange rate that converts a **Holding**'s quote currency into the **
 _Avoid_: Conversion factor, exchange multiplier
 
 **Market Data**:
-The external feeds a **Budget** values **Holdings** with (**FX Rates** today, security prices later), configured per Budget by its Owner in `Settings > Market Data`.
+The external feeds a **Budget** values **Holdings** with (**FX Rates**, and security prices from a **Market Data Provider**), configured per Budget by its Owner in `Settings > Market Data`.
 _Avoid_: Price feed settings, quotes config
+
+**Market Data Provider**:
+A service that supplies daily security or cryptocurrency prices (Tiingo, Twelve Data, CoinGecko Demo) with the **Budget**'s own API key, for **Holdings** priced from the market; a manual price always wins over its prices.
+_Avoid_: Price source, quote vendor
+
+**Refresh Prices**:
+Fetching the day's missing market prices and **FX Rates** for a **Budget** and recording each Holdings-valued **Investment Account**'s **Account Balance Snapshot**, once a day on schedule or by an Owner or Editor, with a cooldown.
+_Avoid_: Price sync, update quotes
 
 **Account Balance Snapshot**:
 A dated historical balance record for an account used to build accurate Net Worth timelines without fabricating ledger transactions.

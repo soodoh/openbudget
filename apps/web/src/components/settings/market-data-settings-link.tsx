@@ -17,7 +17,7 @@ export function MarketDataSettingsLink({ budgetId }: { budgetId: string }) {
 					<h2>Market Data</h2>
 				</CardTitle>
 				<CardDescription>
-					Choose where exchange rates for foreign-currency Holdings come from.
+					Choose where market prices and exchange rates for Holdings come from.
 				</CardDescription>
 			</CardHeader>
 			<CardContent>

@@ -27,6 +27,7 @@ import {
 import { evaluateMinorExpression } from "@/lib/math-expression";
 import { AssetAllocationChart } from "./asset-allocation-chart";
 import { HoldingsTable } from "./holdings-table";
+import { RefreshPrices } from "./refresh-prices";
 import { UnrealizedGainLoss } from "./unrealized-gain-loss";
 
 interface InvestmentAccountDetailProps {
@@ -236,6 +237,8 @@ export function InvestmentAccountDetailView({
 						)}
 					</div>
 				</div>
+
+				<RefreshPrices budgetId={budgetId} readOnly={readOnly} />
 
 				{settingsError && (
 					<Alert variant="destructive">

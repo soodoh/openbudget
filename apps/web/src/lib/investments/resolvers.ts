@@ -13,9 +13,23 @@ export interface PriceLookupHolding {
 	manualPrice: Minor | null;
 }
 
+/** A provider's exact unit price, in major units of the currency it quotes. */
+export interface MarketQuote {
+	price: string;
+	currency: string;
+}
+
 export interface ResolvedPrice {
-	/** Unit price in the holding's `quoteCurrency` minor units, or `null` if unavailable. */
+	/**
+	 * Unit price in the holding's `quoteCurrency` minor units, or `null` if
+	 * unavailable or given as `quote` instead.
+	 */
 	unitPrice: Minor | null;
+	/**
+	 * The exact market price, when there is one. Valuation uses it at full
+	 * precision, and converts it when its currency is not the holding's.
+	 */
+	quote?: MarketQuote;
 	currency: string;
 	source: HoldingPricingSource;
 	asOf?: string | null;

@@ -1,9 +1,14 @@
-import { and, eq, lte } from "drizzle-orm";
+import { and, asc, eq, inArray, lte } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import type * as schema from "@/db/schema";
-import { financialAccount, transaction } from "@/db/schema";
+import {
+	accountBalanceSnapshot,
+	financialAccount,
+	transaction,
+} from "@/db/schema";
 import {
 	type BudgetMode,
+	type Day,
 	exceedsReportRangeCap,
 	lastDayOfMonth,
 	MAX_REPORT_MONTHS,
@@ -214,7 +219,10 @@ export class ReportService {
 
 	/**
 	 * Net worth at the end of each month of the range, after caching today's FX
-	 * rates for the budget's foreign-currency Holdings.
+	 * rates for the budget's foreign-currency Holdings. A Holdings-mode
+	 * Investment Account counts with its latest Account Balance Snapshot on or
+	 * before the month's end, or its live valuation before it has one; every
+	 * other account counts with its ledger balance.
 	 */
 	async getNetWorth(
 		budgetId: string,
@@ -253,10 +261,9 @@ export class ReportService {
 			)
 			.all();
 
-		// A Holdings-mode Investment Account's balance is its live valuation, the
-		// same `workingBalance` the sidebar shows, not a ledger sum. Valuations
-		// aren't recorded over time, so it holds flat at today's value across the
-		// range and its ledger entries are left out.
+		// A Holdings-mode Investment Account's balance is never a ledger sum, so
+		// its ledger entries are left out. This is its live valuation, the same
+		// `workingBalance` the sidebar shows, for months without a snapshot.
 		const holdingsValued = new Map<string, number>();
 		for (const account of new AccountService(this.db, this.resolvers).list(
 			budgetId,
@@ -265,6 +272,8 @@ export class ReportService {
 				holdingsValued.set(account.id, account.workingBalance);
 			}
 		}
+
+		const snapshots = this.loadSnapshots([...holdingsValued.keys()], endDay);
 
 		const runningBalance = new Map<string, number>(holdingsValued);
 		const monthlyDeltas = new Map<Month, Map<string, number>>();
@@ -291,6 +300,7 @@ export class ReportService {
 			}
 		}
 
+		let nextSnapshot = 0;
 		const points: NetWorthPoint[] = months.map((month) => {
 			const deltaMap = monthlyDeltas.get(month);
 			if (deltaMap) {
@@ -300,6 +310,13 @@ export class ReportService {
 						(runningBalance.get(accountId) ?? 0) + delta,
 					);
 				}
+			}
+
+			const monthEnd = lastDayOfMonth(month);
+			while (snapshots[nextSnapshot]?.date <= monthEnd) {
+				const { accountId, balance } = snapshots[nextSnapshot];
+				runningBalance.set(accountId, balance);
+				nextSnapshot += 1;
 			}
 
 			let assets = 0;
@@ -325,5 +342,25 @@ export class ReportService {
 			endMonth,
 			points,
 		};
+	}
+
+	/** The accounts' snapshots through `endDay`, oldest first. */
+	private loadSnapshots(accountIds: string[], endDay: Day) {
+		if (accountIds.length === 0) return [];
+		return this.db
+			.select({
+				accountId: accountBalanceSnapshot.accountId,
+				date: accountBalanceSnapshot.date,
+				balance: accountBalanceSnapshot.balance,
+			})
+			.from(accountBalanceSnapshot)
+			.where(
+				and(
+					inArray(accountBalanceSnapshot.accountId, accountIds),
+					lte(accountBalanceSnapshot.date, endDay),
+				),
+			)
+			.orderBy(asc(accountBalanceSnapshot.date))
+			.all();
 	}
 }
