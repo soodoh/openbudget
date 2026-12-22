@@ -48,6 +48,7 @@ import {
 	requireWriteRole,
 	ServiceError,
 } from "./payee-service";
+import { transitionRulesNamingDeletedRows } from "./transaction-rule-warnings";
 
 type GoalRow = typeof goal.$inferSelect;
 
@@ -569,7 +570,10 @@ export class GoalService {
 		);
 	}
 
-	/** Deletes a Goal. Rows linked to it stay in the ledger, unlinked. */
+	/**
+	 * Deletes a Goal. Rows linked to it stay in the ledger, unlinked, and a
+	 * Transaction Rule that links to it is turned off and flagged.
+	 */
 	delete(
 		budgetId: string,
 		goalId: string,
@@ -578,12 +582,13 @@ export class GoalService {
 		return this.db.transaction((tx) => {
 			requireForecastGoals(tx, budgetId, { writeAs: actorRole });
 			const found = tx
-				.select({ id: goal.id })
+				.select({ id: goal.id, name: goal.name })
 				.from(goal)
 				.where(this.scope(budgetId, goalId))
 				.get();
 			if (!found) throw new ServiceError(404, "Goal not found");
 			clearGoalLinks(tx, goalId);
+			transitionRulesNamingDeletedRows(tx, budgetId, "goal", [found]);
 			tx.delete(goal).where(this.scope(budgetId, goalId)).run();
 			return { deleted: true };
 		});

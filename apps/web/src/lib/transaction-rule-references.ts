@@ -23,7 +23,7 @@ export type RuleReferenceKind = RuleRowReferenceKind | RuleUserReferenceKind;
  */
 export type RuleReferenceSite = "condition" | "action" | "splitLine";
 
-/** Whether the reference names a Payee, Category, Tag or Account row. */
+/** Whether the reference names a Payee, Category, Tag, Account or Goal row. */
 export function isRowReference(
 	reference: RuleReference,
 ): reference is RuleReference & { kind: RuleRowReferenceKind } {
@@ -47,12 +47,12 @@ interface RuleReferenceSource {
  * Rewrites one reference: the ID to use instead, or null to drop it. A
  * dropped reference leaves the rule doing less: a list loses the ID (a
  * non-empty criterion whose IDs all map to null is removed, while an
- * already-empty criterion row stays in place as unresolved), Set Payee is
- * removed, Set Category and Convert to Transfer become Unchanged, and a
- * Reviewer or Member Attribution becomes Anyone. A blank Auto-Split line
- * `categoryId: ""` is already unresolved and is preserved without calling the
- * mapper; a non-blank Auto-Split line `categoryId` keeps its ID when the
- * mapper returns null.
+ * already-empty criterion row stays in place as unresolved), Set Payee and
+ * Link to Goal are removed, Set Category and Convert to Transfer become
+ * Unchanged, and a Reviewer or Member Attribution becomes Anyone. A blank
+ * Auto-Split line `categoryId: ""` is already unresolved and is preserved
+ * without calling the mapper; a non-blank Auto-Split line `categoryId` keeps
+ * its ID when the mapper returns null.
  */
 export type RuleReferenceMapper = (reference: RuleReference) => string | null;
 
@@ -139,6 +139,15 @@ export function mapRuleReferences(
 		if (setPayeeId === null) delete next.setPayeeId;
 		else next.setPayeeId = setPayeeId;
 	}
+	if (actions.linkGoalId !== undefined) {
+		const linkGoalId = map({
+			kind: "goal",
+			id: actions.linkGoalId,
+			site: "action",
+		});
+		if (linkGoalId === null) removeGoalLink(next);
+		else next.linkGoalId = linkGoalId;
+	}
 	const review = actions.setReviewStatus;
 	if (review?.status === "needs_review" && review.reviewerId !== null) {
 		next.setReviewStatus = {
@@ -161,6 +170,12 @@ export function mapRuleReferences(
 		};
 	}
 	return { conditions, actions: next };
+}
+
+/** Drops Link to Goal from `actions`: both of its fields, or neither. */
+function removeGoalLink(actions: RuleActions): void {
+	delete actions.linkGoalId;
+	delete actions.goalLinkKind;
 }
 
 function mapClassification(
@@ -248,8 +263,8 @@ export function ruleReferenceIds(
  *
  * Non-lossless slots (`is_not`, `has_none`, `has_all`, an `is` or `has_any`
  * criterion that would empty, `setPayeeId`, `setCategory`,
- * `convertToTransfer`, `addTagIds`, and Auto-Split line `categoryId`) keep
- * their IDs so the caller can flag or transition them.
+ * `convertToTransfer`, `linkGoalId`, `addTagIds`, and Auto-Split line
+ * `categoryId`) keep their IDs so the caller can flag or transition them.
  */
 export function pruneLosslessRuleReferences(
 	rule: RuleReferenceSource,
@@ -320,10 +335,10 @@ export interface ReconciledRuleReferences {
  * 1. Silently prunes lossless slots via `pruneLosslessRuleReferences`.
  * 2. Strips any remaining dead IDs from non-lossless slots (`is_not`,
  *    `has_none`, `has_all`, emptied `is`/`has_any`, `setPayeeId`,
- *    `setCategory`, `convertToTransfer`, `addTagIds`, Auto-Split line
- *    `categoryId` → `""`, and `setMemberAttribution` and Auto-Split line
- *    `attributedUserId` → `null`), preserving
- *    empty criterion rows and returning every non-lossless dead reference so
+ *    `setCategory`, `convertToTransfer`, `linkGoalId` with its
+ *    `goalLinkKind`, `addTagIds`, Auto-Split line `categoryId` → `""`, and
+ *    `setMemberAttribution` and Auto-Split line `attributedUserId` → `null`),
+ *    preserving empty criterion rows and returning every non-lossless dead reference so
  *    the caller can disable and warn on the rule without retaining dead IDs.
  */
 export function reconcileDeadRuleReferences(
@@ -363,6 +378,19 @@ export function reconcileDeadRuleReferences(
 			site: "action",
 		});
 		delete nextActions.setPayeeId;
+		actionsChanged = true;
+	}
+
+	if (
+		actions.linkGoalId !== undefined &&
+		isDead({ kind: "goal", id: actions.linkGoalId })
+	) {
+		nonLosslessDead.push({
+			kind: "goal",
+			id: actions.linkGoalId,
+			site: "action",
+		});
+		removeGoalLink(nextActions);
 		actionsChanged = true;
 	}
 

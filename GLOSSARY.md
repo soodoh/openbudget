@@ -221,7 +221,7 @@ A user-defined, colored label attached in any quantity to transactions, splits, 
 _Avoid_: Flag, label, hashtag
 
 **Transaction Rule**:
-An ordered, budget-scoped IF/THEN automation that matches ingested transactions by criteria (such as **Original Statement**, **Payee**, amount, or account) and applies actions including renaming, categorizing, tagging, splitting, hiding, or converting to a transfer.
+An ordered, budget-scoped IF/THEN automation that matches ingested transactions by criteria (such as **Original Statement**, **Payee**, amount, or account) and applies actions including renaming, categorizing, tagging, splitting, hiding, converting to a transfer, or linking to a **Goal** in **Forecast Mode**.
 _Avoid_: Payee renaming rule, auto-rule, filter
 
 **Attachment**:

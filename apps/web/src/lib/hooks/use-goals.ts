@@ -90,8 +90,15 @@ export function useDeleteGoal(budgetId: string) {
 			}
 			return res.json() as Promise<{ deleted: true }>;
 		},
-		// Deleting a Goal unlinks its transactions, which changes Actual and Reports.
-		onSuccess: () => invalidateBudgetFinancialQueries(client, budgetId),
+		// Deleting a Goal unlinks its transactions, which changes Actual and
+		// Reports, and turns off Transaction Rules that link to it.
+		onSuccess: () =>
+			Promise.all([
+				invalidateBudgetFinancialQueries(client, budgetId),
+				client.invalidateQueries({
+					queryKey: queryKeys.transactionRules(budgetId),
+				}),
+			]),
 	});
 }
 

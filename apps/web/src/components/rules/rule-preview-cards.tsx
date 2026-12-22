@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
 import {
 	REVIEW_STATUS_LABELS,
+	RULE_TRACE_STATUS_LABELS,
 	TRANSACTION_HIDDEN_BADGE_LABELS,
 	UNCATEGORIZED_TRANSACTION_LABELS,
 } from "@/lib/contracts/common";
@@ -14,7 +15,11 @@ import type {
 	TransferCounterpartPlan,
 } from "@/lib/contracts/transaction-rules";
 import { formatCurrency } from "@/lib/currency";
-import type { RuleNames } from "@/lib/transaction-rule-summary";
+import {
+	canShowRuleGoalLink,
+	type RuleNames,
+	snapshotGoalLinkLabel,
+} from "@/lib/transaction-rule-summary";
 import { cn } from "@/lib/utils";
 
 export function classificationLabel(
@@ -138,6 +143,9 @@ export function RulePreviewCard({
 	const addedTags = after.tagIds.filter((id) => !before.tagIds.includes(id));
 	const tagName = (id: string) => names.tags.get(id) ?? "Unknown Tag";
 	const title = row.originalStatement ?? before.payeeName ?? "Transaction";
+	const showGoalLink = canShowRuleGoalLink(names);
+	const goalBefore = snapshotGoalLinkLabel(before, names);
+	const goalAfter = snapshotGoalLinkLabel(after, names);
 	return (
 		<article
 			aria-label={title}
@@ -195,6 +203,9 @@ export function RulePreviewCard({
 							)}
 						</dd>
 					</div>
+				)}
+				{showGoalLink && goalBefore !== goalAfter && (
+					<Diff label="Goal" before={goalBefore} after={goalAfter} />
 				)}
 				{after.tagIds.length > 0 && (
 					<div className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-2">
@@ -285,6 +296,9 @@ export function RulePreviewCard({
 					>
 						#{rule.order}
 						{rule.stopped ? " ⛔ STOP" : ""}
+						{showGoalLink && rule.guards?.includes("goal_link")
+							? ` · ${RULE_TRACE_STATUS_LABELS.goal_link_skipped}`
+							: ""}
 					</li>
 				))}
 			</ul>

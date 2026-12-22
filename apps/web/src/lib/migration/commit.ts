@@ -542,6 +542,8 @@ export function commitNormalizedImport(
 				category: categoryId,
 				tag: tagId,
 				account: accountId,
+				// A backup has no Goals, so its adapter already unlinked them.
+				goal: () => null,
 				reviewer: () => null,
 				memberAttribution: () => null,
 			};
