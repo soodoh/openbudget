@@ -1,4 +1,8 @@
+import { and, eq } from "drizzle-orm";
+import { financialAccount } from "@/db/schema";
 import {
+	addDays,
+	addMonths,
 	type BudgetMode,
 	DASHBOARD_ACCOUNT_FAMILIES,
 	DASHBOARD_ACCOUNT_FAMILY_LABELS,
@@ -20,12 +24,15 @@ import {
 	type DashboardBudgetSnapshotZeroBased,
 	type DashboardCashFlowPayload,
 	type DashboardNetWorthPayload,
+	type DashboardRecentTransactionsPayload,
 	type DashboardResponse,
+	type DashboardUpcomingRecurringPayload,
 	type DashboardWidgetMeta,
 	type DashboardWidgetPayloads,
 	getDefaultDashboardPreferences,
 	normalizeDashboardPreferences,
 } from "@/lib/contracts/dashboard";
+import { recurringOccurrenceType } from "@/lib/contracts/recurring";
 import {
 	reportChange,
 	reportSavingsRate,
@@ -42,8 +49,11 @@ import {
 } from "./dashboard-preferences-service";
 import { ForecastPlanningService } from "./forecast-planning-service";
 import type { LedgerDb } from "./payee-service";
+import { RecurringService } from "./recurring-service";
 import { ReportService } from "./report-service";
+import { ReviewQueueService } from "./review-queue-service";
 import { ScheduledTransactionService } from "./scheduled-transaction-service";
+import { TransactionService } from "./transaction-service";
 
 interface DashboardWidgetContext {
 	db: LedgerDb;
@@ -51,6 +61,7 @@ interface DashboardWidgetContext {
 	mode: BudgetMode;
 	currency: string;
 	timezone: string;
+	now: Date;
 	today: Day;
 	month: Month;
 	reports: ReportService;
@@ -332,6 +343,97 @@ function loadCashFlow(ctx: DashboardWidgetContext): DashboardCashFlowPayload {
 	};
 }
 
+/** How far Upcoming Recurring looks back for missed occurrences, and ahead. */
+const UPCOMING_RECURRING_DAYS = 30;
+
+/**
+ * The Missed and Upcoming / Due occurrences around today, as the Recurring page
+ * resolves them. A schedule with a missed occurrence is behind: its later,
+ * not yet due occurrences wait until it is caught up.
+ */
+function loadUpcomingRecurring(
+	ctx: DashboardWidgetContext,
+): DashboardUpcomingRecurringPayload {
+	ctx.ensureScheduledCatchUp();
+	const from = addDays(ctx.today, -UPCOMING_RECURRING_DAYS);
+	const through = addDays(ctx.today, UPCOMING_RECURRING_DAYS);
+	const recurring = new RecurringService(ctx.db);
+	const open = [];
+	for (
+		let month = monthFromDay(from);
+		month <= monthFromDay(through);
+		month = addMonths(month, 1)
+	) {
+		for (const occurrence of recurring.getMonth(ctx.budgetId, month, ctx.now)
+			.occurrences) {
+			const { dueDate, status } = occurrence;
+			if (dueDate < from || dueDate > through) continue;
+			if (status === "missed" || status === "upcoming") open.push(occurrence);
+		}
+	}
+	const behind = new Set(
+		open
+			.filter(({ status }) => status === "missed")
+			.map(({ scheduleId }) => scheduleId),
+	);
+	const occurrences = open.filter(
+		({ scheduleId, dueDate }) =>
+			dueDate <= ctx.today || !behind.has(scheduleId),
+	);
+	return {
+		through,
+		totalDue: occurrences.reduce(
+			(total, occurrence) =>
+				recurringOccurrenceType(occurrence) === "income"
+					? total
+					: total + Math.abs(occurrence.expectedAmount),
+			0,
+		),
+		occurrences,
+	};
+}
+
+const RECENT_TRANSACTIONS_LIMIT = 5;
+
+function loadRecentTransactions(
+	ctx: DashboardWidgetContext,
+): DashboardRecentTransactionsPayload {
+	ctx.ensureScheduledCatchUp();
+	const { transactions } = new TransactionService(ctx.db).list(ctx.budgetId, {
+		isHidden: false,
+		limit: RECENT_TRANSACTIONS_LIMIT,
+	});
+	const closedAccountIds = new Set(
+		ctx.db
+			.select({ id: financialAccount.id })
+			.from(financialAccount)
+			.where(
+				and(
+					eq(financialAccount.budgetId, ctx.budgetId),
+					eq(financialAccount.closed, true),
+				),
+			)
+			.all()
+			.map(({ id }) => id),
+	);
+	return {
+		needsReviewCount: new ReviewQueueService(ctx.db).total(ctx.budgetId),
+		transactions: transactions.map((row) => ({
+			id: row.id,
+			date: row.date,
+			amount: row.amount,
+			accountName: row.accountName,
+			payeeName: row.payeeName,
+			categoryName: row.categoryName,
+			reviewStatus: row.reviewStatus,
+			entryKind: row.entryKind,
+			isTransfer: row.transferTransactionId !== null,
+			splitCount: row.splits.length,
+			accountClosed: closedAccountIds.has(row.accountId),
+		})),
+	};
+}
+
 /**
  * Internal widget registry for the visible-only Dashboard aggregator.
  * Subsequent widget slices plug in by registering a definition here.
@@ -378,6 +480,24 @@ const DASHBOARD_WIDGET_REGISTRY: ReadonlyMap<
 			load: loadAccountsSummary,
 		},
 	],
+	[
+		"upcoming_recurring",
+		{
+			id: "upcoming_recurring",
+			description: () =>
+				"Missed Scheduled Transactions and those due in the next 30 days.",
+			load: loadUpcomingRecurring,
+		},
+	],
+	[
+		"recent_transactions",
+		{
+			id: "recent_transactions",
+			description: () =>
+				"The latest register rows and a shortcut to the Review Queue.",
+			load: loadRecentTransactions,
+		},
+	],
 ]);
 
 async function assignPayload<K extends RegisteredDashboardWidgetId>(
@@ -420,6 +540,7 @@ export class DashboardService {
 			mode: budgetRow.mode,
 			currency: budgetRow.currency,
 			timezone: budgetRow.timezone,
+			now,
 			today,
 			month,
 			reports: new ReportService(this.db, undefined, this.fxRates, () => now),

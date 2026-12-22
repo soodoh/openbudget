@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { MigrationImportWizard } from "@/components/migration/migration-import-wizard";
 import type {
@@ -72,6 +72,7 @@ const preview: MigrationPreview = {
 			type: "checking",
 			sourceAccountType: null,
 			canOverrideAsCreditCard: false,
+			openingAnchor: null,
 			family: "budget",
 			onBudget: true,
 			closed: false,
@@ -86,6 +87,7 @@ const preview: MigrationPreview = {
 			type: "credit_card",
 			sourceAccountType: null,
 			canOverrideAsCreditCard: false,
+			openingAnchor: null,
 			family: "budget",
 			onBudget: true,
 			closed: false,
@@ -164,6 +166,7 @@ const monarchPreview: MigrationPreview = {
 			type: "checking",
 			sourceAccountType: null,
 			canOverrideAsCreditCard: false,
+			openingAnchor: null,
 			family: "budget",
 			onBudget: true,
 			closed: false,
@@ -178,6 +181,7 @@ const monarchPreview: MigrationPreview = {
 			type: "checking",
 			sourceAccountType: null,
 			canOverrideAsCreditCard: false,
+			openingAnchor: null,
 			family: "budget",
 			onBudget: true,
 			closed: false,
@@ -299,6 +303,7 @@ const ynabPreview: MigrationPreview = {
 			type: "checking",
 			sourceAccountType: "checking",
 			canOverrideAsCreditCard: false,
+			openingAnchor: null,
 			family: "budget",
 			onBudget: true,
 			closed: false,
@@ -313,6 +318,7 @@ const ynabPreview: MigrationPreview = {
 			type: "other_liability",
 			sourceAccountType: "mortgage",
 			canOverrideAsCreditCard: false,
+			openingAnchor: null,
 			family: "tracking",
 			onBudget: false,
 			closed: false,
@@ -327,6 +333,7 @@ const ynabPreview: MigrationPreview = {
 			type: "other_liability",
 			sourceAccountType: "lineOfCredit",
 			canOverrideAsCreditCard: true,
+			openingAnchor: null,
 			family: "tracking",
 			onBudget: false,
 			closed: true,
@@ -941,6 +948,250 @@ it("blocks the Monarch commit when re-staging with a Budget CSV fails", async ()
 		.toBeVisible();
 });
 
+const BALANCES_FILE = {
+	fileName: "balances.csv",
+	contents: "Date,Balance,Account\n2026-02-15,2500,Checking",
+};
+
+type AnchorBody = {
+	bundle: {
+		balanceHistoryFile?: { contents: string };
+		overrides?: { currentBalances: Record<string, number | null> };
+	};
+};
+
+/**
+ * Previews Checking (+$1,400 of transactions, $1,500 of them by a $2,500
+ * snapshot on 2026-02-15) and Savings (+$300, no snapshots) as the server
+ * anchors them.
+ */
+function anchoredPreview({ bundle }: AnchorBody): MigrationPreview {
+	const hasHistory = bundle.balanceHistoryFile !== undefined;
+	const currentBalances = bundle.overrides?.currentBalances ?? {};
+	const account = (
+		name: string,
+		ledger: number,
+		openingDate: string,
+		latestSnapshot: { date: string; balance: number } | null,
+		snapshotBalance: number | null,
+	): MigrationPreview["accounts"][number] => {
+		const ref = `account:${name.toLowerCase()}`;
+		const entered = currentBalances[ref];
+		const target = entered === undefined ? snapshotBalance : entered;
+		return {
+			...monarchPreview.accounts[0],
+			ref,
+			name,
+			openingAnchor: {
+				latestSnapshot,
+				opening:
+					target === null
+						? null
+						: { date: openingDate, amount: target - ledger },
+			},
+			balance: target ?? ledger,
+			sourceBalance: target,
+			matches: true,
+		};
+	};
+	return {
+		...monarchPreview,
+		counts: {
+			...(monarchPreview.counts as MigrationPreviewCounts),
+			balanceSnapshots: hasHistory ? 2 : 0,
+		},
+		accounts: [
+			account(
+				"Checking",
+				140_000,
+				"2026-02-01",
+				hasHistory ? { date: "2026-02-15", balance: 250_000 } : null,
+				hasHistory ? 240_000 : null,
+			),
+			account("Savings", 30_000, "2026-02-05", null, null),
+		],
+	};
+}
+
+function stubAnchoredPreview() {
+	return stubMonarchBudgetPreview((body) =>
+		Response.json(anchoredPreview(body as AnchorBody)),
+	);
+}
+
+async function uploadMonarchBalanceHistory() {
+	await page.getByLabelText("Choose Monarch Balance History CSV file").upload(
+		new File([BALANCES_FILE.contents], BALANCES_FILE.fileName, {
+			type: "text/csv",
+		}),
+	);
+}
+
+const anchorField = (account: string) =>
+	page.getByRole("textbox", { name: `Anchor balance for ${account}` });
+const balanceRow = (account: string) =>
+	page
+		.getByRole("table", { name: "Account balances" })
+		.getByRole("row", { name: new RegExp(`^${account} `) });
+const lastOverrides = (bodies: unknown[]) =>
+	(bodies.at(-1) as AnchorBody).bundle.overrides;
+
+it("previews a Balance History CSV, re-stages an entered anchor, and commits the same overrides", async () => {
+	const { previewBodies, commitBodies } = stubAnchoredPreview();
+	const { onCommitted } = await renderWizard();
+	await uploadMonarchTransactions();
+	const remove = page.getByRole("button", {
+		name: "Remove Balance History CSV balances.csv",
+	});
+	await uploadMonarchBalanceHistory();
+	await remove.click();
+	await expect.element(page.getByText("balances.csv")).not.toBeInTheDocument();
+	await uploadMonarchBalanceHistory();
+	await expect.element(remove).toBeVisible();
+	await page.getByRole("button", { name: "Preview Import" }).click();
+
+	await expect
+		.element(
+			page
+				.getByRole("table", { name: "Import counts" })
+				.getByRole("row", { name: "Account Balance Snapshots 2" }),
+		)
+		.toBeVisible();
+	await expect.element(anchorField("Checking")).toHaveValue("2500.00");
+	await expect
+		.element(balanceRow("Checking"))
+		.toMatchTextContent(/Snapshot from 2026-02-15.*\$1,000\.00 on 2026-02-01/);
+	await expect
+		.element(balanceRow("Checking"))
+		.toMatchTextContent(/\$2,400\.00.*Matches/);
+	await expect.element(anchorField("Savings")).toHaveValue("");
+	await expect
+		.element(balanceRow("Savings"))
+		.toMatchTextContent("Not anchored");
+
+	await anchorField("Savings").fill("$5,000.00");
+	await userEvent.keyboard("{Enter}");
+	await expect
+		.element(balanceRow("Savings"))
+		.toMatchTextContent(/\$4,700\.00 on 2026-02-05.*\$5,000\.00.*Matches/);
+	await expect.element(anchorField("Savings")).toHaveValue("5000.00");
+	expect(commitBodies).toEqual([]);
+
+	await page.getByRole("button", { name: "Import Budget" }).click();
+	await vi.waitFor(() => expect(onCommitted).toHaveBeenCalled());
+	const base = {
+		transactionsFiles: [TX_FILE],
+		balanceHistoryFile: BALANCES_FILE,
+	};
+	const bundle = {
+		...base,
+		overrides: { currentBalances: { "account:savings": 500_000 } },
+	};
+	expect(previewBodies).toEqual([
+		{ source: "monarch", bundle: base },
+		{ source: "monarch", bundle },
+	]);
+	expect(commitBodies).toEqual([
+		{ source: "monarch", bundle, name: "Monarch Money" },
+	]);
+});
+
+it("clears a snapshot anchor on blur and restores it", async () => {
+	const { previewBodies } = stubAnchoredPreview();
+	await renderWizard();
+	await uploadMonarchTransactions();
+	await page.getByRole("button", { name: "Preview Import" }).click();
+	await expect.element(anchorField("Checking")).toHaveValue("");
+	await uploadMonarchBalanceHistory();
+	await expect.element(anchorField("Checking")).toHaveValue("2500.00");
+
+	await anchorField("Checking").fill("");
+	await anchorField("Savings").click();
+	await expect
+		.element(balanceRow("Checking"))
+		.toMatchTextContent(/Not anchored.*\$1,400\.00/);
+	expect(lastOverrides(previewBodies)).toEqual({
+		currentBalances: { "account:checking": null },
+	});
+
+	await page.getByRole("button", { name: "Use snapshot for Checking" }).click();
+	await expect.element(anchorField("Checking")).toHaveValue("2500.00");
+	await expect.element(balanceRow("Checking")).toMatchTextContent("$2,400.00");
+	expect(lastOverrides(previewBodies)).toBeUndefined();
+	const previewed = previewBodies.length;
+
+	// Focus and blur without an edit keeps the snapshot anchor.
+	await anchorField("Checking").click();
+	await anchorField("Savings").click();
+	await expect
+		.element(balanceRow("Checking"))
+		.toMatchTextContent("Snapshot from 2026-02-15");
+	expect(previewBodies).toHaveLength(previewed);
+});
+
+it("treats a retyped snapshot amount as the current balance, and drops cleared anchors with the file", async () => {
+	const { previewBodies } = stubAnchoredPreview();
+	await renderWizard();
+	await uploadMonarchTransactions();
+	await uploadMonarchBalanceHistory();
+	await expect
+		.element(
+			page.getByRole("button", {
+				name: "Remove Balance History CSV balances.csv",
+			}),
+		)
+		.toBeVisible();
+	await page.getByRole("button", { name: "Preview Import" }).click();
+
+	await anchorField("Checking").fill("2500");
+	await userEvent.keyboard("{Enter}");
+	await expect
+		.element(balanceRow("Checking"))
+		.toMatchTextContent(/Current balance.*\$2,500\.00.*Matches/);
+	expect(lastOverrides(previewBodies)).toEqual({
+		currentBalances: { "account:checking": 250_000 },
+	});
+
+	await anchorField("Checking").fill("");
+	await userEvent.keyboard("{Enter}");
+	await expect
+		.element(balanceRow("Checking"))
+		.toMatchTextContent(/Not anchored.*\$1,400\.00/);
+	await page
+		.getByRole("button", { name: "Remove Balance History CSV balances.csv" })
+		.click();
+	await expect
+		.element(
+			page
+				.getByRole("table", { name: "Import counts" })
+				.getByRole("row", { name: "Account Balance Snapshots 0" }),
+		)
+		.toBeVisible();
+	expect(previewBodies.at(-1)).toEqual({
+		source: "monarch",
+		bundle: { transactionsFiles: [TX_FILE] },
+	});
+});
+
+it("won't import while an anchor balance isn't an amount", async () => {
+	const { previewBodies, commitBodies } = stubAnchoredPreview();
+	await renderWizard();
+	await uploadMonarchTransactions();
+	await page.getByRole("button", { name: "Preview Import" }).click();
+	await anchorField("Savings").fill("lots");
+	await page.getByRole("button", { name: "Import Budget" }).click();
+	await expect
+		.element(page.getByText("Enter an amount, or clear the field."))
+		.toBeVisible();
+	await expect.element(anchorField("Savings")).toHaveValue("lots");
+	expect(previewBodies).toHaveLength(1);
+	expect(commitBodies).toEqual([]);
+
+	await anchorField("Savings").fill("");
+	await page.getByRole("button", { name: "Import Budget" }).click();
+	await vi.waitFor(() => expect(commitBodies).toHaveLength(1));
+});
+
 it("renders OpenBudget backup previews with duplicate Category Group, Category, and Tag names without key collisions", async () => {
 	stubApi({
 		...preview,
@@ -1201,6 +1452,7 @@ it("renders Preview errors safely without crashing when the source currency is u
 					type: "checking",
 					sourceAccountType: "checking",
 					canOverrideAsCreditCard: false,
+					openingAnchor: null,
 					family: "budget",
 					onBudget: true,
 					closed: false,
@@ -1293,6 +1545,7 @@ it("switches between Connect YNAB API (PAT) and Upload YNAB Export ZIP tabs, pre
 				type: "checking",
 				sourceAccountType: null,
 				canOverrideAsCreditCard: false,
+				openingAnchor: null,
 				family: "budget",
 				onBudget: true,
 				closed: false,
@@ -1307,6 +1560,7 @@ it("switches between Connect YNAB API (PAT) and Upload YNAB Export ZIP tabs, pre
 				type: "credit_card",
 				sourceAccountType: null,
 				canOverrideAsCreditCard: false,
+				openingAnchor: null,
 				family: "budget",
 				onBudget: true,
 				closed: false,

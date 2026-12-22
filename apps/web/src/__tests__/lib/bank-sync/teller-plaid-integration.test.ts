@@ -11,6 +11,7 @@ import { syncConnection } from "@/lib/bank-sync/sync-scheduler";
 import { createVault, type Vault } from "@/lib/crypto/vault";
 import type { LookupFn } from "@/lib/net/ssrf";
 import { getBankSyncOverview } from "@/lib/services/bank-sync-service";
+import { InvestmentService } from "@/lib/services/investment-service";
 import { TransactionService } from "@/lib/services/transaction-service";
 import { testConfig } from "../../test-config";
 import { createTestDb } from "../../test-utils";
@@ -897,5 +898,178 @@ describe("Teller & BYO Plaid end-to-end sync pipeline and RBAC integration", () 
 				"viewer",
 			),
 		).rejects.toMatchObject({ status: 403 });
+	});
+
+	it("BYO Plaid Holdings: a linked Investment Account syncs positions over HTTP, and Plaid errors map to connection health without touching them", async () => {
+		let failure: Response | null = null;
+		let btcQuantity = "0.123456789012345678";
+		const account = {
+			account_id: "inv_1",
+			name: "Brokerage",
+			type: "investment",
+			subtype: "brokerage",
+			balances: { current: 1650.0, iso_currency_code: "USD" },
+		};
+		const position = {
+			account_id: "inv_1",
+			iso_currency_code: "USD",
+			institution_price_as_of: "2025-12-04",
+		};
+		const holdingsBody = () =>
+			JSON.stringify({
+				accounts: [account],
+				securities: [
+					{
+						security_id: "vti",
+						ticker_symbol: "VTI",
+						name: "VTI",
+						type: "etf",
+					},
+					{
+						security_id: "btc",
+						ticker_symbol: "BTC",
+						name: "Bitcoin",
+						type: "cryptocurrency",
+					},
+					{
+						security_id: "usd",
+						ticker_symbol: "CUR:USD",
+						name: "U S Dollar",
+						type: "cash",
+						is_cash_equivalent: true,
+					},
+				],
+				holdings: [
+					{
+						...position,
+						security_id: "vti",
+						quantity: 2.5,
+						institution_price: 250.125,
+						institution_value: 625.31,
+						cost_basis: 550,
+					},
+					{
+						...position,
+						security_id: "btc",
+						quantity: "BTC_QUANTITY",
+						institution_price: 0.004,
+						institution_value: 0,
+						cost_basis: null,
+					},
+					{
+						...position,
+						security_id: "usd",
+						quantity: 150,
+						institution_price: 1,
+						institution_value: 150,
+						cost_basis: 150,
+					},
+				],
+				// Sent as a raw JSON number: float64 can't hold these digits.
+			}).replace('"BTC_QUANTITY"', btcQuantity);
+		const fetchMock = vi.fn(async (pinnedUrl: string) => {
+			switch (new URL(pinnedUrl).pathname) {
+				case "/item/public_token/exchange":
+					return Response.json({
+						access_token: PLAID_ACCESS_TOKEN,
+						item_id: "item_inv_1",
+					});
+				case "/accounts/get":
+					return Response.json({ accounts: [account] });
+				case "/investments/holdings/get":
+					return failure?.clone() ?? new Response(holdingsBody());
+				default:
+					return new Response("Not Found", { status: 404 });
+			}
+		});
+		const providerDeps = { fetch: fetchMock, lookup: publicLookup };
+		const connections = new BankConnectionService(db, {
+			vault: () => vault,
+			provider: providerDeps,
+		});
+		const { id: connectionId } = await connections.connect("budget", "owner", {
+			provider: "plaid",
+			setupToken: JSON.stringify({
+				clientId: PLAID_CLIENT_ID,
+				secret: PLAID_SECRET,
+				environment: "sandbox",
+				publicToken: "public-inv-1",
+			}),
+		});
+		const { links: linked } = await new BankAccountLinkService(db, {
+			vault: () => vault,
+			providerDeps,
+			now: () => NOW,
+		}).link("budget", connectionId, "owner", {
+			links: [
+				{
+					externalAccountId: "inv_1",
+					target: { kind: "new", name: "Brokerage", type: "inv_brokerage" },
+				},
+			],
+		});
+		const investments = new InvestmentService(db, { now: () => NOW });
+		const detail = () =>
+			investments.getAccountDetail("budget", linked[0].accountId);
+		const sync = () =>
+			syncConnection(db, connectionId, {
+				clock: () => NOW,
+				deps: { vault: () => vault, providerDeps },
+			});
+
+		const synced = await detail();
+		expect(synced).toMatchObject({
+			valuationMode: "holdings",
+			cashSettlementBalance: 15_000,
+			holdings: [
+				{
+					symbol: "BTC",
+					assetClass: "crypto",
+					quantity: "0.123456789012345678",
+				},
+				// 2.5 × $250.125 rounds once, at the end.
+				{
+					symbol: "VTI",
+					quantity: "2.5",
+					averageCostBasis: 22_000,
+					marketValue: 62_531,
+				},
+			],
+		});
+		expect(synced.account.workingBalance).toBe(77_531);
+
+		btcQuantity = "0.5";
+		for (const { status, body, health } of [
+			{
+				status: 400,
+				body: { error_type: "ITEM_ERROR", error_code: "ITEM_LOGIN_REQUIRED" },
+				health: "reconnect_required",
+			},
+			{
+				status: 400,
+				body: { error_type: "ITEM_ERROR", error_code: "PRODUCT_NOT_READY" },
+				health: "error",
+			},
+			{
+				status: 400,
+				body: {
+					error_type: "ITEM_ERROR",
+					error_code: "PRODUCTS_NOT_SUPPORTED",
+				},
+				health: "active",
+			},
+		]) {
+			failure = Response.json(body, { status });
+			await sync();
+			expect(connections.list("budget")[0].status).toBe(health);
+			expect(await detail()).toEqual(synced);
+		}
+
+		failure = null;
+		await sync();
+		expect((await detail()).holdings[0]).toMatchObject({
+			id: synced.holdings[0].id,
+			quantity: "0.5",
+		});
 	});
 });

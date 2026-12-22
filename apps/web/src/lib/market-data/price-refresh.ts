@@ -58,6 +58,7 @@ import {
 	marketSymbolKey,
 	normalizeSymbol,
 	providersForAssetKind,
+	readInstitutionPrice,
 } from "./price-cache";
 import { createMarketDataProvider, type ProviderQuotes } from "./providers";
 
@@ -72,9 +73,11 @@ const UNREADABLE_KEY =
 type ProviderConfigRow = typeof marketDataProviderConfig.$inferSelect;
 type RefreshStateRow = typeof budgetMarketDataSetting.$inferSelect;
 
-/** A symbol to price, and whether some Holding of it is kept in US dollars. */
 interface WantedSymbol extends MarketSymbol {
+	/** Some Holding of it is kept in US dollars. */
 	heldInUsd: boolean;
+	/** Every Holding of it has its institution's price to fall back on. */
+	institutionPriced: boolean;
 }
 
 export interface PriceRefreshDeps {
@@ -287,7 +290,7 @@ export class PriceRefreshService {
 		budgetId: string,
 		valuationDate: Day,
 	): Promise<Omit<RefreshPricesResult, "started">> {
-		let missing = this.wantedSymbols(budgetId).filter(
+		let missing = this.wantedSymbols(budgetId, valuationDate).filter(
 			(wanted) => !hasCachedPrice(this.db, wanted, valuationDate),
 		);
 		const missingCount = missing.length;
@@ -347,7 +350,9 @@ export class PriceRefreshService {
 		}
 		return {
 			fetchedCount: missingCount - missing.length,
-			unpricedSymbols: missing.map(({ symbol }) => symbol),
+			unpricedSymbols: missing
+				.filter(({ institutionPriced }) => !institutionPriced)
+				.map(({ symbol }) => symbol),
 			providerErrors,
 		};
 	}
@@ -356,12 +361,13 @@ export class PriceRefreshService {
 	 * The distinct market symbols of the Budget's open Holdings-mode accounts.
 	 * Manually priced Holdings and `Balance Only` accounts need none.
 	 */
-	private wantedSymbols(budgetId: string): WantedSymbol[] {
+	private wantedSymbols(budgetId: string, valuationDate: Day): WantedSymbol[] {
 		const rows = this.db
 			.select({
 				symbol: investmentHolding.symbol,
 				assetClass: investmentHolding.assetClass,
 				quoteCurrency: investmentHolding.quoteCurrency,
+				externalHoldingId: investmentHolding.externalHoldingId,
 			})
 			.from(investmentHolding)
 			.innerJoin(
@@ -391,6 +397,14 @@ export class PriceRefreshService {
 				heldInUsd:
 					(wanted.get(key)?.heldInUsd ?? false) ||
 					row.quoteCurrency.toUpperCase() === "USD",
+				institutionPriced:
+					(wanted.get(key)?.institutionPriced ?? true) &&
+					row.externalHoldingId !== null &&
+					readInstitutionPrice(
+						this.db,
+						row.externalHoldingId,
+						valuationDate,
+					) !== undefined,
 			});
 		}
 		return [...wanted.values()].sort((a, b) =>

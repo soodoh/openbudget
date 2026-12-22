@@ -11,6 +11,8 @@ import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { InvestmentAccountDetailView } from "@/components/investments/investment-account-detail";
 import { InvestmentsPortfolio } from "@/components/investments/investments-portfolio";
+import type { BankConnectionDto } from "@/lib/contracts/bank-sync";
+import type { BudgetRole } from "@/lib/contracts/common";
 import type {
 	HoldingDto,
 	InvestmentAccountDetail,
@@ -18,7 +20,12 @@ import type {
 } from "@/lib/contracts/investments";
 import { AMOUNT_MASK, HideAmountsProvider } from "@/lib/hide-amounts";
 import { makeAccount } from "../../account-fixture";
+import { BANK_SYNC_URL, bankSyncOverview } from "../bank-sync-fixtures";
 import { MARKET_DATA_URL, marketDataSettings } from "../market-data-fixtures";
+import {
+	makeConnection,
+	makeLink,
+} from "../settings/bank-sync-settings-harness";
 
 function buildWorkedExampleDetail(
 	overrides: Partial<InvestmentAccountDetail> = {},
@@ -157,6 +164,7 @@ function stubDetailWith(holdings: HoldingDto[]) {
 				return Response.json(buildWorkedExampleDetail({ holdings }));
 			}
 			if (url === MARKET_DATA_URL) return Response.json(marketDataSettings());
+			if (url === BANK_SYNC_URL) return Response.json(bankSyncOverview());
 			throw new Error(`Unexpected request ${url}`);
 		}),
 	);
@@ -257,6 +265,10 @@ async function renderWithRouter(
 					getParentRoute: () => budgetRoute,
 					path: "accounts/$accountId",
 				}),
+				createRoute({
+					getParentRoute: () => budgetRoute,
+					path: "settings/bank-sync",
+				}),
 			]),
 		]),
 		history: createMemoryHistory({
@@ -278,6 +290,7 @@ describe("Investments Portfolio & Account Detail UI", () => {
 					return Response.json(buildPortfolio());
 				}
 				if (url === MARKET_DATA_URL) return Response.json(marketDataSettings());
+				if (url === BANK_SYNC_URL) return Response.json(bankSyncOverview());
 				throw new Error(`Unexpected request ${url}`);
 			}),
 		);
@@ -385,6 +398,7 @@ describe("Investments Portfolio & Account Detail UI", () => {
 					]);
 				}
 				if (url === MARKET_DATA_URL) return Response.json(marketDataSettings());
+				if (url === BANK_SYNC_URL) return Response.json(bankSyncOverview());
 				throw new Error(`Unexpected request ${method} ${url}`);
 			}),
 		);
@@ -493,6 +507,7 @@ describe("Investments Portfolio & Account Detail UI", () => {
 					return Response.json(buildWorkedExampleDetail());
 				}
 				if (url === MARKET_DATA_URL) return Response.json(marketDataSettings());
+				if (url === BANK_SYNC_URL) return Response.json(bankSyncOverview());
 				throw new Error(`Unexpected request ${url}`);
 			}),
 		);
@@ -548,6 +563,7 @@ describe("Investments Portfolio & Account Detail UI", () => {
 					return Response.json(buildWorkedExampleDetail());
 				}
 				if (url === MARKET_DATA_URL) return Response.json(marketDataSettings());
+				if (url === BANK_SYNC_URL) return Response.json(bankSyncOverview());
 				throw new Error(`Unexpected request ${url}`);
 			}),
 		);
@@ -741,6 +757,7 @@ describe("Investments Portfolio & Account Detail UI", () => {
 								},
 							}),
 						);
+					if (url === BANK_SYNC_URL) return Response.json(bankSyncOverview());
 					if (url === "/api/budgets/b1/investments")
 						return Response.json(buildPortfolio());
 					if (url === "/api/budgets/b1/investments/inv-crypto")
@@ -772,4 +789,201 @@ describe("Investments Portfolio & Account Detail UI", () => {
 			else await expect.element(button).toBeEnabled();
 		},
 	);
+
+	describe("linked to a Bank Connection", () => {
+		const SYNC_URL = `${BANK_SYNC_URL}/connections/connection-1/links/link-1/sync`;
+		const panel = () => page.getByTestId("linked-bank-connection");
+		const syncNow = () => page.getByRole("button", { name: "Sync Now" });
+		const synced = () => ({
+			...buildWorkedExampleDetail().holdings[0],
+			externalHoldingId: "inv_1:sec_btc",
+		});
+
+		/** The account's detail and its link; Sync Now answers `respond`. */
+		function stubLinked({
+			role = "owner",
+			connection = {},
+			linkedAccountId = "inv-crypto",
+			afterSync = [synced()],
+			respond,
+		}: {
+			role?: BudgetRole;
+			connection?: Partial<BankConnectionDto>;
+			linkedAccountId?: string;
+			/** The Holdings once a Sync Now has run. */
+			afterSync?: HoldingDto[];
+			respond?: () => Response;
+		} = {}) {
+			let holdings = [synced(), buildSapHolding()];
+			const linked = makeConnection({
+				provider: "plaid",
+				displayName: "Plaid (Vanguard)",
+				...connection,
+			});
+			const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+				if (url === "/api/budgets/b1/investments/inv-crypto") {
+					return Response.json(buildWorkedExampleDetail({ holdings }));
+				}
+				if (url === MARKET_DATA_URL) return Response.json(marketDataSettings());
+				if (url === BANK_SYNC_URL) {
+					return Response.json(
+						bankSyncOverview(role, {
+							connections: [linked],
+							links: [
+								makeLink({
+									accountId: linkedAccountId,
+									accountType: "inv_crypto",
+									syncMode: "balance_only",
+								}),
+							],
+						}),
+					);
+				}
+				if (url === SYNC_URL && init?.method === "POST") {
+					if (respond) return respond();
+					// The sync is over before the page asks again.
+					holdings = afterSync;
+					return Response.json(
+						{ started: true, connection: { ...linked, syncing: true } },
+						{ status: 202 },
+					);
+				}
+				throw new Error(`Unexpected request ${url}`);
+			});
+			vi.stubGlobal("fetch", fetch);
+			return () => fetch.mock.calls.filter(([url]) => url === SYNC_URL).length;
+		}
+
+		const renderDetail = (
+			readOnly = false,
+			options?: { hideAmounts?: boolean },
+		) =>
+			renderWithRouter(
+				<InvestmentAccountDetailView
+					budgetId="b1"
+					accountId="inv-crypto"
+					readOnly={readOnly}
+				/>,
+				options,
+			);
+
+		it("shows the connection's status, marks synced Holdings only, and shows what Sync Now brings in", async () => {
+			const syncs = stubLinked({
+				role: "editor",
+				afterSync: [{ ...synced(), quantity: "0.5" }],
+			});
+			await renderDetail();
+
+			await expect.element(panel()).toMatchTextContent("Plaid (Vanguard)");
+			await expect.element(panel()).toMatchTextContent("Connected");
+			await expect
+				.element(panel())
+				.toMatchTextContent(/Last synced Dec 1, 2025/);
+			await expect
+				.element(page.getByTestId("holding-synced-h-btc"))
+				.toHaveTextContent("Synced");
+			await expect
+				.element(page.getByTestId("holding-synced-h-sap"))
+				.not.toBeInTheDocument();
+
+			await syncNow().click();
+			await expect
+				.element(page.getByTestId("holding-qty-h-btc"))
+				.toHaveTextContent("0.5");
+			expect(syncs()).toBe(1);
+		});
+
+		it("waits out the Sync Now cooldown", async () => {
+			stubLinked({
+				respond: () =>
+					Response.json(
+						{
+							error: "Sync Now is available again in 4 minutes.",
+							retryAfterSeconds: 240,
+						},
+						{ status: 429, headers: { "Retry-After": "240" } },
+					),
+			});
+			await renderDetail();
+			await syncNow().click();
+
+			await expect
+				.element(panel())
+				.toMatchTextContent("Sync Now is available again in 4 minutes.");
+			await expect.element(syncNow()).toBeDisabled();
+		});
+
+		it("explains a connection that needs Reconnect and Holdings that were not synced", async () => {
+			stubLinked({
+				connection: {
+					status: "reconnect_required",
+					lastError: "Your bank login needs attention.",
+					providerErrors: [
+						{
+							code: "holding_not_supported",
+							message: "Short TSLA was not synced.",
+							externalAccountId: "ACT-1",
+						},
+						{
+							code: "other",
+							message: "About another account.",
+							externalAccountId: "ACT-2",
+						},
+					],
+				},
+			});
+			await renderDetail();
+
+			await expect
+				.element(panel())
+				.toMatchTextContent("Your bank login needs attention.");
+			await expect
+				.element(panel())
+				.toMatchTextContent("Short TSLA was not synced.");
+			await expect
+				.element(panel())
+				.not.toMatchTextContent("About another account.");
+			await expect
+				.element(page.getByRole("link", { name: "Manage Bank Sync" }))
+				.toHaveAttribute("href", "/budgets/b1/settings/bank-sync");
+		});
+
+		it("lets a Viewer see the status but not sync", async () => {
+			stubLinked({ role: "viewer" });
+			await renderDetail(true);
+
+			await expect.element(panel()).toMatchTextContent("Connected");
+			await expect
+				.element(page.getByTestId("holding-synced-h-btc"))
+				.toBeVisible();
+			await expect.element(syncNow()).not.toBeInTheDocument();
+		});
+
+		it("masks synced quantities and values under Hide Amounts", async () => {
+			stubLinked();
+			await renderDetail(false, { hideAmounts: true });
+
+			await expect.element(panel()).toMatchTextContent("Connected");
+			await expect.element(panel()).not.toMatchTextContent("$");
+			for (const cell of ["qty", "cost", "value"]) {
+				await expect
+					.element(page.getByTestId(`holding-${cell}-h-btc`))
+					.toHaveTextContent(AMOUNT_MASK);
+			}
+			await expect
+				.element(page.getByTestId("investment-working-balance"))
+				.toHaveTextContent(AMOUNT_MASK);
+		});
+
+		it("shows nothing about Bank Sync on an account that is not linked", async () => {
+			stubLinked({ linkedAccountId: "another-account" });
+			await renderDetail();
+
+			await expect.element(page.getByTestId("holding-row-h-btc")).toBeVisible();
+			await expect.element(panel()).not.toBeInTheDocument();
+			await expect
+				.element(page.getByTestId("holding-synced-h-btc"))
+				.not.toBeInTheDocument();
+		});
+	});
 });

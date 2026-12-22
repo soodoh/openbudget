@@ -8,6 +8,7 @@ import type {
 } from "@/lib/contracts/planning";
 import { reportAverage } from "@/lib/contracts/report-average";
 import type { ReportDrillDownTargetInput } from "@/lib/contracts/report-drill-down";
+import { incomeRowName } from "@/lib/contracts/report-presentation";
 import { cn } from "@/lib/utils";
 
 type FigureKey = keyof IncomeExpenseReport["total"];
@@ -149,8 +150,7 @@ export function IncomeExpenseMatrix({
 					{sectionHeader("Income")}
 					{report.incomeRows.map((row) => {
 						const byPayee = row.source === "payee";
-						const name =
-							row.name ?? (byPayee ? "No Payee" : "Uncategorized Income");
+						const name = incomeRowName(row);
 						return (
 							<tr key={row.id ?? ""} className="border-t">
 								<th
