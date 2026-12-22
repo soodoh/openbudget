@@ -1680,3 +1680,76 @@ describe("loan auto-interest migration", () => {
 		]);
 	});
 });
+
+describe("schedule link on primary rows migration", () => {
+	it("keeps each posting's Scheduled Transaction on its primary row and clears it from the transfer counterparts", ({
+		onTestFinished,
+	}) => {
+		const sqlite = new Database(":memory:");
+		onTestFinished(() => sqlite.close());
+		sqlite.run("PRAGMA foreign_keys = ON");
+		const primaryOnly = journal.entries.find(({ tag }) =>
+			tag.endsWith("_schedule_link_primary_only"),
+		);
+		if (!primaryOnly) throw new Error("Missing schedule link migration");
+		migrateThrough(sqlite, primaryOnly.idx - 1);
+		// Budget "here" posted its rows itself, so each primary was inserted
+		// first. Budget "restored" got its rows from a backup, older than the
+		// budget and in id order.
+		sqlite.run(`
+			INSERT INTO user (id, name, email) VALUES ('u1', 'Test User', 'migration@example.test');
+			INSERT INTO budget (id, name, created_by, created_at) VALUES
+				('here', 'Here', 'u1', 1000), ('restored', 'Restored', 'u1', 5000);
+			INSERT INTO financial_account (id, budget_id, name, type) VALUES
+				('checking', 'here', 'Checking', 'checking'), ('savings', 'here', 'Savings', 'savings'),
+				('r-checking', 'restored', 'Checking', 'checking'), ('r-savings', 'restored', 'Savings', 'savings');
+			INSERT INTO scheduled_transaction (id, account_id, transfer_account_id, frequency, next_date, amount) VALUES
+				('plain', 'checking', 'savings', 'monthly', '2026-04-01', -100),
+				('swapped', 'savings', 'checking', 'monthly', '2026-04-01', -100),
+				('rewritten', 'savings', 'checking', 'monthly', '2026-04-01', 100),
+				('split', 'savings', NULL, 'monthly', '2026-04-01', -100),
+				('bill', 'savings', NULL, 'monthly', '2026-04-01', -100),
+				('r-swapped', 'r-savings', 'r-checking', 'monthly', '2026-04-01', -100),
+				('r-zero', 'r-checking', 'r-savings', 'monthly', '2026-04-01', 0);
+			INSERT INTO "transaction" (id, account_id, date, amount, scheduled_transaction_id, transfer_transaction_id, created_at) VALUES
+				('z-plain-primary', 'checking', '2026-03-01', -100, 'plain', 'a-plain-other', 2000),
+				('a-plain-other', 'savings', '2026-03-01', 100, 'plain', 'z-plain-primary', 2000),
+				('z-swapped-primary', 'checking', '2026-03-01', -100, 'swapped', 'a-swapped-other', 2000),
+				('a-swapped-other', 'savings', '2026-03-01', 100, 'swapped', 'z-swapped-primary', 2000),
+				('z-rewritten-primary', 'checking', '2026-03-01', -100, 'rewritten', 'a-rewritten-other', 2000),
+				('a-rewritten-other', 'savings', '2026-03-01', 100, 'rewritten', 'z-rewritten-primary', 2000),
+				('z-split-primary', 'checking', '2026-03-01', -100, 'split', NULL, 2000),
+				('a-split-other', 'savings', '2026-03-01', 60, 'split', 'z-split-primary', 2000),
+				('bill-primary', 'checking', '2026-03-01', -100, 'bill', NULL, 2000),
+				('converted-primary', 'checking', '2026-02-01', -100, 'bill', 'converted-other', 2000),
+				('converted-other', 'savings', '2026-02-01', 100, NULL, 'converted-primary', 2000),
+				('survivor-other', 'savings', '2026-02-01', 100, 'plain', NULL, 2000),
+				('survivor-primary', 'checking', '2026-01-01', -100, 'plain', NULL, 2000),
+				('a-r-swapped-other', 'r-savings', '2026-03-01', 100, 'r-swapped', 'z-r-swapped-primary', 2000),
+				('z-r-swapped-primary', 'r-checking', '2026-03-01', -100, 'r-swapped', 'a-r-swapped-other', 2000),
+				('a-r-zero-other', 'r-savings', '2026-03-01', 0, 'r-zero', 'z-r-zero-primary', 2000),
+				('z-r-zero-primary', 'r-checking', '2026-03-01', 0, 'r-zero', 'a-r-zero-other', 2000);
+			INSERT INTO transaction_split (id, transaction_id, transfer_transaction_id, amount) VALUES
+				('line-1', 'z-split-primary', 'a-split-other', -60), ('line-2', 'z-split-primary', NULL, -40);
+		`);
+		migrate(drizzle(sqlite), { migrationsFolder });
+
+		expect(
+			sqlite
+				.query(
+					`SELECT id, scheduled_transaction_id FROM "transaction" WHERE scheduled_transaction_id IS NOT NULL ORDER BY id`,
+				)
+				.values(),
+		).toEqual([
+			["bill-primary", "bill"],
+			["converted-primary", "bill"],
+			["survivor-primary", "plain"],
+			["z-plain-primary", "plain"],
+			["z-r-swapped-primary", "r-swapped"],
+			["z-r-zero-primary", "r-zero"],
+			["z-rewritten-primary", "rewritten"],
+			["z-split-primary", "split"],
+			["z-swapped-primary", "swapped"],
+		]);
+	});
+});

@@ -432,7 +432,9 @@ Scheduled Transactions come back whole: splits, tags, transfers, `status`,
 `nextDate` and `autoPost`, plus the posting history
 (`scheduledTransactionOccurrences`, including skipped and linked occurrences
 and the transaction a linked one points at) and each posted transaction's
-`scheduledTransactionId`. Occurrences restore after transactions, since a
+`scheduledTransactionId`. Only a posting's primary row names its schedule;
+older backups also name it on the transfer counterparts, which
+`dropCounterpartScheduleLinks` clears without a warning. Occurrences restore after transactions, since a
 linked one refers to a transaction. The posting history is what stops the lazy catch-up
 (`ScheduledTransactionService.catchUp`) from posting an occurrence that already
 posted. A file older than the posting history restores its schedules with an

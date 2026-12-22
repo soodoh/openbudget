@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as schema from "@/db/schema";
 import { isLoanAccountType, LOAN_ACCOUNT_TYPES } from "@/lib/contracts/common";
 import { BACKUP_FORMAT_VERSION } from "@/lib/contracts/export";
+import type { CreateScheduledInput } from "@/lib/contracts/planning";
 import { generateId } from "@/lib/id";
 import { commitNormalizedImport } from "@/lib/migration/commit";
 import {
@@ -2325,6 +2326,96 @@ describe("Migration Import: Scheduled Transactions and Account Balance Snapshots
 			({ scheduledTransactionId }) => scheduledTransactionId,
 		);
 		expect(linked).toEqual(Array(3).fill(restoredSchedule.id));
+	});
+
+	it("restores a backup that named the schedule on transfer counterparts too with only the primary rows posted", async () => {
+		const { budget, checking } = seedRentBudget();
+		const savings = new AccountService(db).create(budget.id, {
+			name: "Savings",
+			type: "savings",
+		});
+		const post = (input: Partial<CreateScheduledInput>) => {
+			const { id } = schedules.create(budget.id, {
+				accountId: checking.id,
+				frequency: "monthly",
+				nextDate: "2026-03-01",
+				amount: -500,
+				autoPost: false,
+				...input,
+			});
+			schedules.postOccurrence(budget.id, id, "2026-03-01");
+			return id;
+		};
+		post({ memo: "Plain", transferAccountId: savings.id });
+		const swapped = post({ memo: "Swapped", transferAccountId: savings.id });
+		schedules.update(budget.id, swapped, {
+			accountId: savings.id,
+			transferAccountId: checking.id,
+		});
+		const split = post({
+			memo: "Split",
+			splits: [
+				{ amount: -300, transferAccountId: savings.id },
+				{ amount: -200 },
+			],
+		});
+		schedules.update(budget.id, split, {
+			accountId: savings.id,
+			splits: [
+				{ amount: -300, transferAccountId: checking.id },
+				{ amount: -200 },
+			],
+		});
+		// Removing this transfer from Savings' side deleted its primary row.
+		const survivor = post({ memo: "Survivor", transferAccountId: savings.id });
+
+		const backup = JSON.parse(backupOf(budget.id));
+		type Row = {
+			id: string;
+			amount: number;
+			transferTransactionId: string | null;
+			scheduledTransactionId: string | null;
+		};
+		const rows = new Map<string, Row>(
+			backup.transactions.map((row: Row) => [row.id, row]),
+		);
+		// Older versions named the schedule on every row of a posting.
+		for (const row of rows.values())
+			row.scheduledTransactionId ??=
+				rows.get(row.transferTransactionId ?? "")?.scheduledTransactionId ??
+				null;
+		backup.transactions = backup.transactions.filter(
+			(row: Row) =>
+				row.scheduledTransactionId !== survivor || row.amount === 500,
+		);
+		for (const row of rows.values())
+			if (row.scheduledTransactionId === survivor)
+				row.transferTransactionId = null;
+
+		const restored = await service.commit(restorerId, {
+			source: SOURCE,
+			contents: JSON.stringify(backup),
+			name: "Restored",
+		});
+
+		const memos = new Map(
+			schedules.list(restored.id).map(({ id, memo }) => [id, memo]),
+		);
+		expect(
+			new TransactionService(db)
+				.list(restored.id)
+				.transactions.filter((row) => row.scheduledTransactionId !== null)
+				.map((row) => [
+					memos.get(row.scheduledTransactionId ?? ""),
+					row.accountName,
+					row.amount,
+				])
+				.sort(),
+		).toEqual([
+			["Plain", "Checking", -500],
+			["Split", "Checking", -500],
+			["Swapped", "Checking", -500],
+		]);
 	});
 
 	describe("a backup older than the posting history", () => {

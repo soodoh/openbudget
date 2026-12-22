@@ -151,14 +151,12 @@ function occurrenceKey(scheduleId: string, dueDate: string): string {
 
 interface PostedLedgerRowCandidate {
 	id: string;
-	accountId: string;
 	date: string;
 	scheduledTransactionId: string | null;
 }
 
 interface RecordedPostedOccurrence {
 	scheduleId: string;
-	accountId: string;
 	date: Day;
 }
 
@@ -198,10 +196,8 @@ function loadPostedRows(
 ): Map<string, Map<Day, OccurrenceLedgerRow>> {
 	const bySchedule = new Map<string, Map<Day, OccurrenceLedgerRow>>();
 	if (postedRows.length === 0) return bySchedule;
-	const schedules = new Map<string, { accountId: string }>();
 	const posted = new Map<string, Day[]>();
-	for (const { scheduleId, accountId, date } of postedRows) {
-		schedules.set(scheduleId, { accountId });
+	for (const { scheduleId, date } of postedRows) {
 		const list = posted.get(scheduleId);
 		if (list) list.push(date);
 		else posted.set(scheduleId, [date]);
@@ -216,7 +212,7 @@ function loadPostedRows(
 			),
 		)
 		.all();
-	const paired = withPostedFor(rows, schedules, posted).sort(
+	const paired = withPostedFor(rows, posted).sort(
 		(a, b) =>
 			Number(b.date === b.postedFor) - Number(a.date === a.postedFor) ||
 			a.date.localeCompare(b.date) ||
@@ -291,11 +287,7 @@ export function loadRecordedOccurrences(
 	const postedInWindow = new Set<string>();
 	const linkedIds: string[] = [];
 	for (const { scheduleId, date, ...record } of records) {
-		const schedule = scheduleById.get(scheduleId);
-		if (!schedule) continue;
-		if (record.status === "posted") {
-			posted.push({ scheduleId, accountId: schedule.accountId, date });
-		}
+		if (record.status === "posted") posted.push({ scheduleId, date });
 		if (!inWindow(date)) continue;
 		if (record.status === "posted") postedInWindow.add(scheduleId);
 		if (record.status === "linked" && record.linkedTransactionId !== null) {
@@ -872,7 +864,6 @@ export function resolveMonth(
 	// (Four weeks either side, so the neighbouring months below cover it.)
 
 	const schedules = loadBudgetSchedules(db, budgetId);
-	const scheduleById = new Map(schedules.map((row) => [row.id, row]));
 	const recorded = withoutStaleOverrides(
 		db,
 		loadRecordedOccurrenceListings(
@@ -952,7 +943,6 @@ export function resolveMonth(
 
 	const rows = withPostedFor(
 		loadLedgerRows(db, budgetId, rowsFrom, rowsThrough),
-		scheduleById,
 		posted,
 	);
 	// A stable order, so equally good pairings always resolve the same way.
@@ -1019,10 +1009,11 @@ function nearest(dates: Day[], date: Day): Day | undefined {
 }
 
 /**
- * Ties each linked row in its schedule's account to the one recorded
- * occurrence it was posted for, independent of the viewed month: the
- * occurrence on its date or, for rows whose date was edited, one without a row
- * on its own date. A schedule's edited rows share those occurrences out
+ * Ties each linked row to the one recorded occurrence it was posted for,
+ * whatever account it or its schedule is in now: only a posting's primary row
+ * is linked, never a transfer counterpart. Independent of the viewed month, that
+ * is the occurrence on its date or, for rows whose date was edited, one without
+ * a row on its own date. A schedule's edited rows share those occurrences out
  * together, nearest dates first, so two of them never take the same one while
  * another stays free. So an old occurrence's row never pays a later one. Only
  * rows near the viewed month are loaded, so a recorded occurrence far outside
@@ -1030,22 +1021,18 @@ function nearest(dates: Day[], date: Day): Day | undefined {
  */
 function withPostedFor<T extends PostedLedgerRowCandidate>(
 	rows: T[],
-	schedules: ReadonlyMap<string, { accountId: string }>,
 	recorded: ReadonlyMap<string, Day[]>,
 ): (T & { postedFor: Day | null })[] {
-	const isLinked = (row: T) =>
-		row.scheduledTransactionId !== null &&
-		schedules.get(row.scheduledTransactionId)?.accountId === row.accountId;
 	const onOwnDate = new Set(
 		rows
-			.filter(isLinked)
+			.filter((row) => row.scheduledTransactionId !== null)
 			.map((row) => occurrenceKey(row.scheduledTransactionId ?? "", row.date)),
 	);
 	const postedFor = new Map<string, Day | null>();
 	const edited = new Map<string, T[]>();
 	for (const row of rows) {
 		const scheduleId = row.scheduledTransactionId;
-		if (!isLinked(row) || scheduleId === null) continue;
+		if (scheduleId === null) continue;
 		if (recorded.get(scheduleId)?.includes(row.date as Day)) {
 			postedFor.set(row.id, row.date as Day);
 		} else {

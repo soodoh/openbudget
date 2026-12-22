@@ -1080,6 +1080,10 @@ export const transaction = sqliteTable(
 			.notNull()
 			.default(false),
 		transferTransactionId: text("transfer_transaction_id"),
+		/**
+		 * The schedule that posted this row. Only a posting's primary row has it,
+		 * never a transfer or split-transfer counterpart.
+		 */
 		scheduledTransactionId: text("scheduled_transaction_id").references(
 			() => scheduledTransaction.id,
 			{ onDelete: "set null" },
