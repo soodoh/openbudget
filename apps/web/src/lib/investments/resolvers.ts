@@ -11,6 +11,8 @@ export interface PriceLookupHolding {
 	quoteCurrency: string;
 	pricingSource: HoldingPricingSource;
 	manualPrice: Minor | null;
+	/** Set on a Holding that Bank Sync wrote. */
+	externalHoldingId?: string | null;
 }
 
 /** A provider's exact unit price, in major units of the currency it quotes. */

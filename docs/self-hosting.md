@@ -166,6 +166,8 @@ A budget Owner can add their own API key for [Tiingo](https://www.tiingo.com) (U
 
 Once a day, starting after midnight in the budget's timezone, OpenBudget fetches the prices it does not have yet and records each Investment Account's value for the Net Worth report. A symbol is fetched once a day for the whole instance, and a failed refresh is retried after 15 minutes, then at growing intervals. `OPENBUDGET_SYNC_SCHEDULER_ENABLED: "false"` turns this schedule off too. The Bank Sync cron call does not replace it, so prices and Net Worth history then update only when an Owner or Editor uses **Refresh Prices**, which works at most every 5 minutes per budget.
 
+Accounts linked through Plaid also sync their Holdings: quantities, average cost, cash and the institution's own prices, so they have a value without a market data key. A more recent price from a market data provider is used instead, and a manual price always wins.
+
 ## Data volume and backups
 
 The named volume `openbudget-data` is mounted at `/data` and holds `sqlite.db` with its `-wal` and `-shm` files, and the `attachments/` directory. That directory keeps every transaction **Attachment** (an image or PDF) as one file per Attachment, at `attachments/<budget ID>/<attachment ID>`. The database stores only each file's name, type, size and checksum, so back up the whole volume, never `sqlite.db` alone. With the [`s3` driver](#storing-attachments-in-s3) the files live in the bucket instead, so back up the bucket alongside `sqlite.db`. New named volumes take their owner (`1000:1000`, mode `0750`) from the image. A bind mount must be created and given to UID 1000 before the first start; OpenBudget never changes ownership itself and refuses to start on a directory it cannot write.

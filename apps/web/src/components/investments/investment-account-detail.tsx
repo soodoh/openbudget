@@ -28,6 +28,10 @@ import { evaluateMinorExpression } from "@/lib/math-expression";
 import { AssetAllocationChart } from "./asset-allocation-chart";
 import { HoldingsTable } from "./holdings-table";
 import { InvestmentTransactionsTab } from "./investment-transactions-tab";
+import {
+	LinkedBankConnection,
+	useLinkedBankConnection,
+} from "./linked-bank-connection";
 import { RefreshPrices } from "./refresh-prices";
 import { UnrealizedGainLoss } from "./unrealized-gain-loss";
 
@@ -56,6 +60,8 @@ export function InvestmentAccountDetailView({
 		budgetId,
 		accountId,
 	);
+
+	const linked = useLinkedBankConnection(budgetId, accountId);
 
 	const [activeTab, setActiveTab] = useState<DetailTab>("holdings");
 	const [editAccountOpen, setEditAccountOpen] = useState(false);
@@ -239,6 +245,15 @@ export function InvestmentAccountDetailView({
 					</div>
 				</div>
 
+				{linked && (
+					<LinkedBankConnection
+						budgetId={budgetId}
+						link={linked.link}
+						connection={linked.connection}
+						canSync={linked.canSync && !readOnly && !account.closed}
+					/>
+				)}
+
 				<RefreshPrices budgetId={budgetId} readOnly={readOnly} />
 
 				{settingsError && (
@@ -400,6 +415,7 @@ export function InvestmentAccountDetailView({
 						accountName={account.name}
 						budgetCurrency={budgetCurrency}
 						holdings={detail.holdings}
+						linked={linked !== null}
 						closed={account.closed}
 						readOnly={readOnly}
 					/>

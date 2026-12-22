@@ -1748,6 +1748,14 @@ export const BANK_SYNC_PROVIDER_LABELS: Record<BankSyncProviderId, string> = {
 	teller: "Teller",
 	plaid: "Plaid",
 };
+/**
+ * Where a cached price came from: a Market Data Provider, or the bank that
+ * holds a synced **Holding** (its institution price).
+ */
+export const MARKET_PRICE_SOURCES = [
+	...MARKET_DATA_PROVIDERS,
+	...BANK_SYNC_PROVIDERS,
+] as const;
 export const BANK_SYNC_CONNECT_LABELS: Record<BankSyncProviderId, string> = {
 	simplefin: "Connect SimpleFIN",
 	teller: "Connect Teller",
@@ -1811,6 +1819,9 @@ export const SYNC_MODE_DESCRIPTIONS: Record<SyncMode, string> = {
 	balance_only:
 		"Follows the bank's balance with one Balance Sync Adjustment a day. No transactions are imported.",
 };
+/** Added to Balance Only's description for Investment Accounts. */
+export const HOLDINGS_SYNC_DESCRIPTION =
+	"With Plaid, an account valued from its Holdings syncs those instead.";
 /** Shown instead when the account type allows only one Sync Mode. */
 export const FIXED_SYNC_MODE_DESCRIPTION =
 	"Budget Accounts always import transactions.";

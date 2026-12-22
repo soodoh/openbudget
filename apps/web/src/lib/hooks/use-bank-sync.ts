@@ -188,16 +188,38 @@ export function useLinkBankAccounts(budgetId: string) {
  * carries `retryAfterSeconds`.
  */
 export function useSyncBankConnection(budgetId: string) {
-	return useBankSyncMutation(
-		budgetId,
-		({ connectionId, linkId }: { connectionId: string; linkId?: string }) =>
+	const client = useQueryClient();
+	const queryKey = queryKeys.bankSync(budgetId);
+	return useMutation({
+		mutationFn: ({
+			connectionId,
+			linkId,
+		}: {
+			connectionId: string;
+			linkId?: string;
+		}) =>
 			ledgerRequest<SyncNowResult>(
 				linkId
 					? `${connectionUrl(budgetId, connectionId)}/links/${encodeURIComponent(linkId)}/sync`
 					: `${connectionUrl(budgetId, connectionId)}/sync`,
 				"POST",
 			),
-	);
+		onSuccess: ({ connection }) => {
+			// Show it as running first: a sync that ends before the next overview
+			// arrives must still refresh what it changed.
+			client.setQueryData<BankSyncOverview>(
+				queryKey,
+				(overview) =>
+					overview && {
+						...overview,
+						connections: overview.connections.map((current) =>
+							current.id === connection.id ? connection : current,
+						),
+					},
+			);
+			return client.invalidateQueries({ queryKey });
+		},
+	});
 }
 
 /** Owner only: how often the connection syncs. */

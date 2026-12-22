@@ -179,7 +179,7 @@ An off-budget wealth account (brokerage, retirement, HSA, 529, crypto, or other 
 _Avoid_: Brokerage account, portfolio account
 
 **Holding**:
-A security, cryptocurrency, or custom-priced asset position inside an **Investment Account** tracking share quantity, average cost basis, asset class, and market valuation.
+A security, cryptocurrency, or custom-priced asset position inside an **Investment Account** tracking share quantity, average cost basis, asset class, and market valuation. A synced Holding was reported by a **Bank Connection**, which keeps its quantity and average cost basis up to date and removes it once the position is closed; one a user added is never changed by a sync.
 _Avoid_: Position, ticker, lot
 
 **Investment Transaction**:
@@ -261,7 +261,7 @@ _Avoid_: Home screen, spotlight, overview
 ### Bank Sync
 
 **Bank Connection**:
-A **Budget**-scoped authenticated link to an external bank-sync provider that polls balances and transactions for one or more financial accounts.
+A **Budget**-scoped authenticated link to an external bank-sync provider that polls balances, transactions and (Plaid only) **Holdings** for one or more financial accounts.
 _Avoid_: Institution link, bridge, bank integration
 
 **Pending Transaction**:
@@ -269,7 +269,7 @@ An unsettled authorization received from a **Bank Connection** that appears in t
 _Avoid_: Hold, uncleared transaction, authorization
 
 **Sync Mode**:
-A per-linked-account setting determining whether a **Bank Connection** imports individual transactions and balances (`Transactions + Balance`, mandatory for **Budget Accounts**) or updates only the account's current balance (`Balance Only`, default for **Tracking Accounts**).
+A per-linked-account setting determining whether a **Bank Connection** imports individual transactions and balances (`Transactions + Balance`, mandatory for **Budget Accounts**) or updates only the account's current balance (`Balance Only`, default for **Tracking Accounts**). An **Investment Account** valued from its **Holdings** syncs those instead when the provider reports them, and imports no transactions.
 _Avoid_: Import mode, sync type
 
 **Transaction Match**:
