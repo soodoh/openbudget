@@ -103,7 +103,10 @@ const EXCLUDED_TABLES = new Map<SQLiteTable, string>([
 	[schema.session, "Auth: sign-in sessions and their tokens."],
 	[schema.account, "Auth: sign-in passwords and identity provider tokens."],
 	[schema.verification, "Auth: short-lived verification values."],
-	[schema.personalAccessToken, "Auth: a user's API tokens for this instance."],
+	[
+		schema.personalAccessToken,
+		"Auth: a user's Personal Access Tokens for this instance.",
+	],
 	[
 		schema.personalAccessTokenBudget,
 		"Auth: the Budgets a Personal Access Token reaches.",
@@ -124,6 +127,10 @@ const EXCLUDED_TABLES = new Map<SQLiteTable, string>([
 	[
 		schema.userBudgetDashboardPref,
 		"A member's own Dashboard layout, keyed by this instance's user ids. No ticket covers it.",
+	],
+	[
+		schema.savedReport,
+		"Saved Reports (#479) are not backed up. No ticket covers backing them up.",
 	],
 	[
 		schema.recurringDetectionDismissal,
