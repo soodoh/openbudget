@@ -441,6 +441,7 @@ describe("ReportService drill-down", () => {
 				memo: "Fruit",
 				amount: -2_000,
 				reviewStatus: "needs_review",
+				goalLink: null,
 				tags: expect.any(Array),
 			},
 			expect.objectContaining({
