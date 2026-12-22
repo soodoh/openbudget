@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { formatGoalMonth } from "@/components/goals/goal-projection-chart";
 import { EditAccountDialog } from "@/components/register/edit-account-dialog";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -9,15 +8,16 @@ import {
 	amortizeLoan,
 	type LoanAmortization,
 } from "@/lib/planning/loan-planner";
-import { AmortizationSchedule } from "./amortization-schedule";
 import { formatApr } from "./format-apr";
 import { LoanInterestCard } from "./loan-interest-card";
+import { LoanWhatIf } from "./loan-what-if";
+import { payoffDateLabel } from "./payoff-date-label";
 import { hasTerms, type PlannerLoan } from "./use-planner-loans";
 
 /**
- * One loan at its current terms: payoff, **Amortization Schedule** and
- * interest. Give it the loan's account ID as its `key`, so switching loans
- * starts it over.
+ * One loan at its current terms: payoff, What-If plans with their
+ * **Amortization Schedule**, and interest. Give it the loan's account ID as its
+ * `key`, so switching loans starts it over.
  */
 export function LoanDetail({
 	budgetId,
@@ -35,9 +35,10 @@ export function LoanDetail({
 }) {
 	const formatAmount = useFormatAmount();
 	const { account, terms, debtBalance } = loan;
+	const debt = { id: account.id, debtBalance, ...terms };
 	const payoff =
 		debtBalance > 0 && terms.minimumPayment > 0
-			? amortizeLoan({ id: account.id, debtBalance, ...terms }, currentMonth)
+			? amortizeLoan(debt, currentMonth)
 			: null;
 
 	return (
@@ -86,10 +87,12 @@ export function LoanDetail({
 				</CardContent>
 			</Card>
 
-			{payoff && payoff.payoffMonths !== null && (
-				<AmortizationSchedule
+			{payoff && (
+				<LoanWhatIf
 					loanName={account.name}
-					schedule={payoff.schedule}
+					debt={debt}
+					baseline={payoff}
+					currentMonth={currentMonth}
 					currency={currency}
 				/>
 			)}
@@ -118,12 +121,6 @@ function PayoffSummary({
 	const formatAmount = useFormatAmount();
 	const costs =
 		monthlyEscrowFees > 0 ? "interest, escrow and fees" : "interest";
-	const payoffDate = payoff.payoffMonth
-		? formatGoalMonth(payoff.payoffMonth)
-		: payoff.negativeAmortization
-			? "No payoff date"
-			: "More than 50 years";
-
 	return (
 		<>
 			<dl className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -133,7 +130,7 @@ function PayoffSummary({
 						data-testid="loan-payoff-date"
 						className="text-base font-semibold"
 					>
-						{payoffDate}
+						{payoffDateLabel(payoff)}
 					</dd>
 				</div>
 				<div className="space-y-0.5">
