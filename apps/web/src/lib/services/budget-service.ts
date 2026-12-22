@@ -52,6 +52,7 @@ import { generateId } from "../id";
 import { requireModeAllows } from "./budget-mode-guard";
 import { cloneFocusedViews } from "./focused-view-service";
 import { forecastFreshStartHooks } from "./forecast-fresh-start";
+import { readAccountCarryOvers } from "./fresh-start-accounts";
 import { requireWriteRole, ServiceError } from "./payee-service";
 import { cloneSavedReports } from "./saved-report-service";
 import { cloneTransactionRules } from "./transaction-rule-fresh-start";
@@ -464,23 +465,13 @@ export class BudgetService {
 				targetAccountId: string;
 				name: string;
 			}> = [];
-			const accounts = tx
-				.select({
-					account: financialAccount,
-					balance: sql<number>`coalesce(sum(${transaction.amount}), 0)`,
-				})
-				.from(financialAccount)
-				.leftJoin(transaction, eq(transaction.accountId, financialAccount.id))
-				.where(
-					and(
-						eq(financialAccount.budgetId, sourceBudgetId),
-						eq(financialAccount.closed, false),
-					),
-				)
-				.groupBy(financialAccount.id)
-				.orderBy(asc(financialAccount.sortOrder), asc(financialAccount.id))
-				.all();
-			for (const { account, balance } of accounts) {
+			const accounts = readAccountCarryOvers(tx, sourceBudgetId);
+			for (const {
+				account,
+				holdings,
+				cashSettlementBalance,
+				openingBalance,
+			} of accounts) {
 				const id = generateId();
 				accountIds.set(account.id, id);
 				if (account.type === "credit_card" && account.onBudget) {
@@ -501,18 +492,11 @@ export class BudgetService {
 						onBudget: account.onBudget,
 						notes: account.notes,
 						valuationMode: account.valuationMode,
-						cashSettlementBalance: account.cashSettlementBalance,
+						cashSettlementBalance,
 						sortOrder: account.sortOrder,
 						attributedUserId,
 					})
 					.run();
-				// An Investment Account carries over its current Holdings and cash
-				// settlement balance (ADR-0005).
-				const holdings = tx
-					.select()
-					.from(investmentHolding)
-					.where(eq(investmentHolding.accountId, account.id))
-					.all();
 				if (holdings.length > 0) {
 					tx.insert(investmentHolding)
 						.values(
@@ -527,17 +511,21 @@ export class BudgetService {
 								quoteCurrency: holding.quoteCurrency,
 								pricingSource: holding.pricingSource,
 								manualPrice: holding.manualPrice,
-								externalHoldingId: holding.externalHoldingId,
+								// Names the position at the bank, which only the Budget
+								// holding the Bank Connection syncs.
+								externalHoldingId: moveConnections
+									? holding.externalHoldingId
+									: null,
 							})),
 						)
 						.run();
 				}
-				if (balance !== 0) {
+				if (openingBalance !== 0) {
 					tx.insert(transaction)
 						.values({
 							id: generateId(),
 							accountId: id,
-							amount: balance,
+							amount: openingBalance,
 							date: startDate,
 							entryKind: "opening",
 							attributedUserId,
