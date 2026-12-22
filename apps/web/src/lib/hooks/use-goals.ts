@@ -6,7 +6,10 @@ import type {
 	SetFundAllocationInput,
 	UpdateGoalInput,
 } from "../contracts/goals";
-import { queryKeys } from "../contracts/query-keys";
+import {
+	invalidateBudgetFinancialQueries,
+	queryKeys,
+} from "../contracts/query-keys";
 import { readErrorMessage } from "./read-error-message";
 
 function invalidateGoalsAndForecast(
@@ -87,7 +90,8 @@ export function useDeleteGoal(budgetId: string) {
 			}
 			return res.json() as Promise<{ deleted: true }>;
 		},
-		onSuccess: () => invalidateGoalsAndForecast(client, budgetId),
+		// Deleting a Goal unlinks its transactions, which changes Actual and Reports.
+		onSuccess: () => invalidateBudgetFinancialQueries(client, budgetId),
 	});
 }
 

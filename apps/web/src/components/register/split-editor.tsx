@@ -1,4 +1,8 @@
 import { Plus, Trash2 } from "lucide-react";
+import {
+	GoalLinkSelect,
+	type LinkableGoal,
+} from "@/components/goals/goal-link-controls";
 import { MemberAttributionSelect } from "@/components/member-attribution-controls";
 import { TagPicker } from "@/components/tags/tag-picker";
 import { Button } from "@/components/ui/button";
@@ -11,6 +15,7 @@ import {
 	type Minor,
 	nullCategoryLabel,
 } from "@/lib/contracts/common";
+import { type GoalLink, goalLinkAmountRefusal } from "@/lib/contracts/goals";
 import type {
 	AccountSummary,
 	PayeeSummary,
@@ -38,6 +43,8 @@ export interface SplitLineState extends SplitClassification {
 	selectedTags?: TagReference[];
 	/** Per-split Member Attribution override (`null` = Shared); `undefined` follows parent. */
 	attributedUserId?: string | null;
+	/** The line's Goal link (`null` = none); `undefined` leaves it as saved. */
+	goalLink?: GoalLink | null;
 }
 
 export function evaluateSplitLineAmount(
@@ -104,7 +111,7 @@ export function validateSplitLines(
 	}
 
 	let sum = 0n;
-	let transferError: string | null = null;
+	let lineError: string | null = null;
 	const drafts: SplitDraft[] = [];
 
 	for (let i = 0; i < lines.length; i++) {
@@ -120,17 +127,24 @@ export function validateSplitLines(
 			};
 		}
 		sum += BigInt(evaluated.amount);
-		if (line.transferAccountId && transferError === null) {
+		if (line.goalLink && lineError === null) {
+			const refusal = goalLinkAmountRefusal(
+				line.goalLink.goalLinkKind,
+				evaluated.amount,
+			);
+			if (refusal) lineError = `Split line ${i + 1}: ${refusal}.`;
+		}
+		if (line.transferAccountId && lineError === null) {
 			const destination = accounts.find(
 				(account) => account.id === line.transferAccountId,
 			);
 			if (!isOpenTransferDestination(source?.id, destination)) {
-				transferError = `Split line ${i + 1} needs a different, open destination account.`;
+				lineError = `Split line ${i + 1} needs a different, open destination account.`;
 			} else if (
 				!line.categoryId &&
 				splitTransferRequiresCategory(budgetMode, source, destination)
 			) {
-				transferError = `Split line ${i + 1} requires a category for this transfer in ${BUDGET_MODE_LABELS[budgetMode]}.`;
+				lineError = `Split line ${i + 1} requires a category for this transfer in ${BUDGET_MODE_LABELS[budgetMode]}.`;
 			}
 		}
 		const resolvedAttribution =
@@ -150,6 +164,12 @@ export function validateSplitLines(
 			...(resolvedAttribution !== undefined
 				? { attributedUserId: resolvedAttribution }
 				: {}),
+			...(line.goalLink !== undefined
+				? {
+						goalId: line.goalLink?.goalId ?? null,
+						goalLinkKind: line.goalLink?.goalLinkKind ?? null,
+					}
+				: {}),
 		});
 	}
 
@@ -161,17 +181,17 @@ export function validateSplitLines(
 			error: `Split amounts must equal the transaction total (${formatCurrency(Number(remaining), currency)} remaining).`,
 			drafts: [],
 			distributableAmounts:
-				parent.valid && transferError === null
+				parent.valid && lineError === null
 					? drafts.map((draft) => draft.amount)
 					: null,
 		};
 	}
 
 	return {
-		valid: transferError === null,
+		valid: lineError === null,
 		remaining,
-		error: transferError,
-		drafts: transferError === null ? drafts : [],
+		error: lineError,
+		drafts: lineError === null ? drafts : [],
 		distributableAmounts: null,
 	};
 }
@@ -198,6 +218,8 @@ interface SplitEditorProps extends SplitTransferContext {
 	groups: GridGroup[];
 	tags?: readonly TagSummary[];
 	attributionMembers?: readonly MemberAvatarDto[];
+	/** The Budget's Goals; only a Forecast Mode Budget has any to link. */
+	goals?: readonly LinkableGoal[];
 	lines: SplitLineState[];
 	onChange: (lines: SplitLineState[]) => void;
 	disabled?: boolean;
@@ -215,6 +237,7 @@ export function SplitEditor({
 	groups,
 	tags = [],
 	attributionMembers,
+	goals,
 	lines,
 	onChange,
 	disabled = false,
@@ -423,6 +446,17 @@ export function SplitEditor({
 											updateLine(line.id, { attributedUserId: next })
 										}
 										className="h-8 text-xs"
+									/>
+								)}
+								{goals && (
+									<GoalLinkSelect
+										ariaLabel={`Split ${index + 1} Goal`}
+										goals={goals}
+										value={line.goalLink ?? null}
+										amount={evaluateSplitLineAmount(line, currency).amount}
+										disabled={disabled}
+										onChange={(goalLink) => updateLine(line.id, { goalLink })}
+										className="h-8 max-w-64 text-xs"
 									/>
 								)}
 							</div>
