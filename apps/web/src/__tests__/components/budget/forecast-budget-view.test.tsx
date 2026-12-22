@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import { renderForecastBudget } from "./forecast-budget-harness";
+import type { TransactionDto } from "@/lib/contracts/ledger";
+import {
+	type ForecastHarnessOptions,
+	renderForecastBudget,
+} from "./forecast-budget-harness";
 
 const commandRibbon = () =>
 	page.getByRole("region", { name: "Forecast Command Ribbon" });
@@ -15,6 +19,161 @@ const button = (name: string) =>
 const focusedViewsGroup = () =>
 	page.getByRole("group", { name: "Focused Views" });
 
+const openRow = async (name: string) => {
+	await ledger().getByRole("button", { name, exact: true }).click();
+	return ledger().getByRole("region", { name: `${name} settings` });
+};
+const openYearly = async () => {
+	await commandRibbon()
+		.getByRole("button", { name: "Yearly", exact: true })
+		.click();
+	await expect.element(yearlyCalendar()).toBeVisible();
+};
+const stepMonth = (step: "Next month" | "Previous month") =>
+	commandRibbon().getByRole("button", { name: step, exact: true }).click();
+const expectMonth = (month: string) =>
+	expect
+		.element(commandRibbon().getByRole("button", { name: month }))
+		.toBeVisible();
+// An uncached month reloads the ledger and closes the open row accordion, so
+// load April before opening one.
+const renderMayWithAprilCached = async () => {
+	await renderForecastBudget();
+	await stepMonth("Previous month");
+	await expectMonth("April 2026");
+	await stepMonth("Next month");
+	await expectMonth("May 2026");
+};
+const expectPlanned = (row: string, amount: string) =>
+	expect
+		.element(
+			ledger().getByRole("button", {
+				name: `Edit Planned for ${row}: ${amount}`,
+			}),
+		)
+		.toBeVisible();
+
+// Uncategorized money, an active Hidden Category, and one saved Focused View.
+const activityOptions = {
+	uncategorized: { "2026-05": { inflow: 15_000, outflow: 6_500 } },
+	hiddenGiftActual: { "2026-05": 3_500 },
+	focusedViews: [
+		{ id: "view-housing", name: "Housing Only", categoryIds: ["cat-rent"] },
+	],
+} satisfies ForecastHarnessOptions;
+
+// A Hidden Category in the Flex Bucket with suspended Planned and Rollover.
+const hiddenFlexOptions = {
+	hiddenGiftBucket: "flex",
+	hiddenGiftPlanned: 20_000,
+	hiddenGiftActual: { "2026-05": 3_500 },
+	hiddenGiftRolloverStartMonth: "2026-04",
+} satisfies ForecastHarnessOptions;
+
+const baseTxn: Omit<
+	TransactionDto & { onBudget: boolean },
+	"id" | "date" | "payeeName"
+> = {
+	accountId: "acc-1",
+	accountName: "Joint Checking",
+	onBudget: true,
+	amount: -4_000,
+	payeeId: null,
+	categoryId: null,
+	categoryName: null,
+	memo: null,
+	originalStatement: null,
+	cleared: true,
+	reconciled: false,
+	reviewStatus: "reviewed",
+	reviewerId: null,
+	reviewNote: null,
+	isHidden: false,
+	transferTransactionId: null,
+	scheduledTransactionId: null,
+	importId: null,
+	entryKind: "normal",
+	tags: [],
+	splits: [],
+};
+
+const drilldownOptions = {
+	currency: "EUR",
+	hiddenGiftPlanned: 50_000,
+	uncategorized: {
+		"2026-05": { inflow: 0, outflow: 9_000 },
+		"2026-06": { inflow: 0, outflow: 2_500 },
+	},
+	transactionPageSize: 1,
+	transactions: [
+		{
+			...baseTxn,
+			id: "txn-may-rent-newer",
+			date: "2026-05-20",
+			payeeName: "Landlord Newer Rent",
+			categoryId: "cat-rent",
+			categoryName: "Rent",
+			amount: -200_000,
+		},
+		{
+			...baseTxn,
+			id: "txn-may-coffee",
+			date: "2026-05-19",
+			payeeName: "Blue Bottle Flex Coffee",
+			categoryId: "cat-coffee",
+			categoryName: "Coffee Shops",
+			amount: -4_500,
+		},
+		{
+			...baseTxn,
+			id: "txn-may-1",
+			date: "2026-05-15",
+			payeeName: "Uncategorized Cafe Page 1",
+			amount: -4_000,
+		},
+		{
+			...baseTxn,
+			id: "txn-may-tracking",
+			accountId: "acc-tracking",
+			accountName: "Vehicle Asset",
+			onBudget: false,
+			date: "2026-05-14",
+			payeeName: "Tracking Valuation Entry",
+			amount: -50_000,
+		},
+		{
+			...baseTxn,
+			id: "txn-may-opening",
+			date: "2026-05-01",
+			payeeName: "Starting Balance",
+			entryKind: "opening",
+			amount: 100_000,
+		},
+		{
+			...baseTxn,
+			id: "txn-may-adjustment",
+			date: "2026-05-02",
+			payeeName: "Reconciliation Balance Adjustment",
+			entryKind: "adjustment",
+			amount: -1_500,
+		},
+		{
+			...baseTxn,
+			id: "txn-may-2",
+			date: "2026-05-10",
+			payeeName: "Uncategorized Bookstore Page 2",
+			amount: -5_000,
+		},
+		{
+			...baseTxn,
+			id: "txn-jun-1",
+			date: "2026-06-04",
+			payeeName: "June Mystery Charge",
+			amount: -2_500,
+		},
+	],
+} satisfies ForecastHarnessOptions;
+
 beforeEach(async () => {
 	await page.viewport(1440, 960);
 	await userEvent.unhover(document.body);
@@ -22,7 +181,7 @@ beforeEach(async () => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("Forecast Mode Command Ledger & Yearly Budget Calendar", () => {
-	it("renders Flex Layout by default with live allocation bar and lossless 1-click switching to Category Layout", async () => {
+	it("renders Flex Layout by default with a live allocation bar and no zero-Planned badges on Flex sub-rows", async () => {
 		await renderForecastBudget();
 
 		await expect.element(commandRibbon()).toBeVisible();
@@ -46,6 +205,10 @@ describe("Forecast Mode Command Ledger & Yearly Budget Calendar", () => {
 
 		// Flex sub-rows (Coffee Shops has $0 individual plan and $45 Actual) are covered by Flex Budget, so no zero-Planned badge renders
 		await expect.element(ledger()).not.toMatchTextContent(/\$0(\.00)? Planned/);
+	});
+
+	it("shows the formula tooltip on a focused progress bar and a current-day pacing tick", async () => {
+		await renderForecastBudget();
 
 		// Non-rollover row progress bar is keyboard-focusable (tabIndex=0) and surfaces the formula breakdown tooltip on focus
 		const rentProgressBar = ledger().getByRole("progressbar", {
@@ -76,22 +239,30 @@ describe("Forecast Mode Command Ledger & Yearly Budget Calendar", () => {
 			(18 / 31) * 100,
 			1,
 		);
+	});
 
-		// Bucket filter pills narrow visible expense rows and reset cleanly
+	it("narrows visible expense rows with the bucket filter pills and resets cleanly", async () => {
+		await renderForecastBudget();
+		const flexBudget = ledger().getByRole("button", {
+			name: "Flex Budget",
+			exact: true,
+		});
+
 		await allocationBar()
 			.getByRole("button", { name: /Fixed 40%/ })
 			.click();
 		await expect
 			.element(ledger().getByRole("button", { name: "Rent", exact: true }))
 			.toBeVisible();
-		await expect
-			.element(
-				ledger().getByRole("button", { name: "Flex Budget", exact: true }),
-			)
-			.not.toBeInTheDocument();
+		await expect.element(flexBudget).not.toBeInTheDocument();
 		await allocationBar()
 			.getByRole("button", { name: "All Buckets", exact: true })
 			.click();
+		await expect.element(flexBudget).toBeVisible();
+	});
+
+	it("updates allocation live on a Flex Budget edit and keeps it and individual plans across layout switches", async () => {
+		await renderForecastBudget();
 
 		// Edit Flex Budget from $1,000 to $1,500 (30% of $5,000) and verify live allocation update
 		await ledger()
@@ -111,23 +282,11 @@ describe("Forecast Mode Command Ledger & Yearly Budget Calendar", () => {
 		// Lossless 1-click switch to Category Layout: Groceries preserved its $600.00 individual plan!
 		await button("Category Layout").click();
 		await expect.element(allocationBar()).not.toBeInTheDocument();
-		await expect
-			.element(
-				ledger().getByRole("button", {
-					name: "Edit Planned for Groceries: $600.00",
-				}),
-			)
-			.toBeVisible();
+		await expectPlanned("Groceries", "$600.00");
 
 		// Switch back to Flex Layout: $1,500.00 lump-sum Flex Budget is preserved!
 		await button("Flex Layout").click();
-		await expect
-			.element(
-				ledger().getByRole("button", {
-					name: "Edit Planned for Flex Budget: $1,500.00",
-				}),
-			)
-			.toBeVisible();
+		await expectPlanned("Flex Budget", "$1,500.00");
 	});
 
 	it("keeps zero height jump and locked placement side when toggling Apply to future months in the inline-math popover", async () => {
@@ -204,16 +363,11 @@ describe("Forecast Mode Command Ledger & Yearly Budget Calendar", () => {
 			.toBeVisible();
 	});
 
-	it("configures Flex Bucket, By Group, Rollover, Move Rollover, Reset Rollover, and Quick-Fill from inline row accordions without altering Left to Budget on Rollover moves", async () => {
+	it("reassigns a Flex Bucket from the inline row accordion", async () => {
 		await renderForecastBudget();
 
 		// Expand Groceries (under Flex sub-rows) and reassign its Flex Bucket to Fixed
-		await ledger()
-			.getByRole("button", { name: "Groceries", exact: true })
-			.click();
-		const groceriesSettings = ledger().getByRole("region", {
-			name: "Groceries settings",
-		});
+		const groceriesSettings = await openRow("Groceries");
 		await expect.element(groceriesSettings).toBeVisible();
 		await expect
 			.element(groceriesSettings.getByText("Trader Joe's"))
@@ -224,18 +378,16 @@ describe("Forecast Mode Command Ledger & Yearly Budget Calendar", () => {
 			.click();
 
 		// Groceries is now a planned Fixed row ($600), so Planned Expenses = $3,900 and Left to Budget = $1,100
-		await expect
-			.element(
-				ledger().getByRole("button", {
-					name: "Edit Planned for Groceries: $600.00",
-				}),
-			)
-			.toBeVisible();
+		await expectPlanned("Groceries", "$600.00");
 		await expect.element(commandRibbon()).toMatchTextContent("$1,100.00");
+	});
+
+	it("switches a group to By Group with rolled-up child actuals and back to By Category losslessly", async () => {
+		await renderForecastBudget({ groceriesBucket: "fixed" });
 
 		// Switch Everyday Spending to By Group and verify rolled-up child actuals
-		await ledger()
-			.getByRole("region", { name: "Groceries settings" })
+		const groceriesSettings = await openRow("Groceries");
+		await groceriesSettings
 			.getByRole("button", { name: "By Group", exact: true })
 			.click();
 		// Everyday Spending group's own flexBucket is "flex", so in Flex Layout it appears under Flex sub-rows
@@ -247,12 +399,7 @@ describe("Forecast Mode Command Ledger & Yearly Budget Calendar", () => {
 				}),
 			)
 			.toBeVisible();
-		await ledger()
-			.getByRole("button", { name: "Everyday Spending", exact: true })
-			.click();
-		const groupSettings = ledger().getByRole("region", {
-			name: "Everyday Spending settings",
-		});
+		const groupSettings = await openRow("Everyday Spending");
 		await expect
 			.element(groupSettings)
 			.toMatchTextContent(/Groceries:\s*\$480\.00/);
@@ -263,19 +410,13 @@ describe("Forecast Mode Command Ledger & Yearly Budget Calendar", () => {
 		await groupSettings
 			.getByRole("button", { name: "By Category", exact: true })
 			.click();
-		await expect
-			.element(
-				ledger().getByRole("button", {
-					name: "Edit Planned for Groceries: $600.00",
-				}),
-			)
-			.toBeVisible();
+		await expectPlanned("Groceries", "$600.00");
+	});
 
-		// Enable Rollover on Rent with a +$75 starting balance, then Move $50 from Auto Insurance to Rent
-		await ledger().getByRole("button", { name: "Rent", exact: true }).click();
-		const rentSettings = ledger().getByRole("region", {
-			name: "Rent settings",
-		});
+	it("enables Rollover with a starting balance from the row accordion", async () => {
+		await renderForecastBudget();
+
+		const rentSettings = await openRow("Rent");
 		await rentSettings
 			.getByRole("textbox", { name: "Rollover starting balance for Rent" })
 			.fill("75");
@@ -285,8 +426,13 @@ describe("Forecast Mode Command Ledger & Yearly Budget Calendar", () => {
 		await expect
 			.element(ledger().getByLabelText("Rent Rollover: +$75.00"))
 			.toBeVisible();
+	});
+
+	it("preselects the opening row in Move Rollover and drops a cancelled draft", async () => {
+		await renderForecastBudget({ rentRolloverStartBalance: 7_500 });
 
 		// First open Move Rollover from the first rollover row (Rent), enter a draft, and cancel
+		const rentSettings = await openRow("Rent");
 		await rentSettings
 			.getByRole("button", { name: "Move Rollover", exact: true })
 			.click();
@@ -303,13 +449,8 @@ describe("Forecast Mode Command Ledger & Yearly Budget Calendar", () => {
 			.click();
 		await expect.element(initialMoveDialog).not.toBeInTheDocument();
 
-		// Move $50 Rollover from Auto Insurance (non-first rollover row) to Rent — From preselects Auto Insurance, prior draft resets, and Left to Budget MUST stay $1,100.00!
-		await ledger()
-			.getByRole("button", { name: "Auto Insurance", exact: true })
-			.click();
-		const autoSettings = ledger().getByRole("region", {
-			name: "Auto Insurance settings",
-		});
+		// Reopen from Auto Insurance (non-first rollover row): From preselects Auto Insurance and the prior draft resets
+		const autoSettings = await openRow("Auto Insurance");
 		await expect
 			.element(autoSettings.getByText("State Farm Insurance"))
 			.toBeVisible();
@@ -327,13 +468,27 @@ describe("Forecast Mode Command Ledger & Yearly Budget Calendar", () => {
 		await expect
 			.element(moveDialog.getByLabelText("Move amount (USD)"))
 			.toHaveValue("");
+	});
+
+	it("moves Rollover between rows without altering Left to Budget", async () => {
+		await renderForecastBudget({
+			groceriesBucket: "fixed",
+			rentRolloverStartBalance: 7_500,
+		});
+		await expect.element(commandRibbon()).toMatchTextContent("$1,100.00");
+
+		// Move $50 Rollover from Auto Insurance to Rent
+		const autoSettings = await openRow("Auto Insurance");
+		await autoSettings
+			.getByRole("button", { name: "Move Rollover", exact: true })
+			.click();
+		const moveDialog = page.getByRole("dialog", { name: /Move Rollover/ });
 		await moveDialog.getByLabelText("Move amount (USD)").fill("50");
 		await moveDialog
 			.getByRole("button", { name: "Confirm Move Rollover", exact: true })
 			.click();
 
 		// Auto Insurance Remaining drops from $280 to $230 with truthful Move Rollover formula and adjusted progress capacity ($120 / $350 = 34%); Left to Budget remains $1,100.00
-		await expect.element(commandRibbon()).toMatchTextContent("$1,100.00");
 		const movedAutoBar = ledger().getByRole("progressbar", {
 			name: "Auto Insurance: Prior Rollover (+$100.00) + Planned ($300.00) + Move Rollover (-$50.00) − Actual ($120.00) = Remaining ($230.00)",
 		});
@@ -346,16 +501,24 @@ describe("Forecast Mode Command Ledger & Yearly Budget Calendar", () => {
 				}),
 			)
 			.toBeVisible();
+		await expect.element(commandRibbon()).toMatchTextContent("$1,100.00");
+	});
 
-		// Reset Auto Insurance prior Rollover carry to $0
+	it("resets a row's prior Rollover carry to $0", async () => {
+		await renderForecastBudget();
+
+		const autoSettings = await openRow("Auto Insurance");
 		await autoSettings
 			.getByRole("button", { name: "Reset Rollover", exact: true })
 			.click();
 		await expect
 			.element(ledger().getByLabelText("Auto Insurance Rollover: $0.00"))
 			.toBeVisible();
+	});
 
-		// Quick-Fill preview and apply (assert previewed row deltas before applying)
+	it("previews Quick-Fill row deltas before applying them", async () => {
+		await renderForecastBudget({ groceriesBucket: "fixed" });
+
 		await commandRibbon()
 			.getByRole("button", { name: "Quick-Fill", exact: true })
 			.click();
@@ -378,36 +541,14 @@ describe("Forecast Mode Command Ledger & Yearly Budget Calendar", () => {
 		await page
 			.getByRole("button", { name: "Apply Quick-Fill", exact: true })
 			.click();
-		await expect
-			.element(
-				ledger().getByRole("button", {
-					name: "Edit Planned for Auto Insurance: $250.00",
-				}),
-			)
-			.toBeVisible();
-		await expect
-			.element(
-				ledger().getByRole("button", {
-					name: "Edit Planned for Groceries: $580.00",
-				}),
-			)
-			.toBeVisible();
-		await expect
-			.element(
-				ledger().getByRole("button", {
-					name: "Edit Planned for Flex Budget: $120.00",
-				}),
-			)
-			.toBeVisible();
+		await expectPlanned("Auto Insurance", "$250.00");
+		await expectPlanned("Groceries", "$580.00");
+		await expectPlanned("Flex Budget", "$120.00");
 	});
 
-	it("renders the 12-month Yearly Budget Calendar with sticky Left to Budget header, Annual Total mode toggle, past Actual drill-down, and future inline editing", async () => {
+	it("renders the Yearly Budget Calendar below the Command Ribbon with an expandable Left to Budget header", async () => {
 		await renderForecastBudget();
-
-		await commandRibbon()
-			.getByRole("button", { name: "Yearly", exact: true })
-			.click();
-		await expect.element(yearlyCalendar()).toBeVisible();
+		await openYearly();
 
 		// Scroll wrapper isolates sticky table header/corner z-indices below the sticky Command Ribbon
 		const calendarScrollWrapper =
@@ -428,6 +569,11 @@ describe("Forecast Mode Command Ledger & Yearly Budget Calendar", () => {
 		await expect
 			.element(yearlyCalendar().getByText("Expected Income", { exact: true }))
 			.toBeVisible();
+	});
+
+	it("drills into past Actuals and surfaces Past Variance in the Yearly Budget Calendar", async () => {
+		await renderForecastBudget();
+		await openYearly();
 
 		// Past month (Apr 2026) shows Actual ($250.00 for Auto Insurance) and drills into transactions
 		const aprAutoBtn = yearlyCalendar().getByRole("button", {
@@ -446,6 +592,11 @@ describe("Forecast Mode Command Ledger & Yearly Budget Calendar", () => {
 			.getByRole("button", { name: "Past Variance", exact: true })
 			.click();
 		await expect.element(aprAutoBtn).toMatchTextContent("+$50.00");
+	});
+
+	it("toggles the Annual Total between Projected Actual and Full-Year Planned", async () => {
+		await renderForecastBudget();
+		await openYearly();
 
 		// Annual Total toggle switches between Projected Actual and Full-Year Planned
 		// Auto Insurance: Jan=$0 act, Feb=$0 act, Mar=$100 act, Apr=$250 act (past sum=$350);
@@ -463,6 +614,14 @@ describe("Forecast Mode Command Ledger & Yearly Budget Calendar", () => {
 			)
 			.toBeVisible();
 		await expect.element(yearlyCalendar()).toMatchTextContent("$3,950.00");
+	});
+
+	it("edits a future month inline in the Yearly Budget Calendar", async () => {
+		await renderForecastBudget();
+		await openYearly();
+		await yearlyCalendar()
+			.getByRole("button", { name: "Annual Total: Projected Actual" })
+			.click();
 
 		// Inline future-month edit (Jun 2026 Auto Insurance from $300 to $400) updates cell and Full-Year Planned ($4,050.00)
 		await yearlyCalendar()
@@ -482,19 +641,21 @@ describe("Forecast Mode Command Ledger & Yearly Budget Calendar", () => {
 			)
 			.toBeVisible();
 		await expect.element(yearlyCalendar()).toMatchTextContent("$4,050.00");
+	});
 
-		// Searching a Flex-bucket category ("Groceries") in Yearly Flex Layout keeps the Flex Budget row visible
-		const searchInput = commandRibbon().getByRole("searchbox", {
-			name: "Search categories",
-		});
-		await searchInput.fill("Groceries");
+	it("keeps the Flex Budget row visible when searching a Flex-bucket category in the Yearly Budget Calendar", async () => {
+		await renderForecastBudget();
+		await openYearly();
+
+		await commandRibbon()
+			.getByRole("searchbox", { name: "Search categories" })
+			.fill("Groceries");
 		await expect
 			.element(yearlyCalendar().getByText("Flex Budget", { exact: true }))
 			.toBeVisible();
 		await expect
 			.element(yearlyCalendar().getByText("Rent", { exact: true }))
 			.not.toBeInTheDocument();
-		await searchInput.fill("");
 	});
 
 	it("does not offer the Target editor to a Forecast Mode Editor", async () => {
@@ -532,18 +693,10 @@ describe("Forecast Mode Command Ledger & Yearly Budget Calendar", () => {
 			.not.toBeInTheDocument();
 	});
 
-	it("surfaces Uncategorized activity, zero-planned active rows, Hidden Categories footer, Focused Views, Viewer read-only locks, and Hide Amounts masking", async () => {
-		const server = await renderForecastBudget({
+	it("surfaces Uncategorized activity and zero-planned active rows", async () => {
+		await renderForecastBudget({
+			...activityOptions,
 			initialLayout: "category",
-			uncategorized: { "2026-05": { inflow: 15_000, outflow: 6_500 } },
-			hiddenGiftActual: { "2026-05": 3_500 },
-			focusedViews: [
-				{
-					id: "view-housing",
-					name: "Housing Only",
-					categoryIds: ["cat-rent"],
-				},
-			],
 		});
 
 		// Uncategorized banner
@@ -555,16 +708,16 @@ describe("Forecast Mode Command Ledger & Yearly Budget Calendar", () => {
 		await expect.element(uncatBanner).toMatchTextContent("Inflows $150.00");
 
 		// Zero-planned active row (Coffee Shops: $0.00 planned, $45.00 actual)
-		await expect
-			.element(
-				ledger().getByRole("button", {
-					name: "Edit Planned for Coffee Shops: $0.00",
-				}),
-			)
-			.toBeVisible();
+		await expectPlanned("Coffee Shops", "$0.00");
 		await expect.element(ledger()).toMatchTextContent("$0.00 Planned");
+	});
 
-		// Collapsible Hidden Categories footer
+	it("lists active Hidden Categories in a collapsible footer", async () => {
+		await renderForecastBudget({
+			...activityOptions,
+			initialLayout: "category",
+		});
+
 		const hiddenRegion = ledger().getByRole("region", {
 			name: "Hidden Categories",
 		});
@@ -574,6 +727,13 @@ describe("Forecast Mode Command Ledger & Yearly Budget Calendar", () => {
 			.click();
 		await expect.element(hiddenRegion).toMatchTextContent("Hidden Gifts");
 		await expect.element(hiddenRegion).toMatchTextContent("$35.00");
+	});
+
+	it("narrows rows and Hidden Categories with Focused Views", async () => {
+		await renderForecastBudget({
+			...activityOptions,
+			initialLayout: "category",
+		});
 
 		// Focused Views: Overspent (Coffee Shops + Hidden Gifts at -$35.00), Under Budget (Auto Insurance + Groceries; excludes overspent Hidden Gifts), and saved view (Housing Only excludes unrelated Hidden Gifts)
 		await focusedViewsGroup()
@@ -627,9 +787,24 @@ describe("Forecast Mode Command Ledger & Yearly Budget Calendar", () => {
 		await expect
 			.element(ledger().getByRole("region", { name: "Hidden Categories" }))
 			.toBeVisible();
+	});
+
+	it("discards an open Planned draft and masks every figure under Hide Amounts", async () => {
+		await renderForecastBudget(activityOptions);
+		const uncatBanner = ledger().getByRole("region", {
+			name: "Uncategorized activity",
+		});
+
+		// Expand the Hidden Categories footer so its figures are covered by the masking checks
+		const hiddenRegion = ledger().getByRole("region", {
+			name: "Hidden Categories",
+		});
+		await hiddenRegion
+			.getByRole("button", { name: /Hidden Categories \(1 active/ })
+			.click();
+		await expect.element(hiddenRegion).toMatchTextContent("Hidden Gifts");
 
 		// Open a Planned draft, then toggle Hide Amounts -> discards draft, locks edits, and masks every figure uniformly
-		await button("Flex Layout").click();
 		await ledger()
 			.getByRole("button", { name: "Edit Planned for Rent: $2,000.00" })
 			.click();
@@ -664,14 +839,14 @@ describe("Forecast Mode Command Ledger & Yearly Budget Calendar", () => {
 				}),
 			)
 			.toBeVisible();
+	});
+
+	it("disables Rollover controls in row accordions under Hide Amounts", async () => {
+		await renderForecastBudget();
 
 		// Under Hide Amounts (readOnly=false), all Rollover mutation controls in row accordions are disabled so masked startBalance cannot be overwritten
-		await ledger()
-			.getByRole("button", { name: "Auto Insurance", exact: true })
-			.click();
-		const maskedAutoSettings = ledger().getByRole("region", {
-			name: "Auto Insurance settings",
-		});
+		await button("Hide Amounts").click();
+		const maskedAutoSettings = await openRow("Auto Insurance");
 		await expect
 			.element(
 				maskedAutoSettings.getByRole("button", {
@@ -702,35 +877,31 @@ describe("Forecast Mode Command Ledger & Yearly Budget Calendar", () => {
 				}),
 			)
 			.toBeDisabled();
+	});
+
+	it("disables Move Rollover for a Viewer once two Rollover rows are active", async () => {
+		const server = await renderForecastBudget();
+		const moveRollover = commandRibbon().getByRole("button", {
+			name: "Move Rollover",
+			exact: true,
+		});
 
 		// Enable Rollover on Rent as Editor first so 2 active Rollover rows exist when reloading as Viewer (proving readOnly disables Move Rollover)
-		await server.reload({ readOnly: false });
-		await ledger().getByRole("button", { name: "Rent", exact: true }).click();
-		await ledger()
-			.getByRole("region", { name: "Rent settings" })
+		const rentSettings = await openRow("Rent");
+		await rentSettings
 			.getByRole("button", { name: "Save Rollover", exact: true })
 			.click();
-		await expect
-			.element(
-				commandRibbon().getByRole("button", {
-					name: "Move Rollover",
-					exact: true,
-				}),
-			)
-			.toBeEnabled();
+		await expect.element(moveRollover).toBeEnabled();
 
-		// Viewer read-only mode locks layout switching, Planned cells, Quick-Fill, Move Rollover, Focused View Manager, non-rollover & active-Rollover accordion controls, Category Layout "Switch to By Group", and Yearly Calendar Planned cells
 		await server.reload({ readOnly: true });
+		await expect.element(moveRollover).toBeDisabled();
+	});
+
+	it("locks layout switching, Planned cells, Quick-Fill and Focused View management for a Viewer", async () => {
+		await renderForecastBudget({ ...activityOptions, readOnly: true });
+
 		await expect.element(button("Category Layout")).toBeDisabled();
 		await expect.element(button("Quick-Fill")).toBeDisabled();
-		await expect
-			.element(
-				commandRibbon().getByRole("button", {
-					name: "Move Rollover",
-					exact: true,
-				}),
-			)
-			.toBeDisabled();
 		await expect
 			.element(page.getByRole("button", { name: "New View" }))
 			.not.toBeInTheDocument();
@@ -741,14 +912,16 @@ describe("Forecast Mode Command Ledger & Yearly Budget Calendar", () => {
 				}),
 			)
 			.toBeDisabled();
+	});
+
+	it("disables every accordion control on an active-Rollover row for a Viewer", async () => {
+		await renderForecastBudget({
+			readOnly: true,
+			rentRolloverStartBalance: 0,
+		});
 
 		// Active-Rollover row (Auto Insurance) under Viewer RBAC (with amounts unmasked): Quick-Fill Row, Save/Move/Reset Rollover, and Rollover inputs are all disabled
-		await ledger()
-			.getByRole("button", { name: "Auto Insurance", exact: true })
-			.click();
-		const viewerAutoSettings = ledger().getByRole("region", {
-			name: "Auto Insurance settings",
-		});
+		const viewerAutoSettings = await openRow("Auto Insurance");
 		await expect
 			.element(
 				viewerAutoSettings
@@ -824,11 +997,12 @@ describe("Forecast Mode Command Ledger & Yearly Budget Calendar", () => {
 				}),
 			)
 			.toBeDisabled();
+	});
 
-		// Switch Viewer to Yearly Calendar and verify current and future Edit Planned cells are disabled
-		await commandRibbon()
-			.getByRole("button", { name: "Yearly", exact: true })
-			.click();
+	it("disables current and future Planned cells in the Yearly Budget Calendar for a Viewer", async () => {
+		await renderForecastBudget({ readOnly: true });
+		await openYearly();
+
 		await expect
 			.element(
 				yearlyCalendar().getByRole("button", {
@@ -843,14 +1017,11 @@ describe("Forecast Mode Command Ledger & Yearly Budget Calendar", () => {
 				}),
 			)
 			.toBeDisabled();
-		await commandRibbon()
-			.getByRole("button", { name: "Monthly", exact: true })
-			.click();
+	});
 
-		// Switch layout as Editor to Category Layout, then reload as Viewer to verify Category Layout "Switch to By Group" header button is disabled
-		await server.reload({ readOnly: false });
-		await button("Category Layout").click();
-		await server.reload({ readOnly: true });
+	it("disables Switch to By Group in Category Layout for a Viewer", async () => {
+		await renderForecastBudget({ initialLayout: "category", readOnly: true });
+
 		await expect.element(button("Flex Layout")).toBeDisabled();
 		await expect
 			.element(
@@ -859,8 +1030,15 @@ describe("Forecast Mode Command Ledger & Yearly Budget Calendar", () => {
 				}),
 			)
 			.toBeDisabled();
+	});
 
-		// Responsive mobile viewport (390px) keeps stacked monthly ledger interactive and renders Planned/Actual/Remaining labels on Hidden Categories rows
+	it("keeps the stacked monthly ledger interactive with labelled Hidden Categories on a 390px viewport", async () => {
+		await renderForecastBudget({
+			...activityOptions,
+			initialLayout: "category",
+			readOnly: true,
+		});
+
 		await page.viewport(390, 844);
 		await expect.element(commandRibbon()).toBeVisible();
 		await expect.element(ledger()).toBeVisible();
@@ -881,107 +1059,8 @@ describe("Forecast Mode Command Ledger & Yearly Budget Calendar", () => {
 			.toBeVisible();
 	});
 
-	it("includes hidden Planned expenses in Flex Allocation, formats non-USD zero-Planned badges, paginates server-filtered Uncategorized and multi-category drill-downs, and syncs historical Rollover toggle states", async () => {
-		const baseTxn = {
-			accountId: "acc-1",
-			accountName: "Joint Checking",
-			onBudget: true,
-			amount: -4_000,
-			payeeId: null,
-			categoryId: null,
-			categoryName: null,
-			memo: null,
-			originalStatement: null,
-			cleared: true,
-			reconciled: false,
-			reviewStatus: "reviewed" as const,
-			reviewerId: null,
-			reviewNote: null,
-			isHidden: false,
-			transferTransactionId: null,
-			scheduledTransactionId: null,
-			importId: null,
-			entryKind: "normal" as const,
-			tags: [],
-			splits: [],
-		};
-
-		const server = await renderForecastBudget({
-			currency: "EUR",
-			hiddenGiftPlanned: 50_000,
-			uncategorized: {
-				"2026-05": { inflow: 0, outflow: 9_000 },
-				"2026-06": { inflow: 0, outflow: 2_500 },
-			},
-			transactionPageSize: 1,
-			transactions: [
-				{
-					...baseTxn,
-					id: "txn-may-rent-newer",
-					date: "2026-05-20",
-					payeeName: "Landlord Newer Rent",
-					categoryId: "cat-rent",
-					categoryName: "Rent",
-					amount: -200_000,
-				},
-				{
-					...baseTxn,
-					id: "txn-may-coffee",
-					date: "2026-05-19",
-					payeeName: "Blue Bottle Flex Coffee",
-					categoryId: "cat-coffee",
-					categoryName: "Coffee Shops",
-					amount: -4_500,
-				},
-				{
-					...baseTxn,
-					id: "txn-may-1",
-					date: "2026-05-15",
-					payeeName: "Uncategorized Cafe Page 1",
-					amount: -4_000,
-				},
-				{
-					...baseTxn,
-					id: "txn-may-tracking",
-					accountId: "acc-tracking",
-					accountName: "Vehicle Asset",
-					onBudget: false,
-					date: "2026-05-14",
-					payeeName: "Tracking Valuation Entry",
-					amount: -50_000,
-				},
-				{
-					...baseTxn,
-					id: "txn-may-opening",
-					date: "2026-05-01",
-					payeeName: "Starting Balance",
-					entryKind: "opening",
-					amount: 100_000,
-				},
-				{
-					...baseTxn,
-					id: "txn-may-adjustment",
-					date: "2026-05-02",
-					payeeName: "Reconciliation Balance Adjustment",
-					entryKind: "adjustment",
-					amount: -1_500,
-				},
-				{
-					...baseTxn,
-					id: "txn-may-2",
-					date: "2026-05-10",
-					payeeName: "Uncategorized Bookstore Page 2",
-					amount: -5_000,
-				},
-				{
-					...baseTxn,
-					id: "txn-jun-1",
-					date: "2026-06-04",
-					payeeName: "June Mystery Charge",
-					amount: -2_500,
-				},
-			],
-		});
+	it("includes hidden Planned expenses in Flex Allocation and formats non-USD zero-Planned badges", async () => {
+		await renderForecastBudget(drilldownOptions);
 
 		// Expected Income = €5,000; Auto Insurance (€300, Remaining €280 w/ +€100 carry) + Hidden Gifts (€500) = €800 Non-Monthly (16%, €780 left), Left to Budget = €1,200 (24%)
 		await expect
@@ -990,13 +1069,16 @@ describe("Forecast Mode Command Ledger & Yearly Budget Calendar", () => {
 		// No zero-Planned badge on Flex sub-rows in Flex Layout
 		await expect.element(ledger()).not.toMatchTextContent("€0.00 Planned");
 
+		// Switch to Category Layout on May 2026 to verify non-USD zero-Planned badge formatting (€0.00 Planned)
+		await button("Category Layout").click();
+		await expect.element(ledger()).toMatchTextContent("€0.00 Planned");
+	});
+
+	it("filters the multi-category Flex Budget drill-down on the server", async () => {
+		const server = await renderForecastBudget(drilldownOptions);
+
 		// Multi-category drill-down (Flex Budget covers cat-groceries + cat-coffee) filters on the server so newer Rent row doesn't blank page 1
-		await ledger()
-			.getByRole("button", { name: "Flex Budget", exact: true })
-			.click();
-		const flexSettings = ledger().getByRole("region", {
-			name: "Flex Budget settings",
-		});
+		const flexSettings = await openRow("Flex Budget");
 		await expect
 			.element(flexSettings.getByText("Blue Bottle Flex Coffee"))
 			.toBeVisible();
@@ -1008,23 +1090,16 @@ describe("Forecast Mode Command Ledger & Yearly Budget Calendar", () => {
 		);
 		expect(flexTxnReq?.search).toContain("categoryIds=cat-coffee");
 		expect(flexTxnReq?.search).toContain("categoryIds=cat-groceries");
-		await ledger()
-			.getByRole("button", { name: "Flex Budget", exact: true })
-			.click();
+	});
+
+	it("paginates the server-filtered Uncategorized drill-down and resets its cursor on a month switch", async () => {
+		const server = await renderForecastBudget(drilldownOptions);
 
 		// Warm June 2026 in the query cache so switching May -> June keeps ForecastTransactionDrilldown mounted
-		await commandRibbon()
-			.getByRole("button", { name: "Next month", exact: true })
-			.click();
-		await expect
-			.element(commandRibbon().getByRole("button", { name: "June 2026" }))
-			.toBeVisible();
-		await commandRibbon()
-			.getByRole("button", { name: "Previous month", exact: true })
-			.click();
-		await expect
-			.element(commandRibbon().getByRole("button", { name: "May 2026" }))
-			.toBeVisible();
+		await stepMonth("Next month");
+		await expectMonth("June 2026");
+		await stepMonth("Previous month");
+		await expectMonth("May 2026");
 
 		// Uncategorized drill-down sends uncategorized=true&onBudget=true&entryKind=normal and paginates past newer categorized rows cleanly
 		const uncatBanner = ledger().getByRole("region", {
@@ -1066,9 +1141,7 @@ describe("Forecast Mode Command Ledger & Yearly Budget Calendar", () => {
 			.element(uncatBanner.getByText("Uncategorized Bookstore Page 2"))
 			.toBeVisible();
 
-		await commandRibbon()
-			.getByRole("button", { name: "Next month", exact: true })
-			.click();
+		await stepMonth("Next month");
 		await expect
 			.element(
 				uncatBanner.getByRole("button", {
@@ -1088,83 +1161,51 @@ describe("Forecast Mode Command Ledger & Yearly Budget Calendar", () => {
 		);
 		expect(juneTxnReqs.length).toBe(1);
 		expect(juneTxnReqs[0]?.search).not.toContain("cursor=");
+	});
 
-		// Historical Rollover toggle state alignment across pre-startMonth (Mar), active historical month (Apr), and disabledFromMonth (May)
-		// Auto Insurance starts Rollover in Apr 2026. First inspect Mar 2026 (before startMonth):
-		await commandRibbon()
-			.getByRole("button", { name: "Previous month", exact: true })
-			.click();
-		await commandRibbon()
-			.getByRole("button", { name: "Previous month", exact: true })
-			.click();
-		await commandRibbon()
-			.getByRole("button", { name: "Previous month", exact: true })
-			.click();
-		await expect
-			.element(commandRibbon().getByRole("button", { name: "March 2026" }))
-			.toBeVisible();
-		await ledger()
-			.getByRole("button", { name: "Auto Insurance", exact: true })
-			.click();
-		const autoAccordion = () =>
-			ledger().getByRole("region", { name: "Auto Insurance settings" });
+	it("shows Rollover as off in a month before its start month", async () => {
+		// Auto Insurance starts Rollover in Apr 2026
+		await renderForecastBudget({ initialMonth: "2026-03" });
+		await expectMonth("March 2026");
+
+		const autoSettings = await openRow("Auto Insurance");
 		await expect
 			.element(
-				autoAccordion().getByRole("button", {
+				autoSettings.getByRole("button", {
 					name: "Toggle Rollover for Auto Insurance",
 				}),
 			)
 			.toHaveTextContent("Rollover Off");
 		await expect
-			.element(
-				autoAccordion().getByText("Inactive in Mar 2026 · Starts Apr 2026"),
-			)
+			.element(autoSettings.getByText("Inactive in Mar 2026 · Starts Apr 2026"))
 			.toBeVisible();
+	});
 
-		// Advance to May 2026 and disable Rollover from May 2026 onward
-		await commandRibbon()
-			.getByRole("button", { name: "Next month", exact: true })
-			.click();
-		await commandRibbon()
-			.getByRole("button", { name: "Next month", exact: true })
-			.click();
+	it("locks the closed historical Rollover span after turning Rollover off", async () => {
+		await renderMayWithAprilCached();
+
+		// Disable Rollover from May 2026 onward
+		const autoSettings = await openRow("Auto Insurance");
+		const toggle = autoSettings.getByRole("button", {
+			name: "Toggle Rollover for Auto Insurance",
+		});
+		await toggle.click();
+		await expect.element(toggle).toHaveTextContent("Rollover Off");
 		await expect
-			.element(commandRibbon().getByRole("button", { name: "May 2026" }))
-			.toBeVisible();
-		await autoAccordion()
-			.getByRole("button", { name: "Toggle Rollover for Auto Insurance" })
-			.click();
-		await expect
-			.element(
-				autoAccordion().getByRole("button", {
-					name: "Toggle Rollover for Auto Insurance",
-				}),
-			)
-			.toHaveTextContent("Rollover Off");
-		await expect
-			.element(autoAccordion().getByText("Off since May 2026"))
+			.element(autoSettings.getByText("Off since May 2026"))
 			.toBeVisible();
 
 		// Step back to Apr 2026 (closed historical span before disabledFromMonth): toggle shows "Rollover On" and is disabled so it cannot 422, while Reset Rollover stays active
-		await commandRibbon()
-			.getByRole("button", { name: "Previous month", exact: true })
-			.click();
+		await stepMonth("Previous month");
+		await expectMonth("April 2026");
+		await expect.element(toggle).toHaveTextContent("Rollover On");
+		await expect.element(toggle).toBeDisabled();
 		await expect
-			.element(commandRibbon().getByRole("button", { name: "April 2026" }))
-			.toBeVisible();
-		const aprToggle = autoAccordion().getByRole("button", {
-			name: "Toggle Rollover for Auto Insurance",
-		});
-		await expect.element(aprToggle).toHaveTextContent("Rollover On");
-		await expect.element(aprToggle).toBeDisabled();
-		await expect
-			.element(
-				autoAccordion().getByText("Active in Apr 2026 · Off from May 2026"),
-			)
+			.element(autoSettings.getByText("Active in Apr 2026 · Off from May 2026"))
 			.toBeVisible();
 		await expect
 			.element(
-				autoAccordion().getByRole("button", {
+				autoSettings.getByRole("button", {
 					name: "Reset Rollover",
 					exact: true,
 				}),
@@ -1174,82 +1215,60 @@ describe("Forecast Mode Command Ledger & Yearly Budget Calendar", () => {
 		// Closed historical span: Start month, Starting balance and Save Rollover are disabled too, so Save cannot re-open Rollover and erase "Off since May" or later periods
 		await expect
 			.element(
-				autoAccordion().getByRole("textbox", {
+				autoSettings.getByRole("textbox", {
 					name: "Rollover start month for Auto Insurance",
 				}),
 			)
 			.toBeDisabled();
 		await expect
 			.element(
-				autoAccordion().getByRole("textbox", {
+				autoSettings.getByRole("textbox", {
 					name: "Rollover starting balance for Auto Insurance",
 				}),
 			)
 			.toBeDisabled();
 		await expect
 			.element(
-				autoAccordion().getByRole("button", {
+				autoSettings.getByRole("button", {
 					name: "Save Rollover",
 					exact: true,
 				}),
 			)
 			.toBeDisabled();
+	});
 
-		// Re-enable Rollover starting Jun 2026 from May 2026 (preserving Apr 2026 as a closed earlierPeriod) and verify Apr 2026 toggle remains disabled so it cannot wipe the Jun 2026 active period
-		await commandRibbon()
-			.getByRole("button", { name: "Next month", exact: true })
-			.click();
+	it("keeps the closed historical Rollover span locked after re-enabling from a later month", async () => {
+		await renderMayWithAprilCached();
+
+		// Turn Rollover off from May 2026, then re-enable it starting Jun 2026 (preserving Apr 2026 as a closed earlierPeriod)
+		const autoSettings = await openRow("Auto Insurance");
+		const toggle = autoSettings.getByRole("button", {
+			name: "Toggle Rollover for Auto Insurance",
+		});
+		await toggle.click();
 		await expect
-			.element(commandRibbon().getByRole("button", { name: "May 2026" }))
+			.element(autoSettings.getByText("Off since May 2026"))
 			.toBeVisible();
-		await autoAccordion()
+		await autoSettings
 			.getByRole("textbox", {
 				name: "Rollover start month for Auto Insurance",
 			})
 			.fill("2026-06");
-		await autoAccordion()
+		await autoSettings
 			.getByRole("button", { name: "Save Rollover", exact: true })
 			.click();
-		await commandRibbon()
-			.getByRole("button", { name: "Previous month", exact: true })
-			.click();
-		await expect
-			.element(commandRibbon().getByRole("button", { name: "April 2026" }))
-			.toBeVisible();
-		await expect
-			.element(
-				autoAccordion().getByText("Active in Apr 2026 · Off from May 2026"),
-			)
-			.toBeVisible();
-		await expect
-			.element(
-				autoAccordion().getByRole("button", {
-					name: "Toggle Rollover for Auto Insurance",
-				}),
-			)
-			.toBeDisabled();
 
-		// Switch to Category Layout on May 2026 to verify non-USD zero-Planned badge formatting (€0.00 Planned)
-		await commandRibbon()
-			.getByRole("button", { name: "Next month", exact: true })
-			.click();
-		await button("Category Layout").click();
-		await expect.element(ledger()).toMatchTextContent("€0.00 Planned");
+		// Apr 2026 toggle remains disabled so it cannot wipe the Jun 2026 active period
+		await stepMonth("Previous month");
+		await expectMonth("April 2026");
+		await expect
+			.element(autoSettings.getByText("Active in Apr 2026 · Off from May 2026"))
+			.toBeVisible();
+		await expect.element(toggle).toBeDisabled();
 	});
 
-	it("surfaces hidden active Flex-bucket categories without double-counting Planned or Rollover, keeps the Command Ribbon mounted with annual KPIs across horizon switches, masks Past Variance uniformly, and keeps mobile Yearly Calendar unclipped with a pinned Hidden Categories toggle", async () => {
-		const gate2027 = Promise.withResolvers<void>();
-		const server = await renderForecastBudget({
-			hiddenGiftBucket: "flex",
-			hiddenGiftPlanned: 20_000,
-			hiddenGiftActual: { "2026-05": 3_500 },
-			hiddenGiftRolloverStartMonth: "2026-04",
-			onBeforeCalendarResponse: async (year) => {
-				if (year === 2027) {
-					await gate2027.promise;
-				}
-			},
-		});
+	it("surfaces a hidden active Flex-bucket category without double-counting its Planned or Rollover", async () => {
+		await renderForecastBudget(hiddenFlexOptions);
 
 		// Hidden Flex-bucket category ($200 suspended Planned, $35 Actual, suspended Rollover):
 		// 1) Flex Allocation Bar uses only Flex Budget Planned ($1,000 = 20% of $5,000), Remaining = $1,000 − ($480 + $45 + $35) = $440.00
@@ -1276,6 +1295,10 @@ describe("Forecast Mode Command Ledger & Yearly Budget Calendar", () => {
 		await expect.element(hiddenRegion).toMatchTextContent("Hidden Gifts");
 		await expect.element(hiddenRegion).toMatchTextContent("In Flex");
 		await expect.element(hiddenRegion).toMatchTextContent("$35.00");
+	});
+
+	it("renders Income Remaining unsigned", async () => {
+		await renderForecastBudget(hiddenFlexOptions);
 
 		// Income row Remaining renders unsigned formatAmount ($7,000 Planned − $5,000 Actual = $2,000.00, not +$2,000.00), matching Income section header
 		await ledger()
@@ -1285,29 +1308,30 @@ describe("Forecast Mode Command Ledger & Yearly Budget Calendar", () => {
 			.getByRole("textbox", { name: "Planned amount for Salary" })
 			.fill("7000");
 		await button("Save Planned").click();
+		await expectPlanned("Salary", "$7,000.00");
 		await expect.element(ledger()).toMatchTextContent("$2,000.00");
 		await expect.element(ledger()).not.toMatchTextContent("+$2,000.00");
-		await ledger()
-			.getByRole("button", { name: "Edit Planned for Salary: $7,000.00" })
-			.click();
-		await page
-			.getByRole("textbox", { name: "Planned amount for Salary" })
-			.fill("5000");
-		await button("Save Planned").click();
+	});
 
-		// Bucket filter "Fixed" hides unrelated Flex-bucket Hidden Categories footer in Monthly view
+	it("hides the Flex-bucket Hidden Categories footer under the Fixed bucket filter", async () => {
+		await renderForecastBudget(hiddenFlexOptions);
+		const hiddenRegion = ledger().getByRole("region", {
+			name: "Hidden Categories",
+		});
+
 		await allocationBar()
 			.getByRole("button", { name: /Fixed 40%/ })
 			.click();
-		await expect
-			.element(ledger().getByRole("region", { name: "Hidden Categories" }))
-			.not.toBeInTheDocument();
+		await expect.element(hiddenRegion).not.toBeInTheDocument();
 		await allocationBar()
 			.getByRole("button", { name: "All Buckets", exact: true })
 			.click();
-		await expect
-			.element(ledger().getByRole("region", { name: "Hidden Categories" }))
-			.toBeVisible();
+		await expect.element(hiddenRegion).toBeVisible();
+	});
+
+	it("keeps the Command Ribbon mounted with annual KPIs when switching Monthly to Yearly", async () => {
+		const server = await renderForecastBudget(hiddenFlexOptions);
+		await expect.element(allocationBar()).toBeVisible();
 
 		// Switching Monthly -> Yearly keeps the exact Command Ribbon DOM node mounted with zero unkeyed /forecast/structure refetch, and shows 2026 annual KPI totals
 		const ribbonElementBefore = commandRibbon().element();
@@ -1315,10 +1339,7 @@ describe("Forecast Mode Command Ledger & Yearly Budget Calendar", () => {
 			(r) => r.path === "forecast/structure",
 		).length;
 
-		await commandRibbon()
-			.getByRole("button", { name: "Yearly", exact: true })
-			.click();
-		await expect.element(yearlyCalendar()).toBeVisible();
+		await openYearly();
 		expect(commandRibbon().element()).toBe(ribbonElementBefore);
 		expect(
 			server.requests.filter((r) => r.path === "forecast/structure").length,
@@ -1329,6 +1350,20 @@ describe("Forecast Mode Command Ledger & Yearly Budget Calendar", () => {
 		await expect
 			.element(commandRibbon())
 			.toMatchTextContent("2026 Expected − Planned");
+	});
+
+	it("never shows single-month totals while an uncached year loads", async () => {
+		const gate2027 = Promise.withResolvers<void>();
+		await renderForecastBudget({
+			...hiddenFlexOptions,
+			onBeforeCalendarResponse: async (year) => {
+				if (year === 2027) {
+					await gate2027.promise;
+				}
+			},
+		});
+		await openYearly();
+		await expect.element(commandRibbon()).toMatchTextContent("$20,050.00");
 
 		// Switching to uncached 2027 never falls back to May 2026's $1,700.00 single-month totals while loading
 		await commandRibbon()
@@ -1345,6 +1380,11 @@ describe("Forecast Mode Command Ledger & Yearly Budget Calendar", () => {
 			.getByRole("button", { name: "Previous year", exact: true })
 			.click();
 		await expect.element(commandRibbon()).toMatchTextContent("$20,050.00");
+	});
+
+	it("masks Past Variance uniformly under Hide Amounts", async () => {
+		await renderForecastBudget(hiddenFlexOptions);
+		await openYearly();
 
 		// Hide Amounts on Past Variance: hides non-zero variance sub-lines so Apr Rent ($0 variance) and Apr Auto Insurance (+$50 variance) render uniformly
 		await yearlyCalendar()
@@ -1356,6 +1396,7 @@ describe("Forecast Mode Command Ledger & Yearly Budget Calendar", () => {
 		const aprAutoUnmasked = yearlyCalendar().getByRole("button", {
 			name: "View Auto Insurance transactions for Apr 2026: $250.00",
 		});
+		await expect.element(aprRentUnmasked).toBeVisible();
 		expect(aprRentUnmasked.element().querySelectorAll("span").length).toBe(1);
 		expect(aprAutoUnmasked.element().querySelectorAll("span").length).toBe(2);
 
@@ -1368,36 +1409,37 @@ describe("Forecast Mode Command Ledger & Yearly Budget Calendar", () => {
 		});
 		expect(aprRentMasked.element().querySelectorAll("span").length).toBe(1);
 		expect(aprAutoMasked.element().querySelectorAll("span").length).toBe(1);
-		await button("Hide Amounts").click();
+	});
 
-		// Switch to Category Layout so Hidden Gifts is in calendar.hiddenActiveCategories, verify search filters Yearly Hidden Categories, then test mobile 390px Yearly Calendar horizontal scroll
+	it("filters the Yearly Calendar's Hidden Categories by search after switching to Category Layout", async () => {
+		await renderForecastBudget(hiddenFlexOptions);
+		await openYearly();
+		const hiddenToggle = yearlyCalendar().getByRole("button", {
+			name: "Hidden Categories (1 active in 2026)",
+		});
+
+		// Switch to Category Layout so Hidden Gifts is in calendar.hiddenActiveCategories
 		await button("Category Layout").click();
-		await expect
-			.element(
-				yearlyCalendar().getByRole("button", {
-					name: "Hidden Categories (1 active in 2026)",
-				}),
-			)
-			.toBeVisible();
+		await expect.element(hiddenToggle).toBeVisible();
 		const yearlySearch = commandRibbon().getByRole("searchbox", {
 			name: "Search categories",
 		});
 		await yearlySearch.fill("Rent");
-		await expect
-			.element(
-				yearlyCalendar().getByRole("button", {
-					name: "Hidden Categories (1 active in 2026)",
-				}),
-			)
-			.not.toBeInTheDocument();
+		await expect.element(hiddenToggle).not.toBeInTheDocument();
 		await yearlySearch.fill("");
-		await expect
-			.element(
-				yearlyCalendar().getByRole("button", {
-					name: "Hidden Categories (1 active in 2026)",
-				}),
-			)
-			.toBeVisible();
+		await expect.element(hiddenToggle).toBeVisible();
+	});
+
+	it("keeps the mobile Yearly Calendar unclipped with a pinned Hidden Categories toggle", async () => {
+		await renderForecastBudget({
+			...hiddenFlexOptions,
+			initialLayout: "category",
+		});
+		await openYearly();
+		const hiddenToggle = yearlyCalendar().getByRole("button", {
+			name: "Hidden Categories (1 active in 2026)",
+		});
+		await expect.element(hiddenToggle).toBeVisible();
 
 		await page.viewport(390, 844);
 		const table = yearlyCalendar().element().querySelector("table");
@@ -1416,16 +1458,11 @@ describe("Forecast Mode Command Ledger & Yearly Budget Calendar", () => {
 
 		scrollWrapper.scrollLeft = 420;
 		const wrapperRect = scrollWrapper.getBoundingClientRect();
-		const hiddenToggleBtn = yearlyCalendar()
-			.getByRole("button", { name: "Hidden Categories (1 active in 2026)" })
-			.element();
-		const hiddenBtnRect = hiddenToggleBtn.getBoundingClientRect();
+		const hiddenBtnRect = hiddenToggle.element().getBoundingClientRect();
 		expect(hiddenBtnRect.left).toBeGreaterThanOrEqual(wrapperRect.left);
 		expect(hiddenBtnRect.right).toBeLessThanOrEqual(wrapperRect.right);
 
-		await yearlyCalendar()
-			.getByRole("button", { name: "Hidden Categories (1 active in 2026)" })
-			.click();
+		await hiddenToggle.click();
 		await expect
 			.element(yearlyCalendar().getByText("Hidden Gifts", { exact: true }))
 			.toBeVisible();
