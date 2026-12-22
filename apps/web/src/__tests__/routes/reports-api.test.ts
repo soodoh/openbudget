@@ -225,6 +225,28 @@ describe("in-app report routes", () => {
 		},
 	);
 
+	it.each(REPORTS)(
+		"%s compares with the period asked for, and refuses an unknown one",
+		async (report) => {
+			const handler = await loadHandler(report);
+			const comparisonFor = async (query: string) =>
+				(await (await get(handler, `preset=last_month${query}`)).json())
+					.comparison;
+
+			expect(await comparisonFor("")).toBeUndefined();
+			expect(await comparisonFor("&comparison=last_year")).toEqual({
+				status: "no_earlier_data",
+			});
+
+			const unknown = await get(
+				handler,
+				"preset=last_month&comparison=last_week",
+			);
+			expect(unknown.status).toBe(400);
+			expect(await unknown.json()).toEqual({ error: "Unknown comparison" });
+		},
+	);
+
 	it("income-expense reads the income grouping, and refuses an unknown one", async () => {
 		db.insert(schema.financialAccount)
 			.values({ id: "checking", budgetId, name: "Checking", type: "checking" })
