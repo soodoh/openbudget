@@ -1005,6 +1005,7 @@ describe("ReportService", () => {
 				endDate: "2026-04-30",
 				total: 20000,
 				items: [{ categoryId: rentId, categoryName: "Rent", amount: 20000 }],
+				positiveInflowCategories: [],
 			});
 
 			// Forecast Mode: uncategorized cross-boundary transfers excluded; categorized expense & income transfers included
@@ -1257,6 +1258,7 @@ describe("ReportService", () => {
 						amount: 18000,
 					},
 				],
+				positiveInflowCategories: [],
 			});
 		});
 	});
