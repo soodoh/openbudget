@@ -396,7 +396,10 @@ export function InvestmentAccountDetailView({
 				value={activeTab}
 				onValueChange={(value) => setActiveTab(value as DetailTab)}
 			>
-				<TabsList data-testid="investment-account-tabs">
+				<TabsList
+					className="h-auto flex-wrap"
+					data-testid="investment-account-tabs"
+				>
 					<TabsTrigger value="holdings">Holdings</TabsTrigger>
 					<TabsTrigger value="transactions">
 						Investment Transactions

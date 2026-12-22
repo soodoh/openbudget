@@ -58,11 +58,7 @@ describe.each(["desktop", "phone"] as const)(
 					.toBeVisible();
 			}
 
-			// The tab strip is wider than a phone, so the page scrolls sideways there
-			// and the capture holds only the first screen width.
-			await captureWholeElement(root, viewport, `${name}-${viewport}`, {
-				clipped: viewport === "phone",
-			});
+			await captureWholeElement(root, viewport, `${name}-${viewport}`);
 		});
 	},
 );
