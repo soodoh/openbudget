@@ -5,7 +5,11 @@ import {
 	type LedgerDb,
 	ReconciledTransactionError,
 } from "@/lib/services/payee-service";
-import { createTransactionApplyingRules } from "@/lib/services/transaction-rule-create";
+import {
+	ingestTransactionBatch,
+	MAX_TRANSACTION_BATCH_ITEMS,
+	type TransactionBatchItem,
+} from "@/lib/services/transaction-batch-ingestion";
 import { TransactionService } from "@/lib/services/transaction-service";
 import { apiV1Component } from "../components";
 import {
@@ -14,7 +18,14 @@ import {
 	deltaSyncQuery,
 	readDeltaSyncWindow,
 } from "../delta-sync";
-import { ApiV1Error, dataEnvelope, defineBudgetEndpoint } from "../endpoint";
+import {
+	type ApiV1BudgetAccess,
+	ApiV1Error,
+	dataEnvelope,
+	defineBudgetEndpoint,
+	SERVICE_ERROR_CODES,
+} from "../endpoint";
+import { withoutSchemaHeader } from "../openapi";
 import {
 	budgetCurrency,
 	currencyFields,
@@ -237,13 +248,177 @@ const createBody = optionalFields.extend({
 		.describe(
 			"Split lines. Their amounts must add up to `amount`, and the transaction itself takes no Category",
 		),
+	import_id: z
+		.string()
+		.min(1)
+		.max(255)
+		.optional()
+		.describe(
+			"The sender's stable id for the transaction, such as a FinanceKit id. Sending it again for the same account is a duplicate, not a new transaction",
+		),
 	apply_rules: z
 		.boolean()
 		.optional()
 		.describe(
-			"Runs the Budget's Transaction Rules on it before saving. Defaults to false",
+			"Runs the Budget's Transaction Rules on it before saving; they never replace `splits` sent with it. Defaults to true with an `import_id`, false without",
 		),
 });
+
+const batchBody = z
+	.object({
+		transactions: z
+			.array(z.unknown())
+			.meta({
+				items: withoutSchemaHeader(
+					z.toJSONSchema(createBody, {
+						io: "input",
+						unrepresentable: "throw",
+					}),
+				),
+				maxItems: MAX_TRANSACTION_BATCH_ITEMS,
+			})
+			.describe(
+				`Up to ${MAX_TRANSACTION_BATCH_ITEMS} transactions, each shaped like a single create. A longer batch is refused whole with 422 \`batch_too_large\``,
+			),
+	})
+	.describe("A companion batch");
+
+/** Reports a body matching neither shape against the one it looks like. */
+function bodyShapeError(issue: z.core.$ZodRawIssue): string | undefined {
+	if (issue.code !== "invalid_union") return undefined;
+	const input = issue.input;
+	const batch =
+		typeof input === "object" && input !== null && "transactions" in input;
+	const [first] = issue.errors[batch ? 0 : 1] ?? [];
+	return first ? issueMessage(first) : undefined;
+}
+
+/** An issue's message, prefixed with the field it is about. */
+function issueMessage(issue: { path: PropertyKey[]; message: string }): string {
+	return issue.path.length
+		? `${issue.path.map(String).join(".")}: ${issue.message}`
+		: issue.message;
+}
+
+const createRequest = z.union([batchBody, createBody], {
+	error: bodyShapeError,
+});
+
+export const apiV1TransactionBatchResultSchema = apiV1Component(
+	"TransactionBatchResult",
+	z
+		.object({
+			created: z.int().min(0).describe("Transactions created"),
+			duplicates: z
+				.int()
+				.min(0)
+				.describe(
+					"Items skipped because their account already has their `import_id`",
+				),
+			errors: z
+				.array(
+					z.object({
+						index: z.int().min(0).describe("The item's position in the batch"),
+						import_id: z.string().nullable(),
+						code: z.string().describe("Stable, machine-readable error code"),
+						message: z.string(),
+					}),
+				)
+				.describe(
+					"Items refused, which created nothing; the rest still landed",
+				),
+		})
+		.describe("What a companion batch created"),
+);
+
+type CreateBody = z.output<typeof createBody>;
+
+function toIngestionItem(body: CreateBody): TransactionBatchItem {
+	const importId = body.import_id ?? null;
+	return {
+		importId,
+		applyRules: body.apply_rules ?? importId !== null,
+		draft: {
+			accountId: body.account_id,
+			date: body.date,
+			amount: body.amount,
+			payeeId: body.payee_id,
+			payeeName: body.payee_name,
+			categoryId: body.category_id,
+			memo: body.memo,
+			originalStatement: body.original_statement,
+			cleared: body.cleared,
+			reviewStatus: body.review_status ?? "needs_review",
+			reviewerId: body.reviewer_id,
+			reviewNote: body.review_note,
+			isHidden: body.hidden,
+			transferAccountId: body.transfer_account_id,
+			tagIds: body.tag_ids,
+			splits: toSplitDrafts(body.splits),
+		},
+	};
+}
+
+type BatchError = z.input<
+	typeof apiV1TransactionBatchResultSchema
+>["errors"][number];
+
+function ingestBatch(
+	db: LedgerDb,
+	budget: ApiV1BudgetAccess,
+	rawItems: readonly unknown[],
+): z.input<typeof apiV1TransactionBatchResultSchema> {
+	if (rawItems.length > MAX_TRANSACTION_BATCH_ITEMS) {
+		throw new ApiV1Error(
+			422,
+			"batch_too_large",
+			`A batch holds at most ${MAX_TRANSACTION_BATCH_ITEMS} transactions; this one has ${rawItems.length}`,
+		);
+	}
+	const errors: BatchError[] = [];
+	const valid: { index: number; item: TransactionBatchItem }[] = [];
+	rawItems.forEach((raw, index) => {
+		const parsed = createBody.safeParse(raw);
+		if (parsed.success) {
+			valid.push({ index, item: toIngestionItem(parsed.data) });
+			return;
+		}
+		const [issue] = parsed.error.issues;
+		const importId =
+			typeof raw === "object" && raw !== null && "import_id" in raw
+				? raw.import_id
+				: null;
+		errors.push({
+			index,
+			import_id: typeof importId === "string" ? importId : null,
+			code: "invalid_request",
+			message: issueMessage(issue),
+		});
+	});
+	const outcomes = ingestTransactionBatch(
+		db,
+		budget.id,
+		valid.map(({ item }) => item),
+		budget.role,
+	);
+	let created = 0;
+	let duplicates = 0;
+	outcomes.forEach((outcome, position) => {
+		if (outcome.status === "created") created += 1;
+		else if (outcome.status === "duplicate") duplicates += 1;
+		else {
+			const { index, item } = valid[position];
+			errors.push({
+				index,
+				import_id: item.importId,
+				code: SERVICE_ERROR_CODES[outcome.error.status],
+				message: outcome.error.message,
+			});
+		}
+	});
+	errors.sort((a, b) => a.index - b.index);
+	return { created, duplicates, errors };
+}
 
 const updateBody = optionalFields.extend({
 	account_id: id.optional().describe("Moves it to this account"),
@@ -375,42 +550,54 @@ export const createTransaction = defineBudgetEndpoint(
 		method: "POST",
 		path: "/budgets/{budgetId}/transactions",
 		operationId: "createTransaction",
-		summary: "Create a transaction",
-		description:
-			"Creates one transaction, a split, or both sides of a transfer. It lands in the Review Queue (`needs_review`) unless `review_status` is `reviewed`. Transaction Rules run only with `apply_rules: true`.",
+		summary: "Create a transaction, or a companion batch",
+		description: [
+			"Send one transaction to create it, a split, or both sides of a transfer; the response is the created transaction. Send `{ transactions: [...] }` to ingest a companion batch of up to " +
+				`${MAX_TRANSACTION_BATCH_ITEMS} items; the response counts what was created, the duplicates skipped, and the items refused by their index. Duplicates and refused items never stop the rest of the batch.`,
+			"A transaction lands in the Review Queue (`needs_review`) unless `review_status` is `reviewed`. An `import_id` is unique per account: a single create sending one its account already has answers 409 `duplicate_import_id`. Transaction Rules run by default only on items with an `import_id`.",
+		].join("\n\n"),
 		tag: "Transactions",
 		access: "write",
 		successStatus: 201,
-		body: createBody,
-		response: dataEnvelope(apiV1TransactionSchema),
+		body: createRequest,
+		response: z.union([
+			dataEnvelope(apiV1TransactionSchema),
+			apiV1TransactionBatchResultSchema,
+		]),
 		errors: {
 			404: "An account, Category, Payee, Tag or reviewer doesn't exist in this Budget",
-			422: "The transaction breaks a ledger rule, such as a transfer that needs a Category",
+			409: "The account already has this `import_id` (`duplicate_import_id`)",
+			422: `The transaction breaks a ledger rule, such as a transfer that needs a Category, or the batch has more than ${MAX_TRANSACTION_BATCH_ITEMS} items (\`batch_too_large\`)`,
 		},
 	},
 	({ db, budget, body }) => {
-		const draft: Ledger.CreateTransactionInput = {
-			accountId: body.account_id,
-			date: body.date,
-			amount: body.amount,
-			payeeId: body.payee_id,
-			payeeName: body.payee_name,
-			categoryId: body.category_id,
-			memo: body.memo,
-			originalStatement: body.original_statement,
-			cleared: body.cleared,
-			reviewStatus: body.review_status ?? "needs_review",
-			reviewerId: body.reviewer_id,
-			reviewNote: body.review_note,
-			isHidden: body.hidden,
-			transferAccountId: body.transfer_account_id,
-			tagIds: body.tag_ids,
-			splits: toSplitDrafts(body.splits),
+		if ("transactions" in body) {
+			return ingestBatch(db, budget, body.transactions);
+		}
+		const item = toIngestionItem(body);
+		const [outcome] = ingestTransactionBatch(
+			db,
+			budget.id,
+			[item],
+			budget.role,
+		);
+		if (outcome.status === "failed") throw outcome.error;
+		if (outcome.status === "duplicate") {
+			throw new ApiV1Error(
+				409,
+				"duplicate_import_id",
+				"This account already has a transaction with this import_id",
+				undefined,
+				{ transaction_id: outcome.transactionId },
+			);
+		}
+		return {
+			data: toApiTransaction(
+				db,
+				budget.id,
+				new TransactionService(db).getById(budget.id, outcome.transactionId),
+			),
 		};
-		const created = body.apply_rules
-			? createTransactionApplyingRules(db, budget.id, draft, budget.role)
-			: new TransactionService(db).create(budget.id, draft, budget.role);
-		return { data: toApiTransaction(db, budget.id, created) };
 	},
 );
 

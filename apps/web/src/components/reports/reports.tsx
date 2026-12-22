@@ -11,77 +11,90 @@ import {
 } from "@/components/reports/report-figure";
 import {
 	activeReportFilters,
-	type ReportFilterScope,
 	ReportFiltersPopover,
 } from "@/components/reports/report-filters-popover";
 import type { ReportProps } from "@/components/reports/report-layout";
+import {
+	SavedReportsMenu,
+	SaveReportControl,
+} from "@/components/reports/saved-reports";
 import { SpendingBreakdown } from "@/components/reports/spending-breakdown";
 import { SpendingTrends } from "@/components/reports/spending-trends";
 import type { BudgetMode } from "@/lib/contracts/common";
-import type { ReportComparisonKind } from "@/lib/contracts/report-comparison";
-import {
-	NO_REPORT_FILTERS,
-	REPORT_FILTER_DIMENSIONS,
-} from "@/lib/contracts/report-filters";
+import { DEFAULT_REPORT_COMPARISON } from "@/lib/contracts/report-comparison";
+import { NO_REPORT_FILTERS } from "@/lib/contracts/report-filters";
 import { DEFAULT_REPORT_GROUPING } from "@/lib/contracts/report-grouping";
 import type { ReportPeriod } from "@/lib/contracts/report-period";
+import {
+	applicableReportFilters,
+	effectiveReportGrouping,
+	REPORT_TYPE_FILTER_DIMENSIONS,
+	REPORT_TYPE_LABELS,
+	type ReportType,
+} from "@/lib/contracts/report-types";
+import {
+	isSameReportSetup,
+	type ReportSetup,
+	type SavedReport,
+} from "@/lib/contracts/saved-reports";
 import { cn } from "@/lib/utils";
 
-const reportTabs = [
-	{
-		id: "spending",
-		label: "Spending Breakdown",
-		View: SpendingBreakdown,
-		dimensions: REPORT_FILTER_DIMENSIONS,
-		budgetAccountsOnly: true,
-	},
-	{
-		id: "trends",
-		label: "Spending Trends",
-		View: SpendingTrends,
-		dimensions: REPORT_FILTER_DIMENSIONS,
-		budgetAccountsOnly: true,
-	},
-	{
-		id: "income-expense",
-		label: "Income vs. Expense",
-		View: IncomeExpense,
-		dimensions: REPORT_FILTER_DIMENSIONS,
-		budgetAccountsOnly: true,
-	},
-	{
-		id: "net-worth",
-		label: "Net Worth",
-		View: NetWorth,
-		dimensions: ["account", "member"],
-		budgetAccountsOnly: false,
-	},
-] as const satisfies (ReportFilterScope & {
-	id: string;
-	View: React.ComponentType<ReportProps>;
-})[];
+const reportTabs = (
+	[
+		{
+			type: "spending_breakdown",
+			View: SpendingBreakdown,
+			budgetAccountsOnly: true,
+		},
+		{ type: "spending_trends", View: SpendingTrends, budgetAccountsOnly: true },
+		{ type: "income_expense", View: IncomeExpense, budgetAccountsOnly: true },
+		{ type: "net_worth", View: NetWorth, budgetAccountsOnly: false },
+	] as const satisfies {
+		type: ReportType;
+		View: React.ComponentType<ReportProps>;
+		budgetAccountsOnly: boolean;
+	}[]
+).map((tab) => ({
+	...tab,
+	label: REPORT_TYPE_LABELS[tab.type],
+	dimensions: REPORT_TYPE_FILTER_DIMENSIONS[tab.type],
+}));
+const REPORT_TAB_TYPES = reportTabs.map(({ type }) => type);
 
 export function Reports({
 	budgetId,
 	currency,
 	timezone,
 	mode,
+	readOnly,
 }: {
 	budgetId: string;
 	currency: string;
 	timezone: string;
 	mode: BudgetMode;
+	/** Whether the member is a Viewer, who can load Saved Reports but not save. */
+	readOnly: boolean;
 }) {
 	const [period, setPeriod] = useState<ReportPeriod>({
 		kind: "relative",
 		preset: "this_month",
 	});
 	const [filters, setFilters] = useState(NO_REPORT_FILTERS);
-	const [comparison, setComparison] =
-		useState<ReportComparisonKind>("prior_period");
+	const [comparison, setComparison] = useState(DEFAULT_REPORT_COMPARISON);
 	const [grouping, setGrouping] = useState(DEFAULT_REPORT_GROUPING);
-	const [tabId, setTabId] = useState<string>(reportTabs[0].id);
-	const tab = reportTabs.find(({ id }) => id === tabId) ?? reportTabs[0];
+	const [reportType, setReportType] = useState<ReportType>(reportTabs[0].type);
+	const tab =
+		reportTabs.find(({ type }) => type === reportType) ?? reportTabs[0];
+	/** The Saved Report loaded or saved last; `loads` tells apart two loads of one. */
+	const [savedReport, setSavedReport] = useState<SavedReport | null>(null);
+	const [loads, setLoads] = useState(0);
+	/** What saving stores: only the settings that the open report uses. */
+	const setup: ReportSetup = {
+		reportType: tab.type,
+		groupingMode: effectiveReportGrouping(tab.type, mode, grouping),
+		period,
+		filters: applicableReportFilters(filters, tab.type),
+	};
 	/** The figure in the drawer; `opening` tells apart two clicks on one. */
 	const [drillDown, setDrillDown] = useState<{
 		figure: ReportFigureSource;
@@ -108,6 +121,18 @@ export function Reports({
 		setDrillDown(null);
 	}
 
+	function loadReport(report: SavedReport) {
+		setReportType(report.reportType);
+		setPeriod(report.period);
+		setFilters(report.filters);
+		setGrouping(report.groupingMode ?? DEFAULT_REPORT_GROUPING);
+		// Not saved, so a load returns it to its default.
+		setComparison(DEFAULT_REPORT_COMPARISON);
+		setSavedReport(report);
+		setLoads((count) => count + 1);
+		setDrillDown(null);
+	}
+
 	return (
 		<div
 			className={cn(
@@ -127,6 +152,26 @@ export function Reports({
 				period={period}
 				timezone={timezone}
 				onPeriodChange={setPeriod}
+				savedReports={
+					<SavedReportsMenu
+						budgetId={budgetId}
+						reportTypes={REPORT_TAB_TYPES}
+						loaded={savedReport}
+						modified={
+							savedReport !== null && !isSameReportSetup(savedReport, setup)
+						}
+						onLoad={loadReport}
+					/>
+				}
+				saveReport={
+					!readOnly && (
+						<SaveReportControl
+							budgetId={budgetId}
+							setup={setup}
+							onSaved={setSavedReport}
+						/>
+					)
+				}
 				filters={
 					<ReportFiltersPopover
 						budgetId={budgetId}
@@ -140,9 +185,9 @@ export function Reports({
 				}
 			/>
 			<Tabs.Root
-				value={tabId}
-				onValueChange={(id) => {
-					setTabId(id);
+				value={tab.type}
+				onValueChange={(type) => {
+					setReportType(type);
 					setDrillDown(null);
 				}}
 				className="min-w-0 space-y-4"
@@ -151,25 +196,28 @@ export function Reports({
 					aria-label="Budget reports"
 					className="flex flex-wrap gap-1 rounded-xl bg-muted p-1"
 				>
-					{reportTabs.map(({ id, label }) => (
+					{reportTabs.map(({ type, label }) => (
 						<Tabs.Tab
-							key={id}
-							value={id}
+							key={type}
+							value={type}
 							className="rounded-lg px-3 py-2 text-sm font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-active:bg-background data-active:text-foreground data-active:shadow-sm"
 						>
 							{label}
 						</Tabs.Tab>
 					))}
 				</Tabs.List>
-				{reportTabs.map(({ id, View, ...scope }) => (
+				{reportTabs.map(({ type, View, ...scope }) => (
 					<Tabs.Panel
-						key={id}
-						value={id}
-						ref={id === tab.id ? activePanel : undefined}
+						key={type}
+						value={type}
+						ref={type === tab.type ? activePanel : undefined}
 						className="rounded-xl focus-visible:outline-2 focus-visible:outline-ring"
 					>
 						<ReportDrillDownContext value={drillDownContext}>
 							<View
+								// A load starts the report afresh, so what isn't saved, such as
+								// Include current month, returns to its default.
+								key={loads}
 								budgetId={budgetId}
 								currency={currency}
 								period={period}
