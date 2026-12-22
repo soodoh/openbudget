@@ -296,18 +296,23 @@ const createBody = z.discriminatedUnion("kind", [
 	}),
 ]);
 
-const updateBody = z.object({
-	name: fields.name.optional(),
-	target_amount: fields.target_amount.optional(),
-	target_date: fields.target_date.nullable().optional(),
-	monthly_planned: fields.monthly_planned.optional(),
-	expected_annual_growth_bps: fields.expected_annual_growth_bps
-		.nullable()
-		.optional(),
-	liabilities: fields.liabilities.optional(),
-	is_completed: z.boolean().optional(),
-	is_archived: z.boolean().optional(),
-});
+const updateBody = z
+	.object({
+		name: fields.name.optional(),
+		target_amount: fields.target_amount.optional(),
+		target_date: fields.target_date.nullable().optional(),
+		monthly_planned: fields.monthly_planned.optional(),
+		expected_annual_growth_bps: fields.expected_annual_growth_bps
+			.nullable()
+			.optional(),
+		liabilities: fields.liabilities.optional(),
+		is_completed: z.boolean().optional(),
+		is_archived: z.boolean().optional(),
+	})
+	.refine(
+		(body) => Object.keys(body).length > 0,
+		"Send at least one field to change",
+	);
 
 /**
  * The service's input for a request body. Fields left out are omitted, not
@@ -353,7 +358,7 @@ export const listGoals = defineBudgetEndpoint(
 		operationId: "listGoals",
 		summary: "List Goals",
 		description:
-			"Forecast Budgets only; a Zero-Based Budget answers 422. Archived Goals are included. Supports Delta Sync with `since_revision`: changing a Goal's Fund Allocations or liability links also counts as a change to it. Projections, balances and allocation amounts are computed, so a transaction alone doesn't make a Goal reappear; read the list in full for those.",
+			"Forecast Budgets only; a Zero-Based Budget answers 422. Archived Goals are included. Supports Delta Sync with `since_revision`: changing a Goal's Fund Allocations or liability links also counts as a change to it. Projections, balances, allocation amounts, conflicts and account details are computed, so a change to a transaction, account or Planned amount alone doesn't make a Goal reappear; read the list in full for those.",
 		tag: "Goals",
 		access: "read",
 		query: z.object(deltaSyncQuery),

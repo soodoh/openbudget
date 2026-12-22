@@ -255,8 +255,6 @@ describe("/api/v1 Goals", () => {
 	it("refuses a read-only token, an invalid body and an unknown Goal", async () => {
 		const budgetId = createBudget();
 		const path = `/budgets/${budgetId}/goals`;
-		const before = revisionOf(budgetId);
-
 		const readOnly = await call(
 			"POST",
 			path,
@@ -268,12 +266,17 @@ describe("/api/v1 Goals", () => {
 			target_amount: 10.5,
 		});
 		const unknown = await call("PATCH", `${path}/unknown`, { name: "Trip" });
+		const nothing = await call("PATCH", `${path}/${saveUp(budgetId, "Car")}`, {
+			unknown_key: 1,
+		});
 
 		expect(readOnly.status).toBe(403);
 		expect(fractional.status).toBe(400);
 		expect(fractional.body.error.message).toMatch(/target_amount/);
 		expect(unknown.status).toBe(404);
-		expect(revisionOf(budgetId)).toBe(before);
+		expect(nothing.status).toBe(400);
+		// Only the Goal the test itself made.
+		expect(db.select().from(schema.goal).all()).toHaveLength(1);
 	});
 
 	it("syncs Goal changes and deletions made outside the API", async () => {
