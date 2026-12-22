@@ -17,6 +17,7 @@ export const REPORT_COMPARISON_KINDS = [
 	"trailing_average",
 ] as const;
 export type ReportComparisonKind = (typeof REPORT_COMPARISON_KINDS)[number];
+export const DEFAULT_REPORT_COMPARISON: ReportComparisonKind = "prior_period";
 export const REPORT_COMPARISON_LABELS: Record<ReportComparisonKind, string> = {
 	prior_period: "Prior period",
 	last_year: "Same period last year",

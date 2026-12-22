@@ -129,6 +129,44 @@ describe("/api/v1 OpenAPI document", () => {
 		}
 	});
 
+	it("documents the companion batch request and response beside the single create", async () => {
+		const document = buildOpenApiDocument(API_V1_ENDPOINTS) as Json;
+		await expectValidOpenApi31(document);
+		const create = document.paths["/budgets/{budgetId}/transactions"].post;
+
+		const [batch, single] =
+			create.requestBody.content["application/json"].schema.anyOf;
+		expect(batch.required).toEqual(["transactions"]);
+		expect(batch.properties.transactions).toMatchObject({
+			type: "array",
+			maxItems: 500,
+			items: {
+				type: "object",
+				required: expect.arrayContaining(["account_id", "date", "amount"]),
+			},
+		});
+		expect(batch.properties.transactions.items.properties).toHaveProperty(
+			"import_id",
+		);
+		expect(single.properties).toHaveProperty("import_id");
+		expect(single.properties).toHaveProperty("apply_rules");
+
+		expect(
+			create.responses["201"].content["application/json"].schema.anyOf,
+		).toContainEqual({ $ref: "#/components/schemas/TransactionBatchResult" });
+		const result = document.components.schemas.TransactionBatchResult;
+		expect(result.required).toEqual(["created", "duplicates", "errors"]);
+		expect(result.properties.errors.items.required).toEqual([
+			"index",
+			"import_id",
+			"code",
+			"message",
+		]);
+		expect(Object.keys(create.responses)).toEqual(
+			expect.arrayContaining(["409", "422"]),
+		);
+	});
+
 	it("lists a newly registered endpoint with its request and response schemas", async () => {
 		const createNote = defineBudgetEndpoint(
 			{

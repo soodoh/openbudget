@@ -49,6 +49,8 @@ export const REPORT_DATE_PRESET_LABELS: Record<ReportDatePreset, string> = {
 	last_90_days: "Last 90 Days",
 };
 
+export const REPORT_PERIOD_KINDS = ["relative", "fixed"] as const;
+
 /**
  * The dates a report covers: a named preset that moves with today, or two fixed
  * days, both included. Saved Reports store this shape. It checks the shape only;
