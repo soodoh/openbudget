@@ -267,6 +267,46 @@ describe("ReportService drill-down", () => {
 		).toMatchObject({ total: 0, count: 0, rows: [] });
 	});
 
+	it("matches the report under Tag and Member Attribution filters", () => {
+		db.insert(schema.budgetMember)
+			.values({ id: "ana", budgetId: "budget", userId: "user", role: "owner" })
+			.run();
+		const ana = { attributedUserId: "user" };
+		addEntry("trip", -10_000);
+		addSplit("trip", "trip-food", -6_000, { ...ana, categoryId: "groceries" });
+		addSplit("trip", "trip-gift", -3_000, { ...ana, categoryId: "dining" });
+		addSplit("trip", "trip-shared", -1_000, { categoryId: "dining" });
+		addEntry("tagged", -2_500, { ...ana, categoryId: "dining" });
+		addEntry("untagged", -4_000, { ...ana, categoryId: "dining" });
+		db.insert(schema.transactionTag)
+			.values(
+				["trip", "tagged"].map((transactionId) => ({
+					transactionId,
+					tagId: "trip",
+				})),
+			)
+			.run();
+		db.insert(schema.transactionSplitTag)
+			.values({ splitId: "trip-gift", tagId: "gift" })
+			.run();
+		const filters: ReportFiltersInput = {
+			include: { attributedUserIds: ["user"], tagIds: ["trip"] },
+			exclude: { tagIds: ["gift"] },
+			tagMatch: "all",
+		};
+
+		const { total } = new ReportService(db).getSpendingBreakdown(
+			"budget",
+			MARCH,
+			reportFiltersInput.parse(filters),
+		);
+		expect(total).toBe(8_500);
+		const result = drillDown({ role: "net_spending" }, { filters });
+		expect(result.total).toBe(8_500);
+		expect(ids(result).sort()).toEqual(["tagged", "trip-food"]);
+		expect(ids(drillDown(category("dining"), { filters }))).toEqual(["tagged"]);
+	});
+
 	it("describes each line, with a split line's own details before its parent's", () => {
 		addEntry("mixed", -5_000, {
 			accountId: "visa",
