@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import * as schema from "@/db/schema";
 import { AccountService } from "@/lib/services/account-service";
 import { CategoryService } from "@/lib/services/category-service";
+import { PayeeMergeService } from "@/lib/services/payee-merge";
 import { PayeeService, ServiceError } from "@/lib/services/payee-service";
 import { TagService } from "@/lib/services/tag-service";
 import { TransactionRuleApplyService } from "@/lib/services/transaction-rule-apply-service";
@@ -272,6 +273,132 @@ describe("Transaction Rule retroactive apply", () => {
 		expect(category(rows.a)).toBeNull();
 		expect(tagNames(rows.a)).toEqual([]);
 		expect(category(coffee)).toBeNull();
+	});
+
+	describe("Undo after something the apply replaced was deleted", () => {
+		/** Applies "memo contains x" to one new row holding `original`. */
+		function applyToRow(
+			original: { categoryId?: string; payeeId?: string; tagIds?: string[] },
+			actions: Partial<
+				Parameters<TransactionRuleService["create"]>[1]["actions"]
+			>,
+		) {
+			const id = ledger.create("budget", {
+				accountId: ledger.getById("budget", rows.a).accountId,
+				date: "2026-03-20",
+				amount: -500,
+				memo: "x",
+				...original,
+			}).id;
+			const memoRuleId = rules.create(
+				"budget",
+				{
+					name: "Memo x",
+					conditions: [{ field: "memo", operator: "contains", value: "x" }],
+					actions: {
+						classification: { type: "unchanged" },
+						addTagIds: [],
+						removeTagIds: [],
+						...actions,
+					},
+				},
+				"owner",
+			).id;
+			const { previewVersion } = apply.preview(
+				"budget",
+				{ ruleId: memoRuleId },
+				"editor",
+			);
+			const { batchId } = apply.apply(
+				"budget",
+				{ ruleId: memoRuleId, previewVersion },
+				"editor",
+			);
+			return {
+				id,
+				undo: () => apply.undo("budget", { batchId: batchId ?? "" }, "editor"),
+			};
+		}
+
+		const newPayee = (name: string) =>
+			new PayeeService(db).create("budget", { name }, "owner").id;
+		const newTag = (name: string) =>
+			new TagService(db).create("budget", { name }, "owner").id;
+
+		it.each([
+			["without a replacement", false],
+			["with reassignment", true],
+		])(
+			"restores the row uncategorized when its Category was deleted %s",
+			(_, reassign) => {
+				const payeeId = newPayee("Corner Shop");
+				const { id, undo } = applyToRow(
+					{ categoryId: groceriesId, payeeId },
+					{ classification: { type: "setCategory", categoryId: diningId } },
+				);
+				new CategoryService(db).deleteCategory(
+					"budget",
+					groceriesId,
+					reassign ? diningId : undefined,
+				);
+
+				expect(undo()).toEqual({ restoredCount: 1 });
+				expect(ledger.getById("budget", id)).toMatchObject({
+					categoryId: null,
+					payeeId,
+					memo: "x",
+				});
+			},
+		);
+
+		it.each([
+			[
+				"deleted",
+				(oldId: string) =>
+					new PayeeService(db).delete("budget", oldId, "editor"),
+			],
+			[
+				"merged away",
+				(oldId: string, survivorId: string) =>
+					new PayeeMergeService(db).merge(
+						"budget",
+						{ survivorId, sourceIds: [oldId] },
+						"editor",
+					),
+			],
+		])(
+			"restores the row without a Payee when its Payee was %s",
+			(_, remove) => {
+				const oldId = newPayee("Old Shop");
+				const replacementId = newPayee("New Shop");
+				const { id, undo } = applyToRow(
+					{ categoryId: groceriesId, payeeId: oldId },
+					{ setPayeeId: replacementId },
+				);
+				remove(oldId, replacementId);
+
+				expect(undo()).toEqual({ restoredCount: 1 });
+				expect(ledger.getById("budget", id)).toMatchObject({
+					categoryId: groceriesId,
+					payeeId: null,
+				});
+			},
+		);
+
+		it("restores the row's other Tags when a Tag the rule removed was deleted", () => {
+			const keptId = newTag("Kept");
+			const removedId = newTag("Removed");
+			const { id, undo } = applyToRow(
+				{ tagIds: [keptId, removedId] },
+				{ removeTagIds: [keptId, removedId] },
+			);
+			new TagService(db).delete("budget", removedId);
+
+			expect(undo()).toEqual({ restoredCount: 1 });
+			expect(ledger.getById("budget", id).tags.map((tag) => tag.name)).toEqual([
+				"Kept",
+			]);
+		});
 	});
 
 	it("keeps Undo only for the latest batch", () => {
