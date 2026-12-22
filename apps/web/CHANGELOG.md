@@ -1,5 +1,23 @@
 # web
 
+## 0.63.2
+
+### Patch Changes
+
+- f36ae81: Give Pay Down Goals one payoff estimate when two liabilities have the same APR and balance, whatever order the accounts are in.
+
+## 0.63.1
+
+### Patch Changes
+
+- e2390d6: Enter Now is no longer offered for a Scheduled Transaction that transfers between a Budget Account and a Tracking Account without a Category, such as after its Category was deleted. Recurring, the Dashboard and the register say the schedule needs one.
+
+## 0.63.0
+
+### Minor Changes
+
+- 228e818: Add Goals Progress (Forecast Mode, shown once a Goal is active) and Investments Summary (shown once an Investment Account is open) bands to the Dashboard.
+
 ## 0.62.0
 
 ### Minor Changes

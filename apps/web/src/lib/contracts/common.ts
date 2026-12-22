@@ -1961,6 +1961,10 @@ export const GOAL_LIABILITY_TRACKING_PATH_LABELS: Record<
 	unplanned: "Unplanned",
 };
 
+/** How the **Loan Planner** splits a monthly payment across several debts. */
+export const PAYOFF_STRATEGIES = ["minimums", "avalanche", "snowball"] as const;
+export type PayoffStrategy = (typeof PAYOFF_STRATEGIES)[number];
+
 /** Progress classification for a **Goal** projection. */
 export const GOAL_STATUSES = ["ahead", "on_track", "at_risk"] as const;
 export type GoalStatus = (typeof GOAL_STATUSES)[number];

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { comparePayoffStrategies } from "@/lib/planning/loan-planner";
 import {
 	computePayDownProjection,
 	type PayDownDebt,
@@ -192,5 +193,57 @@ describe("computePayDownProjection", () => {
 				negativeAmortization: false,
 			});
 		}
+	});
+
+	it("matches the Loan Planner's Avalanche for the same debts and monthly total", () => {
+		const debts = [
+			debt({
+				debtBalance: 400_000,
+				aprBasisPoints: 2199,
+				minimumPayment: 12_000,
+			}),
+			debt({
+				debtBalance: 1_200_000,
+				aprBasisPoints: 600,
+				minimumPayment: 40_000,
+				monthlyEscrowFees: 5_000,
+			}),
+			debt({ debtBalance: 90_000, minimumPayment: 5_000 }),
+		];
+		const { avalanche } = comparePayoffStrategies({
+			debts: debts.map((entry, index) => ({ ...entry, id: `debt-${index}` })),
+			extraMonthly: 20_000,
+			currentMonth: "2026-01",
+		});
+		const expected = { payoffMonth: "2028-03", totalInterest: 154_584 };
+		expect(avalanche).toMatchObject(expected);
+		expect(
+			computePayDownProjection({
+				debts,
+				monthlyPlanned: 77_000,
+				currentMonth: "2026-01",
+			}),
+		).toMatchObject(expected);
+	});
+
+	it("gives one result for debts tied on APR and balance, whatever their order", () => {
+		// Clearing the escrowed debt first frees its $50.00 for the other one.
+		const escrowed = debt({
+			aprBasisPoints: 600,
+			minimumPayment: 20_000,
+			monthlyEscrowFees: 5_000,
+		});
+		const plain = debt({ aprBasisPoints: 600, minimumPayment: 20_000 });
+		const [first, second] = [
+			[escrowed, plain],
+			[plain, escrowed],
+		].map((debts) =>
+			computePayDownProjection({
+				debts,
+				monthlyPlanned: 60_000,
+				currentMonth: MONTH,
+			}),
+		);
+		expect(first).toEqual(second);
 	});
 });

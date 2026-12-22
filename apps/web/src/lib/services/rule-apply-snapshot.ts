@@ -17,6 +17,7 @@ import { goalLinkColumns } from "@/lib/services/goal-links";
 import { clearNonMemberAttribution } from "@/lib/services/member-attribution";
 import type { DbExecutor } from "@/lib/services/payee-service";
 import { clearIneligibleReviewers } from "@/lib/services/review-policy";
+import { loadBudgetRuleSet } from "@/lib/services/rule-engine-service";
 import { replaceSplitLines, splitLineOrder } from "@/lib/services/split-lines";
 
 /** Keeps `inArray` lists well under SQLite's bound-parameter limit. */
@@ -223,7 +224,8 @@ export function changedSinceApply(
  * Puts every row back as the batch found it and deletes rows it inserted.
  * Members demoted or removed since the apply are not brought back: an open
  * Reviewer assignment falls back to Anyone and Member Attribution to Shared.
- * A link to a Goal deleted since is not brought back either.
+ * Nor is anything deleted or merged away since: a Category or Payee comes back
+ * empty, and a Tag or a link to a Goal is left off.
  */
 export function restoreRuleApplyBatch(
 	db: DbExecutor,
@@ -243,11 +245,23 @@ export function restoreRuleApplyBatch(
 		const link = goalLinkOf(fields);
 		return link && goalIds.has(link.goalId) ? link : null;
 	};
+	const { catalog } = loadBudgetRuleSet(db, budgetId);
+	const restoredRefs = ({
+		categoryId,
+		payeeId,
+	}: Pick<RuleApplySplitState, "categoryId" | "payeeId">) => ({
+		categoryId:
+			categoryId && catalog.categoryIds.has(categoryId) ? categoryId : null,
+		payeeId: payeeId && catalog.payeesById.has(payeeId) ? payeeId : null,
+	});
+	const restoredTags = (tagIds: readonly string[]) =>
+		tagIds.filter((tagId) => catalog.tagIds.has(tagId));
 	for (const { before } of snapshot.rows) {
 		const { id, tagIds, splits, ...fields } = before;
 		db.update(transaction)
 			.set({
 				...fields,
+				...restoredRefs(fields),
 				// Unlinked states have no link fields, so name both columns to clear them.
 				...goalLinkColumns(restoredLink(fields)),
 				updatedAt: now,
@@ -255,9 +269,10 @@ export function restoreRuleApplyBatch(
 			.where(eq(transaction.id, id))
 			.run();
 		db.delete(transactionTag).where(eq(transactionTag.transactionId, id)).run();
-		if (tagIds.length > 0) {
+		const tags = restoredTags(tagIds);
+		if (tags.length > 0) {
 			db.insert(transactionTag)
-				.values(tagIds.map((tagId) => ({ transactionId: id, tagId })))
+				.values(tags.map((tagId) => ({ transactionId: id, tagId })))
 				.run();
 		}
 		replaceSplitLines(
@@ -265,15 +280,14 @@ export function restoreRuleApplyBatch(
 			id,
 			splits.map((line) => ({
 				id: line.id,
-				categoryId: line.categoryId,
-				payeeId: line.payeeId,
+				...restoredRefs(line),
 				transferTransactionId: line.transferTransactionId,
 				amount: line.amount,
 				memo: line.memo,
 				// Older snapshots omit it; nothing is inherited on a restore.
 				attributedUserId: line.attributedUserId ?? null,
 				goalLink: restoredLink(line),
-				tagIds: line.tagIds,
+				tagIds: restoredTags(line.tagIds),
 			})),
 		);
 	}
