@@ -39,13 +39,18 @@ export function SavedReportsMenu(props: MenuProps) {
 	return (
 		<DropdownMenu>
 			<DropdownMenuTrigger
-				render={<Button variant={loaded ? "secondary" : "outline"} />}
+				render={
+					<Button
+						variant={loaded ? "secondary" : "outline"}
+						className="max-w-full"
+					/>
+				}
 			>
 				<Bookmark aria-hidden="true" />
 				{loaded ? (
 					<>
 						<span className="sr-only">Saved Report: </span>
-						<span className="max-w-48 truncate" title={loaded.name}>
+						<span className="max-w-48 min-w-0 truncate" title={loaded.name}>
 							{loaded.name}
 						</span>
 						{modified && (

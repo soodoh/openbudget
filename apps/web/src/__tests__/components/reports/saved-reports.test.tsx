@@ -361,3 +361,18 @@ it("reports a list that fails to load", async () => {
 		.element(page.getByRole("alert"))
 		.toHaveTextContent("Unable to load Saved Reports.");
 });
+
+it("keeps a long name and its modified marker inside the command bar on a phone", async () => {
+	await page.viewport(320, 700);
+	const name = "Everything we spent on the summer trip to Japan";
+	stubReports({ savedReports: savedReportsStub([saved({ name })]) });
+	await renderReportsPage();
+	await load(name);
+	await tab("Net Worth").click();
+	await expect.element(modified).toBeVisible();
+
+	const bar = page.getByRole("region", { name: "Report controls" });
+	const right = (element: Element) => element.getBoundingClientRect().right;
+	expect(right(menuButton.element())).toBeLessThan(right(bar.element()));
+	expect(right(modified.element())).toBeLessThan(right(menuButton.element()));
+});
