@@ -23,7 +23,7 @@ export type RuleReferenceKind = RuleRowReferenceKind | RuleUserReferenceKind;
  */
 export type RuleReferenceSite = "condition" | "action" | "splitLine";
 
-/** Whether the reference names a Payee, Category, Tag or Account row. */
+/** Whether the reference names a Payee, Category, Tag, Account or Goal row. */
 export function isRowReference(
 	reference: RuleReference,
 ): reference is RuleReference & { kind: RuleRowReferenceKind } {
@@ -47,12 +47,12 @@ interface RuleReferenceSource {
  * Rewrites one reference: the ID to use instead, or null to drop it. A
  * dropped reference leaves the rule doing less: a list loses the ID (a
  * non-empty criterion whose IDs all map to null is removed, while an
- * already-empty criterion row stays in place as unresolved), Set Payee is
- * removed, Set Category and Convert to Transfer become Unchanged, and a
- * Reviewer or Member Attribution becomes Anyone. A blank Auto-Split line
- * `categoryId: ""` is already unresolved and is preserved without calling the
- * mapper; a non-blank Auto-Split line `categoryId` keeps its ID when the
- * mapper returns null.
+ * already-empty criterion row stays in place as unresolved), Set Payee and
+ * Link to Goal are removed, Set Category and Convert to Transfer become
+ * Unchanged, and a Reviewer or Member Attribution becomes Anyone. A blank
+ * Auto-Split line `categoryId: ""` is already unresolved and is preserved
+ * without calling the mapper; a non-blank Auto-Split line `categoryId` keeps
+ * its ID when the mapper returns null.
  */
 export type RuleReferenceMapper = (reference: RuleReference) => string | null;
 
@@ -139,6 +139,15 @@ export function mapRuleReferences(
 		if (setPayeeId === null) delete next.setPayeeId;
 		else next.setPayeeId = setPayeeId;
 	}
+	if (actions.linkGoalId !== undefined) {
+		const linkGoalId = map({
+			kind: "goal",
+			id: actions.linkGoalId,
+			site: "action",
+		});
+		if (linkGoalId === null) removeGoalLink(next);
+		else next.linkGoalId = linkGoalId;
+	}
 	const review = actions.setReviewStatus;
 	if (review?.status === "needs_review" && review.reviewerId !== null) {
 		next.setReviewStatus = {
@@ -161,6 +170,12 @@ export function mapRuleReferences(
 		};
 	}
 	return { conditions, actions: next };
+}
+
+/** Drops Link to Goal from `actions`: both of its fields, or neither. */
+function removeGoalLink(actions: RuleActions): void {
+	delete actions.linkGoalId;
+	delete actions.goalLinkKind;
 }
 
 function mapClassification(
@@ -213,6 +228,13 @@ function mapClassification(
 							? null
 							: map({ kind: "payee", id: line.payeeId, site: "splitLine" }),
 					tagIds: mapList("tag", "splitLine", line.tagIds),
+					...(typeof line.attributedUserId === "string" && {
+						attributedUserId: map({
+							kind: "memberAttribution",
+							id: line.attributedUserId,
+							site: "splitLine",
+						}),
+					}),
 				})),
 			};
 	}
@@ -241,8 +263,8 @@ export function ruleReferenceIds(
  *
  * Non-lossless slots (`is_not`, `has_none`, `has_all`, an `is` or `has_any`
  * criterion that would empty, `setPayeeId`, `setCategory`,
- * `convertToTransfer`, `addTagIds`, and Auto-Split line `categoryId`) keep
- * their IDs so the caller can flag or transition them.
+ * `convertToTransfer`, `linkGoalId`, `addTagIds`, and Auto-Split line
+ * `categoryId`) keep their IDs so the caller can flag or transition them.
  */
 export function pruneLosslessRuleReferences(
 	rule: RuleReferenceSource,
@@ -313,9 +335,10 @@ export interface ReconciledRuleReferences {
  * 1. Silently prunes lossless slots via `pruneLosslessRuleReferences`.
  * 2. Strips any remaining dead IDs from non-lossless slots (`is_not`,
  *    `has_none`, `has_all`, emptied `is`/`has_any`, `setPayeeId`,
- *    `setCategory`, `convertToTransfer`, `addTagIds`, Auto-Split line
- *    `categoryId` → `""`, and `setMemberAttribution` → `null`), preserving
- *    empty criterion rows and returning every non-lossless dead reference so
+ *    `setCategory`, `convertToTransfer`, `linkGoalId` with its
+ *    `goalLinkKind`, `addTagIds`, Auto-Split line `categoryId` → `""`, and
+ *    `setMemberAttribution` and Auto-Split line `attributedUserId` → `null`),
+ *    preserving empty criterion rows and returning every non-lossless dead reference so
  *    the caller can disable and warn on the rule without retaining dead IDs.
  */
 export function reconcileDeadRuleReferences(
@@ -358,6 +381,19 @@ export function reconcileDeadRuleReferences(
 		actionsChanged = true;
 	}
 
+	if (
+		actions.linkGoalId !== undefined &&
+		isDead({ kind: "goal", id: actions.linkGoalId })
+	) {
+		nonLosslessDead.push({
+			kind: "goal",
+			id: actions.linkGoalId,
+			site: "action",
+		});
+		removeGoalLink(nextActions);
+		actionsChanged = true;
+	}
+
 	const { classification } = actions;
 	if (
 		classification.type === "setCategory" &&
@@ -384,6 +420,7 @@ export function reconcileDeadRuleReferences(
 	} else if (classification.type === "autoSplit") {
 		let splitChanged = false;
 		const lines = classification.lines.map((line) => {
+			let next = line;
 			if (
 				line.categoryId !== "" &&
 				isDead({ kind: "category", id: line.categoryId })
@@ -394,9 +431,21 @@ export function reconcileDeadRuleReferences(
 					site: "splitLine",
 				});
 				splitChanged = true;
-				return { ...line, categoryId: "" };
+				next = { ...next, categoryId: "" };
 			}
-			return line;
+			if (
+				typeof line.attributedUserId === "string" &&
+				isDead({ kind: "memberAttribution", id: line.attributedUserId })
+			) {
+				nonLosslessDead.push({
+					kind: "memberAttribution",
+					id: line.attributedUserId,
+					site: "splitLine",
+				});
+				splitChanged = true;
+				next = { ...next, attributedUserId: null };
+			}
+			return next;
 		});
 		if (splitChanged) {
 			nextActions.classification = { ...classification, lines };
@@ -449,14 +498,24 @@ export function removedMemberRuleWarning(memberName: string): string {
 	return `Member "${memberName}" was removed from this Budget.`;
 }
 
-const REMOVED_MEMBER_WARNING_RE =
-	/(?:^|(?<=\s))Member "[\s\S]*?" was removed from this Budget\.\s*/g;
+/** The Needs Attention message placed on rules naming a Reviewer demoted to Viewer. */
+export function demotedMemberRuleWarning(memberName: string): string {
+	return `Member "${memberName}" is now a Viewer and cannot be a Reviewer.`;
+}
+
+/** Appended by `fallBackRulesNamingMember` when dropping a member criterion widens the rule. */
+export const WIDENED_MEMBER_RULE_WARNING =
+	"The rule is off because its criteria named this member.";
+
+const MEMBER_RULE_WARNING_RE =
+	/(?:^|(?<=\s))Member "[\s\S]*?" (?:was removed from this Budget|is now a Viewer and cannot be a Reviewer)\.(?:\s+The rule is off because its criteria named this member\.)?\s*/g;
 
 /**
- * Strips warnings placed by `flagRulesNamingRemovedMember`, clearing
- * `hasWarning` when no other warning text remains. Used when user references
- * are scrubbed to Anyone on export and restore so removed source member names
- * and stale broken-reference flags don't carry over.
+ * Strips warnings placed by `fallBackRulesNamingMember` (including its
+ * widened-criteria suffix), clearing `hasWarning` when no other warning text
+ * remains. Used when user references are scrubbed to Anyone/Shared on export
+ * and restore so removed source member names and stale broken-reference flags
+ * don't carry over.
  */
 export function withoutRemovedMemberWarnings(warning: {
 	hasWarning: boolean;
@@ -464,7 +523,7 @@ export function withoutRemovedMemberWarnings(warning: {
 }): { hasWarning: boolean; warningMessage: string | null } {
 	const { hasWarning, warningMessage } = warning;
 	if (warningMessage === null) return { hasWarning, warningMessage };
-	const replaced = warningMessage.replace(REMOVED_MEMBER_WARNING_RE, "");
+	const replaced = warningMessage.replace(MEMBER_RULE_WARNING_RE, "");
 	if (replaced === warningMessage) return { hasWarning, warningMessage };
 	const remaining = replaced.trim();
 	return remaining.length > 0
@@ -497,5 +556,36 @@ export function withoutRemovedMemberWarningsForRule(
 		hasWarning: true,
 		warningMessage:
 			stripped.warningMessage ?? UNRESOLVED_RULE_REFERENCES_WARNING,
+	};
+}
+
+/**
+ * Scrubs a Transaction Rule's user references (`reviewer` → Anyone,
+ * `memberAttribution` → Shared, `memberAttribution` criteria removed) and
+ * strips removed-member warnings.
+ *
+ * Returns `null` when no criteria remain (a rule that matched only on
+ * `memberAttribution`, or whose sole `memberAttribution` criterion was already
+ * emptied by `fallBackRulesNamingMember`). When removing a `memberAttribution`
+ * criterion leaves other criteria behind, the widened rule is switched off
+ * (`enabled: false`) so it cannot match more rows than before.
+ */
+export function scrubRuleUserReferences<
+	T extends RuleReferenceSource & {
+		enabled: boolean;
+		hasWarning: boolean;
+		warningMessage: string | null;
+	},
+>(rule: T): T | null {
+	const mapped = mapRuleReferences(rule, (reference) =>
+		isRowReference(reference) ? reference.id : null,
+	);
+	if (mapped.conditions.length === 0) return null;
+	const widened = mapped.conditions.length < rule.conditions.length;
+	return {
+		...rule,
+		...mapped,
+		...(widened && { enabled: false }),
+		...withoutRemovedMemberWarningsForRule(rule, mapped),
 	};
 }

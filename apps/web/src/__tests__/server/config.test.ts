@@ -435,6 +435,43 @@ describe("loadConfig", () => {
 			expect(corsIssue?.message).not.toContain("OpenBudget is served");
 		});
 
+		it("defaults the Frankfurter FX API and reads an override without its trailing slash", () => {
+			expect(load(baseEnv()).frankfurterBaseUrl).toBe(
+				"https://api.frankfurter.dev",
+			);
+			expect(
+				load({
+					...baseEnv(),
+					OPENBUDGET_FRANKFURTER_BASE_URL: " https://fx.example.com/api/ ",
+				}).frankfurterBaseUrl,
+			).toBe("https://fx.example.com/api");
+		});
+
+		it("reads the deprecated FRANKFURTER_BASE_URL with a warning", () => {
+			const config = load({
+				...baseEnv(),
+				FRANKFURTER_BASE_URL: "https://fx.example.com",
+			});
+			expect(config.frankfurterBaseUrl).toBe("https://fx.example.com");
+			expect(config.warnings).toEqual([
+				"FRANKFURTER_BASE_URL is deprecated; rename it to OPENBUDGET_FRANKFURTER_BASE_URL.",
+			]);
+		});
+
+		it.each([
+			"http://fx.example.com",
+			"not a url",
+			"https://user:pass@fx.example.com",
+			"https://fx.example.com/?base=EUR",
+		])("refuses a Frankfurter base URL of %s", (value) => {
+			expect(
+				issuesOf({
+					...baseEnv(),
+					OPENBUDGET_FRANKFURTER_BASE_URL: value,
+				}).map((issue) => issue.variable),
+			).toEqual(["OPENBUDGET_FRANKFURTER_BASE_URL"]);
+		});
+
 		it("names the rejected entry in a CORS origin list", () => {
 			const issues = issuesOf({
 				...baseEnv(),

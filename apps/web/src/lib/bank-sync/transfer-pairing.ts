@@ -23,21 +23,18 @@ import {
 import {
 	bankAccountLink,
 	budget,
-	category,
 	financialAccount,
 	transaction,
 	transactionSplit,
 } from "@/db/schema";
-import type {
-	TransferPairSnapshot,
-	UnlinkTransferResult,
-} from "@/lib/contracts/bank-sync";
+import type { UnlinkTransferResult } from "@/lib/contracts/bank-sync";
 import type { BudgetRole } from "@/lib/contracts/common";
 import {
 	addDays,
 	crossBoundaryTransferRequiresCategory,
 	isCrossBoundaryTransfer,
 } from "@/lib/contracts/common";
+import { linkLegs, unlinkLegs } from "@/lib/services/paired-transfer";
 import {
 	type DbExecutor,
 	type LedgerDb,
@@ -115,11 +112,6 @@ function canPair(
 	return (a.onBudget ? a : b).categoryId !== null;
 }
 
-/** Only the Budget Account side of a cross-boundary transfer keeps a Category. */
-function keepsCategory(row: PairableRow, other: PairableRow): boolean {
-	return row.onBudget && !other.onBudget;
-}
-
 /**
  * Auto-pairs each of `transactionIds` (rows just ingested) with a synced row
  * in another linked account of the Budget: opposite sign, exact same amount,
@@ -171,47 +163,12 @@ export function pairIngestedTransfers(
 				canPair(source, candidate, categoryRequired),
 		);
 		if (!other) continue;
-		pairAsTransfer(tx, source, other);
+		linkLegs(tx, [source.id, other.id], { autoPaired: true });
 		taken.add(source.id);
 		taken.add(other.id);
 		paired += 1;
 	}
 	return paired;
-}
-
-function pairAsTransfer(tx: DbExecutor, a: PairableRow, b: PairableRow) {
-	const now = new Date();
-	for (const [row, other] of [
-		[a, b],
-		[b, a],
-	] as const) {
-		const snapshot: TransferPairSnapshot = { categoryId: row.categoryId };
-		tx.update(transaction)
-			.set({
-				transferTransactionId: other.id,
-				categoryId: keepsCategory(row, other) ? row.categoryId : null,
-				matchState: "transfer_auto_paired",
-				transferPairSnapshot: snapshot,
-				updatedAt: now,
-			})
-			.where(eq(transaction.id, row.id))
-			.run();
-	}
-}
-
-/** The Category to restore, unless it was deleted while the rows were paired. */
-function existingCategoryId(
-	tx: DbExecutor,
-	categoryId: string | null | undefined,
-): string | null {
-	if (!categoryId) return null;
-	return (
-		tx
-			.select({ id: category.id })
-			.from(category)
-			.where(eq(category.id, categoryId))
-			.get()?.id ?? null
-	);
 }
 
 /**
@@ -267,23 +224,7 @@ export function unlinkTransfer(
 					"This transaction is not an auto-paired transfer",
 				);
 			}
-			if (row.reconciled || other.reconciled) {
-				throw new ServiceError(409, "Reconciled transfers cannot be unlinked");
-			}
-			const now = new Date();
-			for (const side of [row, other]) {
-				tx.update(transaction)
-					.set({
-						categoryId: existingCategoryId(tx, side.snapshot?.categoryId),
-						transferTransactionId: null,
-						matchState: "none",
-						transferPairSnapshot: null,
-						transferPairUnlinked: true,
-						updatedAt: now,
-					})
-					.where(eq(transaction.id, side.id))
-					.run();
-			}
+			unlinkLegs(tx, [row, other]);
 			return { transactionIds: [row.id, other.id] };
 		},
 		{ behavior: "immediate" },

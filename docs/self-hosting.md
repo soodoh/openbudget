@@ -51,8 +51,8 @@ Never put a secret in `.env`, `compose.local.yaml`, or any environment variable.
 | `better_auth_secret`       | always                           | `OPENBUDGET_BETTER_AUTH_SECRET_FILE`       | Replace the file and recreate the container. Every user is signed out.                               |
 | `google_client_secret`     | Google sign-in                   | `OPENBUDGET_GOOGLE_CLIENT_SECRET_FILE`     | Rotate it in the Google console, replace the file, recreate the container.                           |
 | `github_client_secret`     | GitHub sign-in                   | `OPENBUDGET_GITHUB_CLIENT_SECRET_FILE`     | Rotate it in GitHub, replace the file, recreate the container.                                       |
-| `encryption_key`           | Bank Sync                        | `OPENBUDGET_ENCRYPTION_KEY_FILE`           | Add the old key as a line of `encryption_previous_keys`, put a new key here, recreate the container. |
-| `encryption_previous_keys` | Bank Sync key rotation           | `OPENBUDGET_ENCRYPTION_PREVIOUS_KEYS_FILE` | Keep retired keys here while saved credentials may still be sealed under them.                       |
+| `encryption_key`           | Bank Sync, market prices         | `OPENBUDGET_ENCRYPTION_KEY_FILE`           | Add the old key as a line of `encryption_previous_keys`, put a new key here, recreate the container. |
+| `encryption_previous_keys` | encryption key rotation          | `OPENBUDGET_ENCRYPTION_PREVIOUS_KEYS_FILE` | Keep retired keys here while saved credentials may still be sealed under them.                       |
 | `bank_sync_cron_secret`    | the external Bank Sync cron call | `OPENBUDGET_BANK_SYNC_CRON_SECRET_FILE`    | Replace the file, recreate the container, and update the cron job.                                   |
 | `s3_secret_access_key`     | S3-compatible Attachment storage | `OPENBUDGET_S3_SECRET_ACCESS_KEY_FILE`     | Create a new key in your storage provider, replace the file, recreate the container, revoke the old. |
 
@@ -69,7 +69,7 @@ openssl rand -base64 48 | tr -d '\n' > secrets/bank_sync_cron_secret   # cron tr
 
 Google and GitHub client secrets come from their consoles; paste each into its file.
 
-The encryption key is the only way to open saved bank credentials. Keep an encrypted copy of `secrets/` off the host.
+The encryption key is the only way to open saved bank credentials and Market Data API keys. Keep an encrypted copy of `secrets/` off the host.
 
 ### Permissions
 
@@ -108,7 +108,7 @@ services:
       # GitHub sign-in, likewise.
       OPENBUDGET_GITHUB_CLIENT_ID: your-github-client-id
       OPENBUDGET_GITHUB_CLIENT_SECRET_FILE: /run/secrets/github_client_secret
-      # Bank Sync.
+      # Bank Sync and market prices.
       OPENBUDGET_ENCRYPTION_KEY_FILE: /run/secrets/encryption_key
       # Scheduled Transaction catch-up across all budgets, every 60 seconds (0 or unset: off).
       OPENBUDGET_SCHEDULED_TRANSACTION_TICK_INTERVAL_MS: "60000"
@@ -155,6 +155,16 @@ curl -X POST -H "Authorization: Bearer $(cat secrets/bank_sync_cron_secret)" htt
 `/api/v1` rate-limits each Personal Access Token on its own, over a sliding 60 seconds. `OPENBUDGET_API_RATE_LIMIT_PER_MIN` sets the limit: `300` by default, and `0` turns the limiter off, which suits a trusted LAN. The most it accepts is `10000`. A request over the limit gets `429 Too Many Requests` with a `Retry-After` header (seconds until the token's oldest counted request leaves the window). Every `/api/v1` response from a limited token also carries `RateLimit-Limit`, `RateLimit-Remaining` and `RateLimit-Reset`. Counts live in memory, so a restart clears them. Requests that fail authentication are not counted against any token.
 
 Browsers block a web app on another origin from calling `/api/v1` unless the server allows it. `OPENBUDGET_API_CORS_ORIGINS` is a comma-separated list of origins, each as `scheme://host[:port]` with no path, for example `https://app.example.com,http://localhost:5173`. `/api/v1` answers preflight requests and adds `Access-Control-Allow-Origin` only for origins on the list; `*` is not accepted. The list is empty by default, so no browser origin is allowed. It never applies to the routes the OpenBudget web app itself uses, and it does not make session cookies work on `/api/v1`: companions always send `Authorization: Bearer ob_pat_…`.
+
+### FX rates for foreign-currency Holdings
+
+Holdings priced in another currency are converted into the budget's currency with daily rates from [Frankfurter](https://frankfurter.dev), which needs no API key. When Frankfurter fails or does not list a currency, OpenBudget falls back to ExchangeRate-API's open access endpoint (`https://open.er-api.com`). Rates are cached in the database, one per currency pair per day; when no provider answers, the most recent cached rate is used and marked stale, and the request is retried after 10 minutes. `OPENBUDGET_FRANKFURTER_BASE_URL` points the instance at another Frankfurter server, and a budget Owner can set one budget's server in **Settings > Market Data**. Rates from a budget's own server are cached separately and used only by budgets set to that server, and changing the server takes effect on the next page load. Every FX request goes only to public HTTPS hosts: a server on a private network or loopback address is refused.
+
+### Market prices for Holdings
+
+A budget Owner can add their own API key for [Tiingo](https://www.tiingo.com) (US stocks, ETFs and mutual funds), [Twelve Data](https://twelvedata.com) (stocks and ETFs worldwide) or the [CoinGecko Demo API](https://www.coingecko.com/en/api) (cryptocurrencies) in **Settings > Market Data**. The keys are encrypted in the database, so this needs `OPENBUDGET_ENCRYPTION_KEY_FILE`; without it, manual prices and FX rates still work. Keys are sent only to their own provider, in a request header, and are never part of a Budget Backup.
+
+Once a day, starting after midnight in the budget's timezone, OpenBudget fetches the prices it does not have yet and records each Investment Account's value for the Net Worth report. A symbol is fetched once a day for the whole instance, and a failed refresh is retried after 15 minutes, then at growing intervals. `OPENBUDGET_SYNC_SCHEDULER_ENABLED: "false"` turns this schedule off too. The Bank Sync cron call does not replace it, so prices and Net Worth history then update only when an Owner or Editor uses **Refresh Prices**, which works at most every 5 minutes per budget.
 
 ## Data volume and backups
 
@@ -243,33 +253,34 @@ Images before 0.3 ran as root, kept the database in `/app/apps/web/data`, and re
 
 ## Configuration reference
 
-| Variable                                            | Secret file | Replaces (deprecated or refused)                                      | Default                            |
-| --------------------------------------------------- | ----------- | --------------------------------------------------------------------- | ---------------------------------- |
-| `OPENBUDGET_ORIGIN`                                 | no          | `BETTER_AUTH_URL`                                                     | required                           |
-| `OPENBUDGET_DATA_DIR`                               | no          | `DATABASE_URL` (the file is now always `sqlite.db` in this directory) | `/data` in the image               |
-| `OPENBUDGET_BETTER_AUTH_SECRET_FILE`                | yes         | `BETTER_AUTH_SECRET` (refused)                                        | required                           |
-| `OPENBUDGET_GOOGLE_CLIENT_ID`                       | no          | `GOOGLE_CLIENT_ID`                                                    | unset: Google sign-in off          |
-| `OPENBUDGET_GOOGLE_CLIENT_SECRET_FILE`              | yes         | `GOOGLE_CLIENT_SECRET` (refused)                                      | unset: Google sign-in off          |
-| `OPENBUDGET_GITHUB_CLIENT_ID`                       | no          | `GITHUB_CLIENT_ID`                                                    | unset: GitHub sign-in off          |
-| `OPENBUDGET_GITHUB_CLIENT_SECRET_FILE`              | yes         | `GITHUB_CLIENT_SECRET` (refused)                                      | unset: GitHub sign-in off          |
-| `OPENBUDGET_ENCRYPTION_KEY_FILE`                    | yes         | `OPENBUDGET_ENCRYPTION_KEY` (refused)                                 | unset: Bank Sync off               |
-| `OPENBUDGET_ENCRYPTION_PREVIOUS_KEYS_FILE`          | yes         | `OPENBUDGET_ENCRYPTION_PREVIOUS_KEYS` (refused)                       | none                               |
-| `OPENBUDGET_BANK_SYNC_CRON_SECRET_FILE`             | yes         | `BANK_SYNC_CRON_SECRET` (refused)                                     | unset: cron trigger off            |
-| `OPENBUDGET_SYNC_SCHEDULER_ENABLED`                 | no          | `SYNC_SCHEDULER_ENABLED`                                              | `true`                             |
-| `OPENBUDGET_SCHEDULED_TRANSACTION_TICK_INTERVAL_MS` | no          | `SCHEDULED_TRANSACTION_TICK_INTERVAL_MS`                              | `0` (off)                          |
-| `OPENBUDGET_API_RATE_LIMIT_PER_MIN`                 | no          |                                                                       | `300` (`0`: no limit; max `10000`) |
-| `OPENBUDGET_API_CORS_ORIGINS`                       | no          |                                                                       | none: no origin allowed            |
-| `OPENBUDGET_STORAGE_DRIVER`                         | no          |                                                                       | `local` (or `s3`)                  |
-| `OPENBUDGET_S3_ENDPOINT`                            | no          |                                                                       | unset: AWS S3                      |
-| `OPENBUDGET_S3_REGION`                              | no          |                                                                       | required with `s3`                 |
-| `OPENBUDGET_S3_BUCKET`                              | no          |                                                                       | required with `s3`                 |
-| `OPENBUDGET_S3_ACCESS_KEY_ID`                       | no          |                                                                       | required with `s3`                 |
-| `OPENBUDGET_S3_SECRET_ACCESS_KEY_FILE`              | yes         | `OPENBUDGET_S3_SECRET_ACCESS_KEY`, `S3_SECRET_ACCESS_KEY` (refused)   | required with `s3`                 |
-| `OPENBUDGET_S3_FORCE_PATH_STYLE`                    | no          |                                                                       | `false`                            |
-| `OPENBUDGET_ATTACHMENT_MAX_BYTES`                   | no          |                                                                       | `10485760` (10 MiB)                |
-| `OPENBUDGET_ATTACHMENT_MAX_PER_TRANSACTION`         | no          |                                                                       | `5`                                |
-| `OPENBUDGET_ATTACHMENT_ORPHAN_SWEEP_INTERVAL_MS`    | no          |                                                                       | `86400000` (24 hours; `0`: off)    |
-| `OPENBUDGET_ATTACHMENT_ORPHAN_SWEEP_GRACE_MS`       | no          |                                                                       | `3600000` (1 hour)                 |
+| Variable                                            | Secret file | Replaces (deprecated or refused)                                      | Default                             |
+| --------------------------------------------------- | ----------- | --------------------------------------------------------------------- | ----------------------------------- |
+| `OPENBUDGET_ORIGIN`                                 | no          | `BETTER_AUTH_URL`                                                     | required                            |
+| `OPENBUDGET_DATA_DIR`                               | no          | `DATABASE_URL` (the file is now always `sqlite.db` in this directory) | `/data` in the image                |
+| `OPENBUDGET_BETTER_AUTH_SECRET_FILE`                | yes         | `BETTER_AUTH_SECRET` (refused)                                        | required                            |
+| `OPENBUDGET_GOOGLE_CLIENT_ID`                       | no          | `GOOGLE_CLIENT_ID`                                                    | unset: Google sign-in off           |
+| `OPENBUDGET_GOOGLE_CLIENT_SECRET_FILE`              | yes         | `GOOGLE_CLIENT_SECRET` (refused)                                      | unset: Google sign-in off           |
+| `OPENBUDGET_GITHUB_CLIENT_ID`                       | no          | `GITHUB_CLIENT_ID`                                                    | unset: GitHub sign-in off           |
+| `OPENBUDGET_GITHUB_CLIENT_SECRET_FILE`              | yes         | `GITHUB_CLIENT_SECRET` (refused)                                      | unset: GitHub sign-in off           |
+| `OPENBUDGET_ENCRYPTION_KEY_FILE`                    | yes         | `OPENBUDGET_ENCRYPTION_KEY` (refused)                                 | unset: Bank Sync, market prices off |
+| `OPENBUDGET_ENCRYPTION_PREVIOUS_KEYS_FILE`          | yes         | `OPENBUDGET_ENCRYPTION_PREVIOUS_KEYS` (refused)                       | none                                |
+| `OPENBUDGET_BANK_SYNC_CRON_SECRET_FILE`             | yes         | `BANK_SYNC_CRON_SECRET` (refused)                                     | unset: cron trigger off             |
+| `OPENBUDGET_SYNC_SCHEDULER_ENABLED`                 | no          | `SYNC_SCHEDULER_ENABLED`                                              | `true`                              |
+| `OPENBUDGET_SCHEDULED_TRANSACTION_TICK_INTERVAL_MS` | no          | `SCHEDULED_TRANSACTION_TICK_INTERVAL_MS`                              | `0` (off)                           |
+| `OPENBUDGET_API_RATE_LIMIT_PER_MIN`                 | no          |                                                                       | `300` (`0`: no limit; max `10000`)  |
+| `OPENBUDGET_API_CORS_ORIGINS`                       | no          |                                                                       | none: no origin allowed             |
+| `OPENBUDGET_FRANKFURTER_BASE_URL`                   | no          | `FRANKFURTER_BASE_URL`                                                | `https://api.frankfurter.dev`       |
+| `OPENBUDGET_STORAGE_DRIVER`                         | no          |                                                                       | `local` (or `s3`)                   |
+| `OPENBUDGET_S3_ENDPOINT`                            | no          |                                                                       | unset: AWS S3                       |
+| `OPENBUDGET_S3_REGION`                              | no          |                                                                       | required with `s3`                  |
+| `OPENBUDGET_S3_BUCKET`                              | no          |                                                                       | required with `s3`                  |
+| `OPENBUDGET_S3_ACCESS_KEY_ID`                       | no          |                                                                       | required with `s3`                  |
+| `OPENBUDGET_S3_SECRET_ACCESS_KEY_FILE`              | yes         | `OPENBUDGET_S3_SECRET_ACCESS_KEY`, `S3_SECRET_ACCESS_KEY` (refused)   | required with `s3`                  |
+| `OPENBUDGET_S3_FORCE_PATH_STYLE`                    | no          |                                                                       | `false`                             |
+| `OPENBUDGET_ATTACHMENT_MAX_BYTES`                   | no          |                                                                       | `10485760` (10 MiB)                 |
+| `OPENBUDGET_ATTACHMENT_MAX_PER_TRANSACTION`         | no          |                                                                       | `5`                                 |
+| `OPENBUDGET_ATTACHMENT_ORPHAN_SWEEP_INTERVAL_MS`    | no          |                                                                       | `86400000` (24 hours; `0`: off)     |
+| `OPENBUDGET_ATTACHMENT_ORPHAN_SWEEP_GRACE_MS`       | no          |                                                                       | `3600000` (1 hour)                  |
 
 A deprecated name that disagrees with its new name refuses startup. `HOST` and `PORT` keep their usual meaning.
 

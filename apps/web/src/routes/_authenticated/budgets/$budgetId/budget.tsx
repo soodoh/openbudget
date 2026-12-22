@@ -18,6 +18,7 @@ function BudgetViewPage(): React.ReactElement {
 			budgetId={budgetId}
 			readOnly={budget?.role !== "owner" && budget?.role !== "editor"}
 			mode={budget?.mode}
+			currency={budget?.currency}
 		/>
 	);
 }

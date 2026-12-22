@@ -4,23 +4,35 @@ import {
 	category,
 	categoryGroup,
 	financialAccount,
+	investmentHolding,
+	investmentTransaction,
 	scheduledTransaction,
 	scheduledTransactionSplit,
 	transaction,
 	transactionRule,
+	transactionSplit,
 } from "@/db/schema";
 import { discardPendingTransactions } from "@/lib/bank-sync/pending-transactions";
 import {
 	ACCOUNT_TYPES,
 	type AccountType,
+	accountInvestmentSettingsRefusal,
+	accountOnBudgetRefusal,
 	type BudgetRole,
 	type Day,
+	DEFAULT_CASH_SETTLEMENT_BALANCE,
+	DEFAULT_INVESTMENT_VALUATION_MODE,
+	INVESTMENT_VALUATION_MODES,
+	type InvestmentValuationMode,
+	isInvestmentAccountType,
+	isOffBudgetOnlyAccountType,
 	isTrackingAccountType,
 	isValidDay,
 	isValidMinor,
 	type Minor,
 	SYSTEM_PAYEE_NAMES,
 } from "@/lib/contracts/common";
+import { isHoldingsValuedAccount } from "@/lib/contracts/investments";
 import type {
 	AccountSummary,
 	CreateAccountInput,
@@ -30,7 +42,17 @@ import type {
 	UpdateAccountInput,
 } from "@/lib/contracts/ledger";
 import { generateId } from "@/lib/id";
+import type { InvestmentValuationResolvers } from "@/lib/investments/resolvers";
+import {
+	computeHoldingsMarketValueByAccount,
+	resolveInvestmentBalances,
+} from "@/lib/investments/valuation";
+import { budgetValuationDate } from "@/lib/market-data/budget-valuation-date";
+import { createInvestmentValuationResolvers } from "@/lib/market-data/fx-cache";
+import type { FxRateRefresher } from "@/lib/market-data/fx-rate-service";
+import { createFxRateService } from "@/lib/market-data/fx-runtime";
 import { ruleReferenceIds } from "@/lib/transaction-rule-references";
+import { requireAttributionMember } from "./member-attribution";
 import {
 	type DbExecutor,
 	type LedgerDb,
@@ -41,14 +63,22 @@ import {
 	requireWriteRole,
 	ServiceError,
 } from "./payee-service";
+import { recordClosedAccountValuation } from "./write-account-balance-snapshot";
 
 const accountFields = z.object({
 	name: z.string().trim().min(1),
 	type: z.enum(ACCOUNT_TYPES),
 	onBudget: z.boolean().optional(),
 	notes: z.string().nullable().optional(),
+	/** Member Attribution: a member's user ID, or null for Shared. */
+	attributedUserId: z.string().min(1).nullable().optional(),
 });
 const createInput = accountFields.extend({
+	valuationMode: z.enum(INVESTMENT_VALUATION_MODES).optional(),
+	cashSettlementBalance: z
+		.number()
+		.refine(isValidMinor, "Expected integer minor units")
+		.optional(),
 	openingBalance: z
 		.number()
 		.refine(isValidMinor, "Expected integer minor units")
@@ -61,6 +91,8 @@ const createInput = accountFields.extend({
 const updateInput = accountFields.partial().extend({
 	closed: z.boolean().optional(),
 	sortOrder: z.number().int().optional(),
+	/** Also re-attribute the account's existing transactions and inherited splits. */
+	applyAttributionToExisting: z.boolean().optional(),
 });
 const reconcileInput = z.object({
 	accountId: z.string().min(1),
@@ -103,8 +135,12 @@ function accountSummaries(
 			type: sql<AccountType>`${financialAccount.type}`,
 			onBudget: financialAccount.onBudget,
 			closed: financialAccount.closed,
+			closedDate: financialAccount.closedDate,
 			notes: financialAccount.notes,
+			valuationMode: financialAccount.valuationMode,
+			cashSettlementBalance: financialAccount.cashSettlementBalance,
 			sortOrder: financialAccount.sortOrder,
+			attributedUserId: financialAccount.attributedUserId,
 			workingBalance: sql<number>`coalesce(sum(${transaction.amount}), 0)`,
 			clearedBalance: sql<number>`coalesce(sum(${transaction.amount}) filter (where ${transaction.cleared} = 1), 0)`,
 			unclearedBalance: sql<number>`coalesce(sum(${transaction.amount}) filter (where ${transaction.cleared} = 0), 0)`,
@@ -139,14 +175,62 @@ function validateAccountSummary(summary: AccountSummary): AccountSummary {
 	return summary;
 }
 
+function applyInvestmentValuations(
+	db: DbExecutor,
+	budgetId: string,
+	summaries: AccountSummary[],
+	resolvers: InvestmentValuationResolvers,
+): AccountSummary[] {
+	const holdingsAccounts = summaries.filter((summary) =>
+		isHoldingsValuedAccount(summary),
+	);
+	if (holdingsAccounts.length === 0) return summaries;
+	const budgetRow = requireBudget(db, budgetId);
+	const marketValueByAccount = computeHoldingsMarketValueByAccount(
+		db,
+		budgetId,
+		budgetRow.currency,
+		holdingsAccounts.map((summary) => summary.id),
+		resolvers,
+	);
+	return summaries.map((summary) => {
+		if (!isHoldingsValuedAccount(summary)) {
+			return summary;
+		}
+		const balances = resolveInvestmentBalances({
+			valuationMode: summary.valuationMode,
+			holdingsMarketValue: marketValueByAccount.get(summary.id) ?? 0,
+			cashSettlementBalance: summary.cashSettlementBalance,
+			ledger: {
+				working: summary.workingBalance,
+				cleared: summary.clearedBalance,
+				uncleared: summary.unclearedBalance,
+			},
+		});
+		return {
+			...summary,
+			workingBalance: balances.working,
+			clearedBalance: balances.cleared,
+			unclearedBalance: balances.uncleared,
+		};
+	});
+}
+
 function getAccountSummary(
 	db: DbExecutor,
 	budgetId: string,
 	accountId: string,
+	resolvers: InvestmentValuationResolvers,
 ): AccountSummary {
 	const summary = accountSummaries(db, budgetId, accountId).get();
 	if (!summary) throw new ServiceError(404, "Account not found");
-	return validateAccountSummary(summary);
+	const [valued] = applyInvestmentValuations(
+		db,
+		budgetId,
+		[summary],
+		resolvers,
+	);
+	return validateAccountSummary(valued);
 }
 
 function createPaymentCategory(
@@ -216,6 +300,7 @@ export function requireOpenAccounts(
 			type: financialAccount.type,
 			onBudget: financialAccount.onBudget,
 			closed: financialAccount.closed,
+			attributedUserId: financialAccount.attributedUserId,
 		})
 		.from(financialAccount)
 		.where(
@@ -243,6 +328,57 @@ function hasTransactions(db: DbExecutor, accountId: string): boolean {
 	);
 }
 
+function hasHoldings(db: DbExecutor, accountId: string): boolean {
+	return Boolean(
+		db
+			.select({ id: investmentHolding.id })
+			.from(investmentHolding)
+			.where(eq(investmentHolding.accountId, accountId))
+			.get(),
+	);
+}
+
+function hasInvestmentTransactions(db: DbExecutor, accountId: string): boolean {
+	return Boolean(
+		db
+			.select({ id: investmentTransaction.id })
+			.from(investmentTransaction)
+			.where(eq(investmentTransaction.accountId, accountId))
+			.get(),
+	);
+}
+
+/**
+ * Retroactive Member Attribution: every transaction in the account takes the
+ * new attribution, and so does each split line that still carried its parent's
+ * (a line the user overrode keeps its own).
+ */
+function reattributeExisting(
+	tx: DbExecutor,
+	accountId: string,
+	attributedUserId: string | null,
+) {
+	tx.update(transactionSplit)
+		.set({ attributedUserId })
+		.where(
+			and(
+				inArray(
+					transactionSplit.transactionId,
+					tx
+						.select({ id: transaction.id })
+						.from(transaction)
+						.where(eq(transaction.accountId, accountId)),
+				),
+				sql`${transactionSplit.attributedUserId} is (select ${transaction.attributedUserId} from ${transaction} where ${transaction.id} = ${transactionSplit.transactionId})`,
+			),
+		)
+		.run();
+	tx.update(transaction)
+		.set({ attributedUserId })
+		.where(eq(transaction.accountId, accountId))
+		.run();
+}
+
 /**
  * Inserts an account at the end of the Budget's order inside the caller's
  * open DB transaction, with its Credit Card Payment category when a Zero-Based
@@ -256,6 +392,9 @@ export function insertAccount(
 		type: AccountType;
 		onBudget: boolean;
 		notes: string | null;
+		attributedUserId?: string | null;
+		valuationMode?: InvestmentValuationMode;
+		cashSettlementBalance?: Minor;
 	},
 ): string {
 	const budgetRow = requireBudget(tx, budgetId);
@@ -302,6 +441,7 @@ export function postSystemBalanceEntry(
 		sync?: { bankConnectionId: string; externalTransactionId: string };
 	},
 ) {
+	const { attributedUserId } = requireAccount(db, budgetId, entry.accountId);
 	const reconciled = entry.entryKind === "adjustment";
 	const name = !reconciled
 		? SYSTEM_PAYEE_NAMES.startingBalance
@@ -320,6 +460,7 @@ export function postSystemBalanceEntry(
 			id,
 			payeeId,
 			categoryId: null,
+			attributedUserId,
 			cleared: true,
 			reconciled,
 			reviewStatus: "reviewed",
@@ -364,8 +505,53 @@ function summarizeCleared(
 	};
 }
 
+/**
+ * Reconciliation compares a statement with the ledger's cleared entries. A
+ * Holdings-mode Investment Account's balance is a live valuation, not its
+ * ledger, so there is nothing for a statement to reconcile against.
+ */
+function requireReconcilable(account: {
+	type: string;
+	valuationMode: InvestmentValuationMode;
+}): void {
+	if (isHoldingsValuedAccount(account)) {
+		throw new ServiceError(
+			422,
+			"Reconciliation isn't available for Investment Accounts valued from Holdings. Switch to Balance Only to reconcile the ledger.",
+		);
+	}
+}
+
+/**
+ * Accounts and their balances. `list` and `getById` value Holdings-mode
+ * Investment Accounts from cached FX rates, so they can run inside a
+ * transaction; `loadAll` and `load` are the reads for an API response: they
+ * cache today's FX rates for the budget's foreign-currency Holdings first.
+ */
 export class AccountService {
-	constructor(private readonly db: LedgerDb) {}
+	constructor(
+		private readonly db: LedgerDb,
+		private readonly resolvers: InvestmentValuationResolvers = createInvestmentValuationResolvers(
+			db,
+		),
+		private readonly fxRates: FxRateRefresher = createFxRateService(db),
+		private readonly now: () => Date = () => new Date(),
+	) {}
+
+	/** `list`, after caching today's FX rates for the budget. */
+	async loadAll(
+		budgetId: string,
+		changedAfterRevision?: number,
+	): Promise<AccountSummary[]> {
+		await this.fxRates.refreshBudgetRates(budgetId);
+		return this.list(budgetId, changedAfterRevision);
+	}
+
+	/** `getById`, after caching today's FX rates for the budget. */
+	async load(budgetId: string, accountId: string): Promise<AccountSummary> {
+		await this.fxRates.refreshBudgetRates(budgetId);
+		return this.getById(budgetId, accountId);
+	}
 
 	/**
 	 * The Budget's accounts. With `changedAfterRevision`, only those whose
@@ -373,13 +559,22 @@ export class AccountService {
 	 * moving an account's balance doesn't count as a change to the account row.
 	 */
 	list(budgetId: string, changedAfterRevision?: number): AccountSummary[] {
-		return accountSummaries(this.db, budgetId, undefined, changedAfterRevision)
-			.all()
-			.map(validateAccountSummary);
+		const rows = accountSummaries(
+			this.db,
+			budgetId,
+			undefined,
+			changedAfterRevision,
+		).all();
+		return applyInvestmentValuations(
+			this.db,
+			budgetId,
+			rows,
+			this.resolvers,
+		).map(validateAccountSummary);
 	}
 
 	getById(budgetId: string, accountId: string): AccountSummary {
-		return getAccountSummary(this.db, budgetId, accountId);
+		return getAccountSummary(this.db, budgetId, accountId, this.resolvers);
 	}
 
 	create(
@@ -389,15 +584,42 @@ export class AccountService {
 	): AccountSummary {
 		requireWriteRole(actorRole);
 		const parsed = ledgerInput(createInput, draft);
-		const { name, type, openingBalance, openingDate } = parsed;
-		const isTracking = isTrackingAccountType(type);
-		if (isTracking && parsed.onBudget === true) {
-			throw new ServiceError(422, "Tracking accounts must be off-budget");
+		const {
+			name,
+			type,
+			openingBalance,
+			openingDate,
+			valuationMode,
+			cashSettlementBalance,
+		} = parsed;
+		const onBudget = isOffBudgetOnlyAccountType(type)
+			? (parsed.onBudget ?? false)
+			: (parsed.onBudget ?? true);
+		const onBudgetRefusal = accountOnBudgetRefusal(type, onBudget);
+		if (onBudgetRefusal) {
+			throw new ServiceError(422, onBudgetRefusal);
 		}
-		const onBudget = isTracking ? false : (parsed.onBudget ?? true);
+		const investmentSettingsRefusal = accountInvestmentSettingsRefusal(type, {
+			valuationMode,
+			cashSettlementBalance,
+		});
+		if (investmentSettingsRefusal) {
+			throw new ServiceError(422, investmentSettingsRefusal);
+		}
 		const notes = normalizeOptionalText(parsed.notes) ?? null;
 		return this.db.transaction((tx) => {
-			const id = insertAccount(tx, budgetId, { name, type, onBudget, notes });
+			requireAttributionMember(tx, budgetId, parsed.attributedUserId);
+			const id = insertAccount(tx, budgetId, {
+				name,
+				type,
+				onBudget,
+				notes,
+				attributedUserId: parsed.attributedUserId ?? null,
+				...(valuationMode !== undefined ? { valuationMode } : {}),
+				...(cashSettlementBalance !== undefined
+					? { cashSettlementBalance }
+					: {}),
+			});
 			if (openingBalance !== 0) {
 				postSystemBalanceEntry(tx, budgetId, {
 					accountId: id,
@@ -406,7 +628,7 @@ export class AccountService {
 					entryKind: "opening",
 				});
 			}
-			return getAccountSummary(tx, budgetId, id);
+			return getAccountSummary(tx, budgetId, id, this.resolvers);
 		});
 	}
 
@@ -425,14 +647,17 @@ export class AccountService {
 				const budgetRow = requireBudget(tx, budgetId);
 				const nextType = input.type ?? current.type;
 				const nextIsTracking = isTrackingAccountType(nextType);
+				const nextIsInvestment = isInvestmentAccountType(nextType);
+				const nextIsOffBudgetOnly = isOffBudgetOnlyAccountType(nextType);
 				const nextOnBudget =
 					input.onBudget !== undefined
 						? input.onBudget
-						: nextIsTracking
+						: nextIsOffBudgetOnly
 							? false
 							: current.onBudget;
-				if (nextIsTracking && nextOnBudget) {
-					throw new ServiceError(422, "Tracking accounts must be off-budget");
+				const onBudgetRefusal = accountOnBudgetRefusal(nextType, nextOnBudget);
+				if (onBudgetRefusal) {
+					throw new ServiceError(422, onBudgetRefusal);
 				}
 				const classificationChanged =
 					nextType !== current.type || nextOnBudget !== current.onBudget;
@@ -441,18 +666,86 @@ export class AccountService {
 					nextIsTracking &&
 					!current.onBudget &&
 					!nextOnBudget;
+				const isInvestmentSubtypeSwitch =
+					isInvestmentAccountType(current.type) &&
+					nextIsInvestment &&
+					!current.onBudget &&
+					!nextOnBudget;
+				const isSameOffBudgetFamilySwitch =
+					isTrackingSubtypeSwitch || isInvestmentSubtypeSwitch;
+				const leavingInvestment =
+					isInvestmentAccountType(current.type) && !nextIsInvestment;
+				if (classificationChanged && !isSameOffBudgetFamilySwitch) {
+					if (hasTransactions(tx, accountId)) {
+						throw new ServiceError(
+							409,
+							"Cannot change account type or on-budget status with transaction history",
+						);
+					}
+					if (hasHoldings(tx, accountId)) {
+						throw new ServiceError(
+							409,
+							"Cannot change account type or on-budget status while holdings exist",
+						);
+					}
+					if (hasInvestmentTransactions(tx, accountId)) {
+						throw new ServiceError(
+							409,
+							"Cannot change account type or on-budget status with investment transactions",
+						);
+					}
+					if (
+						leavingInvestment &&
+						current.cashSettlementBalance !== DEFAULT_CASH_SETTLEMENT_BALANCE
+					) {
+						throw new ServiceError(
+							409,
+							"Clear the cash settlement balance before changing account type",
+						);
+					}
+				}
+				const nextValuationMode = leavingInvestment
+					? DEFAULT_INVESTMENT_VALUATION_MODE
+					: current.valuationMode;
+				const nextCashSettlementBalance = leavingInvestment
+					? DEFAULT_CASH_SETTLEMENT_BALANCE
+					: current.cashSettlementBalance;
+				const investmentSettingsRefusal = accountInvestmentSettingsRefusal(
+					nextType,
+					{
+						valuationMode: nextValuationMode,
+						cashSettlementBalance: nextCashSettlementBalance,
+					},
+				);
+				if (investmentSettingsRefusal) {
+					throw new ServiceError(422, investmentSettingsRefusal);
+				}
+				const { applyAttributionToExisting, ...accountInput } = input;
+				requireAttributionMember(tx, budgetId, input.attributedUserId);
 				if (
-					classificationChanged &&
-					!isTrackingSubtypeSwitch &&
-					hasTransactions(tx, accountId)
-				)
-					throw new ServiceError(
-						409,
-						"Cannot change account type or on-budget status with transaction history",
-					);
+					applyAttributionToExisting &&
+					input.attributedUserId !== undefined &&
+					input.attributedUserId !== current.attributedUserId
+				) {
+					reattributeExisting(tx, accountId, input.attributedUserId);
+				}
 				const updateValues: Partial<typeof financialAccount.$inferInsert> = {
-					...input,
+					...accountInput,
 					onBudget: nextOnBudget,
+					// Editing an account that is already closed keeps its date.
+					...(input.closed === undefined || input.closed === current.closed
+						? {}
+						: {
+								closedDate: input.closed
+									? budgetValuationDate(tx, budgetId, this.now())
+									: null,
+							}),
+					...(leavingInvestment
+						? {
+								valuationMode: nextValuationMode,
+								cashSettlementBalance: nextCashSettlementBalance,
+							}
+						: {}),
 					updatedAt: new Date(),
 				};
 				if (normalizedNotes !== undefined) {
@@ -466,7 +759,7 @@ export class AccountService {
 				if (input.closed && !current.closed) {
 					discardPendingTransactions(tx, { accountId });
 				}
-				if (classificationChanged && !isTrackingSubtypeSwitch) {
+				if (classificationChanged && !isSameOffBudgetFamilySwitch) {
 					const link = eq(category.linkedAccountId, accountId);
 					if (
 						budgetRow.mode === "zero_based" &&
@@ -492,7 +785,16 @@ export class AccountService {
 							.run();
 					}
 				}
-				return getAccountSummary(tx, budgetId, accountId);
+				const updated = getAccountSummary(
+					tx,
+					budgetId,
+					accountId,
+					this.resolvers,
+				);
+				if (input.closed && !current.closed) {
+					recordClosedAccountValuation(tx, budgetId, updated, this.now());
+				}
+				return updated;
 			},
 			{ behavior: "immediate" },
 		);
@@ -511,6 +813,18 @@ export class AccountService {
 					throw new ServiceError(
 						409,
 						"Close accounts with transaction history instead of deleting",
+					);
+				}
+				if (hasHoldings(tx, accountId)) {
+					throw new ServiceError(
+						409,
+						"Close accounts with holdings instead of deleting",
+					);
+				}
+				if (hasInvestmentTransactions(tx, accountId)) {
+					throw new ServiceError(
+						409,
+						"Close accounts with investment transactions instead of deleting",
 					);
 				}
 				const scheduledTransfer = tx
@@ -567,7 +881,7 @@ export class AccountService {
 			date: asOfDate,
 			statementBalance,
 		});
-		requireAccount(this.db, budgetId, accountId);
+		requireReconcilable(requireAccount(this.db, budgetId, accountId));
 		return summarizeCleared(this.db, input);
 	}
 
@@ -577,6 +891,7 @@ export class AccountService {
 			(db) => {
 				const { accountId, date, statementBalance, createAdjustment } = input;
 				const account = requireAccount(db, budgetId, accountId);
+				requireReconcilable(account);
 				const { difference, unreconciledCount } = summarizeCleared(db, input);
 				let adjustmentTransactionId: string | null = null;
 				if (difference !== 0) {

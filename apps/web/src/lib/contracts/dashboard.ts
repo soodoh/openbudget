@@ -1,11 +1,18 @@
 import { z } from "zod";
 import {
+	type AccountType,
 	type BudgetMode,
 	DASHBOARD_LANDING_TAB_LABELS,
 	DASHBOARD_LANDING_TABS,
 	DASHBOARD_WIDGET_IDS,
+	type DashboardAccountFamily,
 	type DashboardLandingTab,
 	type DashboardWidgetId,
+	type Day,
+	type ForecastLayout,
+	isInvestmentAccountType,
+	type Minor,
+	type Month,
 	type ResolvedDashboardLandingTab,
 } from "./common";
 
@@ -203,4 +210,142 @@ export function getDefaultDashboardPreferences(
 	mode: BudgetMode,
 ): DashboardPreferences {
 	return normalizeDashboardPreferences({}, mode);
+}
+
+/**
+ * Merges a reordered slice of currently visible widget IDs back into the full
+ * stored `widgetOrder` by substituting only the slots occupied by those
+ * visible IDs, leaving hidden and runtime-ineligible widgets untouched.
+ */
+export function mergeVisibleDashboardWidgetOrder(
+	storedOrder: readonly DashboardWidgetId[],
+	reorderedVisibleIds: readonly DashboardWidgetId[],
+): DashboardWidgetId[] {
+	const visibleSet = new Set(reorderedVisibleIds);
+	let visibleCursor = 0;
+	const merged = storedOrder.map((id) => {
+		if (!visibleSet.has(id)) return id;
+		const nextId = reorderedVisibleIds[visibleCursor];
+		visibleCursor++;
+		return nextId ?? id;
+	});
+	// Append any remaining visible IDs defensively if storedOrder omitted them.
+	while (visibleCursor < reorderedVisibleIds.length) {
+		merged.push(reorderedVisibleIds[visibleCursor]);
+		visibleCursor++;
+	}
+	return merged;
+}
+
+/** The one account family classification, for the Dashboard and report filters. */
+export function classifyDashboardAccountFamily(account: {
+	type: AccountType;
+	onBudget: boolean;
+}): DashboardAccountFamily {
+	if (isInvestmentAccountType(account.type)) return "investments";
+	if (!account.onBudget) return "tracking";
+	if (account.type === "credit_card") return "credit_cards";
+	return "cash";
+}
+
+export interface DashboardWidgetMeta {
+	id: DashboardWidgetId;
+	label: string;
+	description: string;
+	visible: boolean;
+}
+
+export interface DashboardBudgetSnapshotZeroBased {
+	mode: "zero_based";
+	month: Month;
+	readyToAssign: Minor;
+	overspentCount: number;
+	underfundedCount: number;
+	totalUnderfunded: Minor;
+	targets: {
+		totalCount: number;
+		activeCount: number;
+		fundedCount: number;
+		currentMonthTotal: Minor;
+		activeTargetTotal: Minor;
+		fundedTotal: Minor;
+		progressPercent: number;
+		snoozedCount: number;
+		snoozedSubtotal: Minor;
+		nextMonthTotal: Minor | null;
+		referenceMonthlyIncome: Minor | null;
+		incomeDelta: Minor | null;
+	};
+}
+
+export interface DashboardBudgetSnapshotForecastFlex {
+	planned: Minor;
+	actual: Minor;
+	remaining: Minor;
+	rolloverActive: boolean;
+	rolloverCarry: Minor;
+	fixedPlanned: Minor;
+	nonMonthlyPlanned: Minor;
+	pacing: {
+		today: Day;
+		dayOfMonth: number;
+		daysInMonth: number;
+		monthProgressPercent: number;
+	};
+}
+
+export interface DashboardBudgetSnapshotForecastCategory {
+	expensePlanned: Minor;
+	expenseActual: Minor;
+	expenseRolloverCarry: Minor;
+	expenseRemaining: Minor;
+	overBudgetCount: number;
+	onTrackCount: number;
+	totalCategoryCount: number;
+}
+
+export interface DashboardBudgetSnapshotForecast {
+	mode: "forecast";
+	month: Month;
+	layout: ForecastLayout;
+	leftToBudget: Minor;
+	expectedIncome: Minor;
+	plannedExpenses: Minor;
+	plannedGoals: Minor;
+	actualIncome: Minor;
+	actualExpenses: Minor;
+	flex: DashboardBudgetSnapshotForecastFlex | null;
+	category: DashboardBudgetSnapshotForecastCategory | null;
+}
+
+export type DashboardBudgetSnapshotPayload =
+	DashboardBudgetSnapshotZeroBased | DashboardBudgetSnapshotForecast;
+
+export interface DashboardAccountFamilySummary {
+	family: DashboardAccountFamily;
+	label: string;
+	balance: Minor;
+	accountCount: number;
+}
+
+export interface DashboardAccountsSummaryPayload {
+	totalBalance: Minor;
+	openAccountCount: number;
+	families: DashboardAccountFamilySummary[];
+}
+
+export interface DashboardWidgetPayloads {
+	budget_snapshot?: DashboardBudgetSnapshotPayload;
+	accounts_summary?: DashboardAccountsSummaryPayload;
+}
+
+export interface DashboardResponse {
+	budgetId: string;
+	mode: BudgetMode;
+	currency: string;
+	month: Month;
+	today: Day;
+	preferences: DashboardPreferences;
+	widgets: DashboardWidgetMeta[];
+	payloads: DashboardWidgetPayloads;
 }

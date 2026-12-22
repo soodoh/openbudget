@@ -348,7 +348,7 @@ describe("Transaction hide RBAC and special-entry guards API", () => {
 				expect(await response.json()).toEqual({ ok: true, count: 2 });
 				const spending = await callRoute(
 					report,
-					`${url}/reports/spending-breakdown?startMonth=2026-03&endMonth=2026-03`,
+					`${url}/reports/spending-breakdown?startDate=2026-03-01&endDate=2026-03-31`,
 					"GET",
 					params,
 				);

@@ -12,6 +12,9 @@ import type {
 	FlexBucket,
 	ForecastLayout,
 	ForecastPlanEntryKind,
+	HoldingPricingSource,
+	InvestmentAssetClass,
+	InvestmentValuationMode,
 	Minor,
 	Month,
 	PayeeAutoCategoryMode,
@@ -71,6 +74,8 @@ export interface NormalizedBudgetImport {
 	scheduledTransactions: NormalizedScheduledTransaction[];
 	/** One per account and day. */
 	balanceSnapshots: NormalizedBalanceSnapshot[];
+	/** Investment Account **Holdings**: the positions behind a Holdings-mode balance. */
+	investmentHoldings: NormalizedInvestmentHolding[];
 	/** Bank Sync's "never import this provider id again" markers. */
 	syncedTransactionTombstones: NormalizedSyncedTransactionTombstone[];
 	/** **Transaction Rules** in cascade order: the first runs first. */
@@ -104,12 +109,31 @@ export interface NormalizedAccount {
 	onBudget: boolean;
 	closed: boolean;
 	notes: string | null;
+	valuationMode?: InvestmentValuationMode;
+	cashSettlementBalance?: Minor;
 	sortOrder: number;
 	/**
 	 * The balance the source itself reports for the account, if it has one.
 	 * The preview compares it with the sum of the imported rows.
 	 */
 	sourceBalance: Minor | null;
+}
+
+export interface NormalizedInvestmentHolding {
+	/** The Investment Account the Holding belongs to. */
+	accountRef: string;
+	symbol: string | null;
+	name: string;
+	assetClass: InvestmentAssetClass;
+	/** Exact decimal string; see `isValidHoldingQuantity`. */
+	quantity: string;
+	/** Per-unit average cost basis in `quoteCurrency` minor units. */
+	averageCostBasis: Minor;
+	quoteCurrency: string;
+	pricingSource: HoldingPricingSource;
+	/** Per-unit manual price in `quoteCurrency` minor units. */
+	manualPrice: Minor | null;
+	externalHoldingId: string | null;
 }
 
 export interface NormalizedCategoryGroup {

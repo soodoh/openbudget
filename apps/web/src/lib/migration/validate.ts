@@ -1,10 +1,13 @@
 import { autoSplitRuleIssues } from "@/lib/auto-split";
 import { referenceMonthlyIncomeModeRefusal } from "@/lib/contracts/budget";
 import {
+	accountInvestmentSettingsRefusal,
+	accountOnBudgetRefusal,
 	BUDGET_MODE_LABELS,
 	type BudgetMode,
 	type CategoryGroupKind,
 	categoryGroupKindRefusal,
+	isInvestmentAccountType,
 	isValidDay,
 	isValidMonth,
 	isValidReferenceMonthlyIncome,
@@ -28,16 +31,17 @@ import {
 	setForecastPlannedInput,
 } from "@/lib/contracts/forecast";
 import {
+	createHoldingInputSchema,
+	manualPriceRefusal,
+} from "@/lib/contracts/investments";
+import {
 	canFundCardPayoff,
 	importMappingProblem,
 	scheduleDateProblem,
 	scheduleSplitProblem,
 } from "@/lib/contracts/planning";
 import { occurrenceLinkProblem } from "@/lib/contracts/recurring";
-import {
-	storedTransactionRuleSchema,
-	unavailableRuleFeature,
-} from "@/lib/contracts/transaction-rules";
+import { storedTransactionRuleSchema } from "@/lib/contracts/transaction-rules";
 import { isSupportedCurrency } from "@/lib/currency";
 import { isAcceptedTargetDefinition } from "@/lib/planning/target-definition";
 import {
@@ -142,6 +146,15 @@ export function validateNormalizedImport(
 	failRefusals("The Flex Budget", [
 		rolloverModeRefusal(mode, data.budget.flexBudgetRollover),
 	]);
+	for (const account of data.accounts) {
+		failRefusals(`Account "${account.name}"`, [
+			accountOnBudgetRefusal(account.type, account.onBudget),
+			accountInvestmentSettingsRefusal(account.type, {
+				valuationMode: account.valuationMode,
+				cashSettlementBalance: account.cashSettlementBalance,
+			}),
+		]);
+	}
 
 	const linkedAccounts = new Set<string>();
 	for (const cat of data.categories) {
@@ -334,6 +347,20 @@ export function validateNormalizedImport(
 		}
 	}
 
+	for (const holding of data.investmentHoldings) {
+		const owner = `Investment Holding "${holding.name}"`;
+		requireRef(accounts, holding.accountRef, owner, "account");
+		const account = accounts.get(holding.accountRef);
+		if (account && !isInvestmentAccountType(account.type))
+			fail(`${owner} belongs to an account that isn't an Investment Account.`);
+		const parsed = createHoldingInputSchema.safeParse(holding);
+		if (!parsed.success)
+			fail(`${owner} is invalid: ${parsed.error.issues[0]?.message}.`);
+		failRefusals(owner, [
+			manualPriceRefusal(holding.pricingSource, holding.manualPrice),
+		]);
+	}
+
 	const snapshotKeys = new Set<string>();
 	for (const snapshot of data.balanceSnapshots) {
 		const owner = "An Account Balance Snapshot";
@@ -510,21 +537,19 @@ export function validateNormalizedImport(
 		category: [categories, "Category"],
 		tag: [tags, "Tag"],
 		account: [accounts, "account"],
+		// The IR has no Goals, so a rule can't link to one.
+		goal: [new Map(), "Goal"],
 	} as const;
 	for (const rule of data.transactionRules) {
 		const owner = `Transaction Rule "${rule.name}"`;
 		const { conditions, actions } = rule;
 		// The rules contract's stored schema: allows unresolved blank slots
-		// only when disabled and flagged, plus shipped features only and an
-		// Auto-Split that adds up.
+		// only when disabled and flagged, plus an Auto-Split that adds up.
 		const parsed = storedTransactionRuleSchema.safeParse(rule);
 		if (!parsed.success)
 			fail(
 				`${owner} isn't one OpenBudget accepts (${parsed.error.issues[0]?.message}).`,
 			);
-		const unavailable = unavailableRuleFeature(conditions, actions);
-		if (unavailable)
-			fail(`${owner} uses ${unavailable}, which isn't available yet.`);
 		const [autoSplitError] = autoSplitRuleIssues(
 			conditions,
 			actions.classification,

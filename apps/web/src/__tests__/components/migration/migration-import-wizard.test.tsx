@@ -6,6 +6,7 @@ import { MigrationImportWizard } from "@/components/migration/migration-import-w
 import type {
 	MigrationCommitResult,
 	MigrationPreview,
+	YnabImportOptions,
 	YnabPlanSummary,
 } from "@/lib/contracts/migration";
 
@@ -41,6 +42,7 @@ const preview: MigrationPreview = {
 		accounts: 2,
 		budgetAccounts: 2,
 		trackingAccounts: 0,
+		investmentAccounts: 0,
 		closedAccounts: 0,
 		categoryGroups: 1,
 		categories: 2,
@@ -52,6 +54,7 @@ const preview: MigrationPreview = {
 		assignedMonths: 2,
 		targets: 1,
 		targetSnoozes: 0,
+		investmentHoldings: 0,
 		scheduledTransactions: 1,
 		balanceSnapshots: 0,
 		transactionRules: 0,
@@ -128,6 +131,7 @@ const monarchPreview: MigrationPreview = {
 		accounts: 2,
 		budgetAccounts: 2,
 		trackingAccounts: 0,
+		investmentAccounts: 0,
 		closedAccounts: 0,
 		categoryGroups: 2,
 		categories: 3,
@@ -139,6 +143,7 @@ const monarchPreview: MigrationPreview = {
 		assignedMonths: 0,
 		targets: 0,
 		targetSnoozes: 0,
+		investmentHoldings: 0,
 		scheduledTransactions: 0,
 		balanceSnapshots: 0,
 		transactionRules: 0,
@@ -258,6 +263,7 @@ const ynabPreview: MigrationPreview = {
 		accounts: 3,
 		budgetAccounts: 1,
 		trackingAccounts: 2,
+		investmentAccounts: 0,
 		closedAccounts: 1,
 		categoryGroups: 2,
 		categories: 4,
@@ -269,6 +275,7 @@ const ynabPreview: MigrationPreview = {
 		assignedMonths: 3,
 		targets: 0,
 		targetSnoozes: 0,
+		investmentHoldings: 0,
 		scheduledTransactions: 0,
 		balanceSnapshots: 0,
 		transactionRules: 0,
@@ -342,6 +349,12 @@ const ynabPreview: MigrationPreview = {
 			transactionCount: 1,
 		},
 	],
+};
+
+const DEFAULT_YNAB_OPTIONS: YnabImportOptions = {
+	lineOfCreditAsCreditCard: [],
+	targetMode: "zero_based",
+	seedForecastPlanned: false,
 };
 
 const DEFAULT_YNAB_PLANS: YnabPlanSummary[] = [
@@ -831,6 +844,7 @@ it("connects YNAB via in-memory PAT without touching browser storage, previews F
 			body: JSON.stringify({
 				source: "ynab",
 				ynabApi: { accessToken: secretPat, planId: "plan-1" },
+				ynabOptions: DEFAULT_YNAB_OPTIONS,
 			}),
 		}),
 	);
@@ -842,6 +856,7 @@ it("connects YNAB via in-memory PAT without touching browser storage, previews F
 			body: JSON.stringify({
 				source: "ynab",
 				ynabApi: { accessToken: secretPat, planId: "plan-1" },
+				ynabOptions: DEFAULT_YNAB_OPTIONS,
 				name: "YNAB Household",
 			}),
 		}),
@@ -1029,6 +1044,7 @@ it("switches between Connect YNAB API (PAT) and Upload YNAB Export ZIP tabs, pre
 			accounts: 2,
 			budgetAccounts: 2,
 			trackingAccounts: 0,
+			investmentAccounts: 0,
 			closedAccounts: 0,
 			categoryGroups: 2,
 			categories: 2,
@@ -1040,6 +1056,7 @@ it("switches between Connect YNAB API (PAT) and Upload YNAB Export ZIP tabs, pre
 			assignedMonths: 1,
 			targets: 0,
 			targetSnoozes: 0,
+			investmentHoldings: 0,
 			scheduledTransactions: 0,
 			balanceSnapshots: 0,
 			transactionRules: 0,
@@ -1159,6 +1176,7 @@ it("switches between Connect YNAB API (PAT) and Upload YNAB Export ZIP tabs, pre
 			body: JSON.stringify({
 				source: "ynab",
 				ynabZip: { fileName: "household.zip", zipBase64: expectedBase64 },
+				ynabOptions: DEFAULT_YNAB_OPTIONS,
 			}),
 		}),
 	);
@@ -1170,6 +1188,7 @@ it("switches between Connect YNAB API (PAT) and Upload YNAB Export ZIP tabs, pre
 			body: JSON.stringify({
 				source: "ynab",
 				ynabZip: { fileName: "household.zip", zipBase64: expectedBase64 },
+				ynabOptions: DEFAULT_YNAB_OPTIONS,
 				name: "Household Offline",
 			}),
 		}),
@@ -1214,4 +1233,215 @@ it("blocks commit on an invalid YNAB Export ZIP preview and resets back to the Z
 		.element(page.getByRole("button", { name: "Choose ZIP File" }))
 		.toBeVisible();
 	expect(onCommitted).not.toHaveBeenCalled();
+});
+
+/** A YNAB preview stub that re-stages from the request's `ynabOptions`. */
+function stubOverridablePreview() {
+	const previewBodies: Array<Record<string, unknown>> = [];
+	const commitBodies: Array<Record<string, unknown>> = [];
+	const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+		if (url === "/api/budgets/import/ynab/plans")
+			return Response.json({ plans: DEFAULT_YNAB_PLANS });
+		const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+		if (url === "/api/budgets/import") {
+			commitBodies.push(body);
+			return Response.json(
+				{ id: "new-forecast-budget", name: "YNAB Household", mode: "forecast" },
+				{ status: 201 },
+			);
+		}
+		previewBodies.push(body);
+		const options = (body.ynabOptions ?? {}) as YnabImportOptions;
+		const asCard = options.lineOfCreditAsCreditCard?.includes("acc-old-loc");
+		const forecast = options.targetMode === "forecast";
+		const restaged: MigrationPreview = {
+			...ynabPreview,
+			budget: ynabPreview.budget && {
+				...ynabPreview.budget,
+				mode: forecast ? "forecast" : "zero_based",
+			},
+			modeSummary: forecast
+				? "Forecast Mode (Category Layout) (chosen in this Preview). To switch modes later, use Fresh Start."
+				: ynabPreview.modeSummary,
+			warnings: forecast
+				? [
+						{
+							code: "ynab_forecast_mode_omissions",
+							message:
+								"Targets and Credit Card Payment Categories are omitted in Forecast Mode: 1 Credit Card Payment Category won't be imported.",
+						},
+					]
+				: ynabPreview.warnings,
+			counts: ynabPreview.counts && {
+				...ynabPreview.counts,
+				budgetAccounts: asCard ? 2 : 1,
+				trackingAccounts: asCard ? 1 : 2,
+			},
+			accounts: ynabPreview.accounts.map((account) =>
+				account.ref === "acc-old-loc" && asCard
+					? {
+							...account,
+							type: "credit_card",
+							family: "budget",
+							onBudget: true,
+						}
+					: account,
+			),
+		};
+		return Response.json(restaged);
+	});
+	vi.stubGlobal("fetch", fetchMock);
+	return { fetchMock, previewBodies, commitBodies };
+}
+
+it("re-stages the YNAB preview when toggling a lineOfCredit to Credit Card and switching to Forecast Mode, then commits the selected options", async () => {
+	const secretPat = "ynab_wizard_override_pat";
+	const localSetItem = vi.spyOn(Storage.prototype, "setItem");
+	const { previewBodies, commitBodies } = stubOverridablePreview();
+	const { onCommitted } = await renderWizard();
+
+	await page.getByRole("radio", { name: "YNAB" }).click();
+	await page.getByLabelText("YNAB Personal Access Token").fill(secretPat);
+	await page.getByRole("button", { name: "Load YNAB Plans" }).click();
+	await expect.element(page.getByLabelText("YNAB Plan")).toBeVisible();
+	await page.getByRole("button", { name: "Preview Import" }).click();
+
+	// Defaults: Zero-Based Mode, lineOfCredit as a Tracking Account, no Planned checkbox
+	await expect
+		.element(page.getByRole("radio", { name: "Zero-Based Mode" }))
+		.toBeChecked();
+	await expect
+		.element(page.getByRole("radio", { name: "Forecast Mode" }))
+		.not.toBeChecked();
+	await expect
+		.element(page.getByRole("checkbox", { name: /Seed monthly Planned/ }))
+		.not.toBeInTheDocument();
+	const locToggle = page.getByRole("combobox", { name: "Import Old HELOC as" });
+	await expect
+		.element(locToggle)
+		.toHaveDisplayValue("Tracking Account (Other Liability)");
+	await expect
+		.element(page.getByRole("combobox", { name: "Import Home Mortgage as" }))
+		.not.toBeInTheDocument();
+	expect(previewBodies).toEqual([
+		{
+			source: "ynab",
+			ynabApi: { accessToken: secretPat, planId: "plan-1" },
+			ynabOptions: DEFAULT_YNAB_OPTIONS,
+		},
+	]);
+
+	// Toggle the lineOfCredit to a Credit Card Budget Account
+	await locToggle.selectOptions("Credit Card (Budget Account)");
+	const counts = page.getByRole("table", { name: "Import counts" });
+	await expect
+		.element(counts.getByRole("row", { name: "Budget Accounts 2" }))
+		.toBeVisible();
+	await expect
+		.element(locToggle)
+		.toHaveDisplayValue("Credit Card (Budget Account)");
+	expect(previewBodies[1]).toEqual({
+		source: "ynab",
+		ynabApi: { accessToken: secretPat, planId: "plan-1" },
+		ynabOptions: {
+			lineOfCreditAsCreditCard: ["acc-old-loc"],
+			targetMode: "zero_based",
+			seedForecastPlanned: false,
+		},
+	});
+
+	// Switch to Forecast Mode: explicit omission warning + Planned seeding checkbox
+	await page.getByRole("radio", { name: "Forecast Mode" }).click();
+	await expect
+		.element(page.getByText("Omitted in Forecast Mode"))
+		.toBeVisible();
+	await expect
+		.element(
+			page.getByText(
+				/Targets, Target Snoozes, Assigned history, and Credit Card Payment Categories aren't imported/,
+			),
+		)
+		.toBeVisible();
+	await expect
+		.element(page.getByText(/^Forecast Mode \(Category Layout\) \(chosen/))
+		.toBeVisible();
+	await vi.waitFor(() => expect(previewBodies).toHaveLength(3));
+	expect(previewBodies[2]).toMatchObject({
+		ynabOptions: {
+			lineOfCreditAsCreditCard: ["acc-old-loc"],
+			targetMode: "forecast",
+			seedForecastPlanned: false,
+		},
+	});
+
+	const seed = page.getByRole("checkbox", { name: /Seed monthly Planned/ });
+	await expect.element(seed).not.toBeChecked();
+	await seed.click();
+	await expect.element(seed).toBeChecked();
+	await vi.waitFor(() => expect(previewBodies).toHaveLength(4));
+	expect(previewBodies[3]).toMatchObject({
+		ynabOptions: {
+			lineOfCreditAsCreditCard: ["acc-old-loc"],
+			targetMode: "forecast",
+			seedForecastPlanned: true,
+		},
+	});
+
+	await page.getByRole("button", { name: "Import Budget" }).click();
+	await vi.waitFor(() =>
+		expect(onCommitted).toHaveBeenCalledWith("new-forecast-budget"),
+	);
+	expect(commitBodies).toEqual([
+		{
+			source: "ynab",
+			ynabApi: { accessToken: secretPat, planId: "plan-1" },
+			ynabOptions: {
+				lineOfCreditAsCreditCard: ["acc-old-loc"],
+				targetMode: "forecast",
+				seedForecastPlanned: true,
+			},
+			name: "YNAB Household",
+		},
+	]);
+	expect(localSetItem).not.toHaveBeenCalled();
+});
+
+it("drops Planned seeding when switching a YNAB Export ZIP preview back to Zero-Based Mode", async () => {
+	const { previewBodies, commitBodies } = stubOverridablePreview();
+	await renderWizard();
+
+	await page.getByRole("radio", { name: "YNAB" }).click();
+	await page.getByRole("tab", { name: "Upload YNAB Export ZIP" }).click();
+	await page.getByLabelText("Choose YNAB export ZIP file").upload(
+		new File([new Uint8Array([80, 75, 3, 4])], "household.zip", {
+			type: "application/zip",
+		}),
+	);
+
+	await page.getByRole("radio", { name: "Forecast Mode" }).click();
+	await page.getByRole("checkbox", { name: /Seed monthly Planned/ }).click();
+	await vi.waitFor(() => expect(previewBodies).toHaveLength(3));
+	await page.getByRole("radio", { name: "Zero-Based Mode" }).click();
+	await expect
+		.element(page.getByRole("checkbox", { name: /Seed monthly Planned/ }))
+		.not.toBeInTheDocument();
+	await expect
+		.element(page.getByText("Omitted in Forecast Mode"))
+		.not.toBeInTheDocument();
+	await vi.waitFor(() => expect(previewBodies).toHaveLength(4));
+	expect(previewBodies[3]).toMatchObject({
+		ynabOptions: {
+			lineOfCreditAsCreditCard: [],
+			targetMode: "zero_based",
+			seedForecastPlanned: false,
+		},
+	});
+
+	await page.getByRole("button", { name: "Import Budget" }).click();
+	await vi.waitFor(() => expect(commitBodies).toHaveLength(1));
+	expect(commitBodies[0]).toMatchObject({
+		source: "ynab",
+		ynabZip: { fileName: "household.zip" },
+		ynabOptions: DEFAULT_YNAB_OPTIONS,
+	});
 });

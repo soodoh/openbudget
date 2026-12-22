@@ -193,6 +193,37 @@ describe("Transaction X-Ray", () => {
 		expect(xray.after).toEqual(xray.before);
 	});
 
+	it("gives a sandbox transaction its account's Member Attribution", () => {
+		db.insert(schema.financialAccount)
+			.values({
+				id: "attributed",
+				budgetId: "budget",
+				name: "Owner's Checking",
+				type: "checking",
+				attributedUserId: "owner",
+			})
+			.run();
+		for (const operator of ["is", "is_not"] as const) {
+			addRule({
+				name: `Attribution ${operator} owner`,
+				conditions: [
+					{ field: "memberAttribution", operator, userIds: ["owner"] },
+				],
+				actions: { addTagIds: [onlineTagId] },
+			});
+		}
+		const statuses = (accountId: string) =>
+			rules
+				.xray("budget", {
+					source: "sandbox",
+					transaction: sandbox({ accountId }),
+				})
+				.steps.map((step) => step.status);
+
+		expect(statuses("attributed")).toEqual(["matched", "condition_not_met"]);
+		expect(statuses("checking")).toEqual(["condition_not_met", "matched"]);
+	});
+
 	it("shows a disabled rule as Disabled and runs the rest", () => {
 		const [marketplace] = addAmazonRules();
 		rules.update("budget", marketplace.id, { enabled: false }, "owner");

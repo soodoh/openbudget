@@ -2,18 +2,28 @@ import type { QueryClient } from "@tanstack/react-query";
 import type { FreshStartReviewStepId } from "./budget";
 import type { Month } from "./common";
 import type { TransactionListFilter } from "./ledger";
+import type { ReportDrillDownTargetInput } from "./report-drill-down";
+import type { ReportFilters } from "./report-filters";
+import type { ReportGroupingMode } from "./report-grouping";
+import type { ReportPeriod } from "./report-period";
 
 const budgetGrids = (budgetId: string) => ["budget-grid", budgetId] as const;
+const forecast = (budgetId: string) => ["forecast", budgetId] as const;
 const transactions = (budgetId: string) => ["transactions", budgetId] as const;
 const reports = (budgetId: string) => ["reports", budgetId] as const;
 const recurring = (budgetId: string) => ["recurring", budgetId] as const;
+const dashboards = (budgetId: string) => ["dashboard", budgetId] as const;
 const transactionRules = (budgetId: string) =>
 	["transaction-rules", budgetId] as const;
+const goals = (budgetId: string) => ["goals", budgetId] as const;
+const investments = (budgetId: string) => ["investments", budgetId] as const;
 
 export const queryKeys = {
 	budgets: () => ["budgets"] as const,
 	/** The signed-in user's Personal Access Tokens (Account Settings). */
 	personalAccessTokens: () => ["personal-access-tokens"] as const,
+	/** The signed-in member's own Member Avatar settings. */
+	myAvatar: () => ["my-avatar"] as const,
 	/** Read-before-confirm data for one Fresh Start review step. */
 	freshStartReview: (
 		budgetId: string,
@@ -26,17 +36,37 @@ export const queryKeys = {
 	budgetGrids,
 	budgetGrid: (budgetId: string, month: Month) =>
 		[...budgetGrids(budgetId), month] as const,
+	forecast,
+	forecastMonth: (budgetId: string, month: Month) =>
+		[...forecast(budgetId), "month", month] as const,
+	forecastCalendar: (budgetId: string, year: number) =>
+		[...forecast(budgetId), "calendar", year] as const,
+	forecastStructure: (budgetId: string, month?: Month) =>
+		month === undefined
+			? ([...forecast(budgetId), "structure"] as const)
+			: ([...forecast(budgetId), "structure", month] as const),
 	recentMoves: (budgetId: string, categoryId?: string) =>
 		categoryId === undefined
 			? (["recent-moves", budgetId] as const)
 			: (["recent-moves", budgetId, categoryId] as const),
 	accounts: (budgetId: string) => ["accounts", budgetId] as const,
+	investments,
+	investmentPortfolio: (budgetId: string) =>
+		[...investments(budgetId), "portfolio"] as const,
+	investmentAccount: (budgetId: string, accountId: string) =>
+		[...investments(budgetId), "account", accountId] as const,
+	investmentTransactions: (budgetId: string, accountId: string) =>
+		[...investments(budgetId), "transactions", accountId] as const,
+	marketData: (budgetId: string) => ["market-data", budgetId] as const,
 	bankSync: (budgetId: string) => ["bank-sync", budgetId] as const,
 	/** Nested under `bankSync` so a sync refreshes the Pending section too. */
 	pendingTransactions: (budgetId: string) =>
 		["bank-sync", budgetId, "pending"] as const,
 	starredAccounts: (userId: string, budgetId: string) =>
 		["starred-accounts", userId, budgetId] as const,
+	dashboards,
+	dashboard: (userId: string, budgetId: string) =>
+		[...dashboards(budgetId), userId] as const,
 	dashboardPreferences: (userId: string, budgetId: string) =>
 		["dashboard-preferences", userId, budgetId] as const,
 	accountSnapshots: (budgetId: string, accountId?: string) =>
@@ -55,6 +85,7 @@ export const queryKeys = {
 	transactionList: (budgetId: string, filter: TransactionListFilter = {}) =>
 		[...transactions(budgetId), filter] as const,
 	targets: (budgetId: string) => ["targets", budgetId] as const,
+	goals,
 	focusedViews: (budgetId: string) => ["focused-views", budgetId] as const,
 	scheduledTransactions: (budgetId: string) =>
 		["scheduled-transactions", budgetId] as const,
@@ -81,13 +112,53 @@ export const queryKeys = {
 		[...recurring(budgetId), "history", scheduleId] as const,
 	importMappings: (budgetId: string) => ["import-mappings", budgetId] as const,
 	reports,
-	spendingBreakdown: (budgetId: string, startMonth: Month, endMonth: Month) =>
-		[...reports(budgetId), "spending-breakdown", startMonth, endMonth] as const,
-	incomeExpense: (budgetId: string, startMonth: Month, endMonth: Month) =>
-		[...reports(budgetId), "income-expense", startMonth, endMonth] as const,
-	netWorth: (budgetId: string, startMonth: Month, endMonth: Month) =>
-		[...reports(budgetId), "net-worth", startMonth, endMonth] as const,
+	spendingBreakdown: (
+		budgetId: string,
+		period: ReportPeriod,
+		filters: ReportFilters,
+	) => [...reports(budgetId), "spending-breakdown", period, filters] as const,
+	spendingTrends: (
+		budgetId: string,
+		period: ReportPeriod,
+		filters: ReportFilters,
+	) => [...reports(budgetId), "spending-trends", period, filters] as const,
+	/** `grouping` comes last, so the keys of one report differ only there. */
+	incomeExpense: (
+		budgetId: string,
+		period: ReportPeriod,
+		filters: ReportFilters,
+		grouping: ReportGroupingMode,
+	) =>
+		[
+			...reports(budgetId),
+			"income-expense",
+			period,
+			filters,
+			grouping,
+		] as const,
+	netWorth: (budgetId: string, period: ReportPeriod, filters: ReportFilters) =>
+		[...reports(budgetId), "net-worth", period, filters] as const,
+	/** `search` comes last, so the keys of one figure differ only there. */
+	reportDrillDown: (
+		budgetId: string,
+		period: ReportPeriod,
+		filters: ReportFilters,
+		target: ReportDrillDownTargetInput,
+		search: string,
+	) =>
+		[
+			...reports(budgetId),
+			"drill-down",
+			period,
+			filters,
+			target,
+			search,
+		] as const,
 	members: (budgetId: string) => ["budget-members", budgetId] as const,
+	/** Nested under `transactions` so every ledger write refreshes the badge. */
+	reviewQueueSummary: (budgetId: string) =>
+		[...transactions(budgetId), "review-queue-summary"] as const,
+	invites: (budgetId: string) => ["budget-invites", budgetId] as const,
 	transactionRules,
 	/** Nested under `transactionRules` so rule writes refresh the counts too. */
 	transactionRuleMatches: (budgetId: string) =>
@@ -113,12 +184,16 @@ export async function invalidateBudgetFinancialQueries(
 ): Promise<void> {
 	const keys = [
 		queryKeys.budgetGrids(budgetId),
+		queryKeys.forecast(budgetId),
+		queryKeys.dashboards(budgetId),
 		queryKeys.accounts(budgetId),
+		queryKeys.investments(budgetId),
 		queryKeys.accountSnapshots(budgetId),
 		queryKeys.payees(budgetId),
 		queryKeys.tags(budgetId),
 		queryKeys.transactions(budgetId),
 		queryKeys.targets(budgetId),
+		queryKeys.goals(budgetId),
 		queryKeys.scheduledTransactions(budgetId),
 		queryKeys.recurring(budgetId),
 		queryKeys.reports(budgetId),

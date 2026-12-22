@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
 import {
 	REVIEW_STATUS_LABELS,
+	RULE_TRACE_STATUS_LABELS,
 	TRANSACTION_HIDDEN_BADGE_LABELS,
 	UNCATEGORIZED_TRANSACTION_LABELS,
 } from "@/lib/contracts/common";
@@ -14,7 +15,11 @@ import type {
 	TransferCounterpartPlan,
 } from "@/lib/contracts/transaction-rules";
 import { formatCurrency } from "@/lib/currency";
-import type { RuleNames } from "@/lib/transaction-rule-summary";
+import {
+	canShowRuleGoalLink,
+	type RuleNames,
+	snapshotGoalLinkLabel,
+} from "@/lib/transaction-rule-summary";
 import { cn } from "@/lib/utils";
 
 export function classificationLabel(
@@ -96,6 +101,14 @@ function AutoSplitPreviewLines({
 							<span className="min-w-0 truncate">
 								{names.categories.get(line.categoryId) ?? "Unknown Category"}
 							</span>
+							{line.attributedUserId !== undefined && (
+								<span className="rounded-full border px-1.5 py-0.5 text-[10px] text-muted-foreground">
+									{line.attributedUserId === null
+										? "Shared"
+										: (names.members.get(line.attributedUserId) ??
+											"Unknown member")}
+								</span>
+							)}
 							<span className="ml-auto font-mono tabular-nums">
 								{formatCurrency(line.amount, names.currency)}
 							</span>
@@ -130,6 +143,9 @@ export function RulePreviewCard({
 	const addedTags = after.tagIds.filter((id) => !before.tagIds.includes(id));
 	const tagName = (id: string) => names.tags.get(id) ?? "Unknown Tag";
 	const title = row.originalStatement ?? before.payeeName ?? "Transaction";
+	const showGoalLink = canShowRuleGoalLink(names);
+	const goalBefore = snapshotGoalLinkLabel(before, names);
+	const goalAfter = snapshotGoalLinkLabel(after, names);
 	return (
 		<article
 			aria-label={title}
@@ -188,6 +204,9 @@ export function RulePreviewCard({
 						</dd>
 					</div>
 				)}
+				{showGoalLink && goalBefore !== goalAfter && (
+					<Diff label="Goal" before={goalBefore} after={goalAfter} />
+				)}
 				{after.tagIds.length > 0 && (
 					<div className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-2">
 						<dt className="text-muted-foreground">Tags</dt>
@@ -230,6 +249,24 @@ export function RulePreviewCard({
 						}
 					/>
 				)}
+				{(before.attributedUserId ?? null) !==
+					(after.attributedUserId ?? null) && (
+					<Diff
+						label="Member Attribution"
+						before={
+							before.attributedUserId
+								? (names.members.get(before.attributedUserId) ??
+									"Unknown member")
+								: "Shared"
+						}
+						after={
+							after.attributedUserId
+								? (names.members.get(after.attributedUserId) ??
+									"Unknown member")
+								: "Shared"
+						}
+					/>
+				)}
 				{(before.reviewStatus !== after.reviewStatus ||
 					before.reviewerId !== after.reviewerId) && (
 					<Diff
@@ -259,6 +296,9 @@ export function RulePreviewCard({
 					>
 						#{rule.order}
 						{rule.stopped ? " ⛔ STOP" : ""}
+						{showGoalLink && rule.guards?.includes("goal_link")
+							? ` · ${RULE_TRACE_STATUS_LABELS.goal_link_skipped}`
+							: ""}
 					</li>
 				))}
 			</ul>

@@ -3,6 +3,8 @@ import {
 	AUTO_SPLIT_MODES,
 	ENTRY_KINDS,
 	type EntryKind,
+	GOAL_LINK_KINDS,
+	type GoalLinkKind,
 	type ReviewStatus,
 	RULE_AMOUNT_COMPARISONS,
 	RULE_AMOUNT_DIRECTIONS,
@@ -15,8 +17,10 @@ import {
 	RULE_TAG_OPERATORS,
 	RULE_TEXT_OPERATORS,
 	type RuleFallbackSkipReason,
+	type RuleGuard,
 	type RuleTraceStatus,
 } from "./common";
+import type { GoalLinkFields } from "./goals";
 
 export const TRANSACTION_RULE_NAME_MAX_LENGTH = 100;
 export const RULE_TEXT_MAX_LENGTH = 200;
@@ -107,7 +111,7 @@ function buildRuleConditionSchema(idList: typeof ids | typeof storedIds) {
 			operator: z.enum(RULE_TAG_OPERATORS),
 			tagIds: idList,
 		}),
-		// Schema hook for Member attribution (v0.6); the rules API rejects it.
+		// `userIds` are members of the Budget; the row's Member Attribution is one of them.
 		z.object({
 			field: z.literal("memberAttribution"),
 			enabled,
@@ -136,6 +140,8 @@ function buildAutoSplitLineSchema(categoryIdSchema: z.ZodString) {
 		payeeId: id.nullable().default(null),
 		memo: z.string().trim().max(RULE_TEXT_MAX_LENGTH).nullable().default(null),
 		tagIds: z.array(id).default([]),
+		/** `null` sets the split line to Shared; omitted inherits the row's Member Attribution. */
+		attributedUserId: id.nullable().optional(),
 		share: z.discriminatedUnion("type", [
 			z.object({ type: z.literal("fixed"), amount: magnitude }),
 			z.object({
@@ -222,15 +228,22 @@ function buildRuleActionsSchema(
 					z.object({ status: z.literal("reviewed") }),
 				])
 				.optional(),
-			// Schema hooks: Forecast goal link (v0.5) and Member attribution (v0.6).
-			// The rules API rejects them until those specs land.
+			/** Link to Goal (Forecast Mode only): the Goal and how to link to it. */
 			linkGoalId: id.optional(),
+			goalLinkKind: z.enum(GOAL_LINK_KINDS).optional(),
+			/** `userId: null` sets Member Attribution to Shared. */
 			setMemberAttribution: z.object({ userId: id.nullable() }).optional(),
 		})
 		.refine(
 			(actions) =>
 				actions.setPayeeId === undefined || actions.setPayeeName === undefined,
 			{ message: "Set the Payee by ID or by name, not both" },
+		)
+		.refine(
+			(actions) =>
+				(actions.linkGoalId === undefined) ===
+				(actions.goalLinkKind === undefined),
+			{ message: "Provide linkGoalId and goalLinkKind together" },
 		);
 }
 
@@ -285,24 +298,6 @@ export function ruleRequiresRepair(rule: {
 	return (
 		(!rule.enabled && rule.hasWarning) || hasUnresolvedRuleReferences(rule)
 	);
-}
-
-/**
- * The first action or criterion whose behavior hasn't shipped yet, by name, or
- * null. The rules API and Migration Import both refuse such a rule. Each later
- * ticket removes its entry when the engine learns to apply it.
- */
-export function unavailableRuleFeature(
-	conditions: readonly RuleCondition[],
-	actions: RuleActions,
-): string | null {
-	if (actions.linkGoalId !== undefined) return "Link to Goal";
-	if (
-		actions.setMemberAttribution !== undefined ||
-		conditions.some((c) => c.field === "memberAttribution")
-	)
-		return "Member attribution";
-	return null;
 }
 
 /** What the cascade needs from a stored Transaction Rule. */
@@ -424,8 +419,11 @@ export type PreviewTransactionRuleInput = z.input<
 	typeof previewTransactionRuleInput
 >;
 
-/** The parts of a row a preview card shows, before or after the cascade. */
-export interface RulePreviewSnapshot {
+/**
+ * The parts of a row a preview card shows, before or after the cascade. A row
+ * an Auto-Split rule split holds its Goal links on `splitLines`.
+ */
+export interface RulePreviewSnapshot extends GoalLinkFields {
 	accountId: string;
 	amount: number;
 	payeeName: string | null;
@@ -437,16 +435,20 @@ export interface RulePreviewSnapshot {
 	isHidden: boolean;
 	reviewStatus: ReviewStatus;
 	reviewerId: string | null;
+	/** Member Attribution: a member's user ID, or null for Shared. */
+	attributedUserId?: string | null;
 	/** Only on an After snapshot whose row an Auto-Split rule split. */
 	splitLines?: RulePreviewSplitLine[];
 }
 
 /** One line an Auto-Split rule would give the row. */
-export interface RulePreviewSplitLine {
+export interface RulePreviewSplitLine extends GoalLinkFields {
 	categoryId: string;
 	payeeName: string | null;
 	memo: string | null;
 	tagIds: string[];
+	/** Per-split Member Attribution override (`null` = Shared), omitted when inherited. */
+	attributedUserId?: string | null;
 	/** Signed like the row. */
 	amount: number;
 	/** Rounding leftover added to this line (shown as `+1¢`), else 0. */
@@ -464,6 +466,8 @@ export interface RulePreviewFiredRule {
 	isDraft: boolean;
 	/** Whether its stop gate ended the cascade. */
 	stopped: boolean;
+	/** What the rule left alone on this row; absent when it left nothing. */
+	guards?: RuleGuard[];
 }
 
 /**
@@ -553,6 +557,11 @@ export interface RuleApplySplitState {
 	transferTransactionId: string | null;
 	amount: number;
 	memo: string | null;
+	/** Absent in snapshots saved before Member Attribution. */
+	attributedUserId?: string | null;
+	/** Present only on a line linked to a Goal. */
+	goalId?: string;
+	goalLinkKind?: GoalLinkKind;
 	tagIds: string[];
 }
 
@@ -571,6 +580,11 @@ export interface RuleApplyRowState {
 	reviewStatus: ReviewStatus;
 	reviewerId: string | null;
 	reviewNote: string | null;
+	/** Absent in snapshots saved before Member Attribution. */
+	attributedUserId?: string | null;
+	/** Present only on a row linked to a Goal. */
+	goalId?: string;
+	goalLinkKind?: GoalLinkKind;
 	isHidden: boolean;
 	tagIds: string[];
 	splits: RuleApplySplitState[];
@@ -634,7 +648,7 @@ export interface TransactionXRayStep {
 	haltedByRuleName: string | null;
 	haltedByOrder: number | null;
 	/** Safety guards a matched rule hit, e.g. an already-split row. */
-	guards: ("already_split" | "transfer_category")[];
+	guards: RuleGuard[];
 	/** On `condition_not_met` steps: 1-based position of the failing condition. */
 	failedCondition: number | null;
 }

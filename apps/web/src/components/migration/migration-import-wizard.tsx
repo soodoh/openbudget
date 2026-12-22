@@ -23,6 +23,7 @@ import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
 	ACCOUNT_TYPE_LABELS,
+	BUDGET_MODE_LABELS,
 	CATEGORY_GROUP_KIND_LABELS,
 	TAG_COLOR_LABELS,
 } from "@/lib/contracts/common";
@@ -31,8 +32,11 @@ import {
 	MIGRATION_SOURCES,
 	type MigrationNamedFile,
 	type MigrationPreview,
+	type MigrationPreviewAccount,
 	type MigrationPreviewCounts,
 	type MigrationSourceId,
+	YNAB_IMPORT_TARGET_MODES,
+	type YnabImportOptions,
 	type YnabPlanSummary,
 } from "@/lib/contracts/migration";
 import { formatSafeCurrency } from "@/lib/currency";
@@ -47,6 +51,7 @@ const COUNT_LABELS: Array<[keyof MigrationPreviewCounts, string]> = [
 	["accounts", "Accounts"],
 	["budgetAccounts", "Budget Accounts"],
 	["trackingAccounts", "Tracking Accounts"],
+	["investmentAccounts", "Investment Accounts"],
 	["closedAccounts", "Closed accounts"],
 	["categoryGroups", "Category Groups"],
 	["categories", "Categories"],
@@ -58,6 +63,7 @@ const COUNT_LABELS: Array<[keyof MigrationPreviewCounts, string]> = [
 	["assignedMonths", "Months with Assigned"],
 	["targets", "Targets"],
 	["targetSnoozes", "Target Snoozes"],
+	["investmentHoldings", "Investment Holdings"],
 	["scheduledTransactions", "Scheduled Transactions"],
 	["balanceSnapshots", "Account Balance Snapshots"],
 	["transactionRules", "Transaction Rules"],
@@ -66,6 +72,20 @@ const COUNT_LABELS: Array<[keyof MigrationPreviewCounts, string]> = [
 ];
 
 type YnabImportMethod = "api" | "zip";
+
+/** The YNAB Preview overrides the wizard always sends, defaults spelled out. */
+type YnabOverrides = Required<YnabImportOptions>;
+
+const DEFAULT_YNAB_OVERRIDES: YnabOverrides = {
+	lineOfCreditAsCreditCard: [],
+	targetMode: "zero_based",
+	seedForecastPlanned: false,
+};
+
+const LINE_OF_CREDIT_CHOICES = {
+	tracking: "Tracking Account (Other Liability)",
+	credit_card: "Credit Card (Budget Account)",
+} as const;
 
 function arrayBufferToBase64(buffer: ArrayBuffer): string {
 	const bytes = new Uint8Array(buffer);
@@ -113,6 +133,11 @@ export function MigrationImportWizard({
 	const [ynabToken, setYnabToken] = useState("");
 	const [ynabPlans, setYnabPlans] = useState<YnabPlanSummary[] | null>(null);
 	const [selectedYnabPlanId, setSelectedYnabPlanId] = useState("");
+	const [ynabOverrides, setYnabOverrides] = useState<YnabOverrides>(
+		DEFAULT_YNAB_OVERRIDES,
+	);
+	/** The last preview, kept on screen while an override re-stages it. */
+	const [heldPreview, setHeldPreview] = useState<MigrationPreview | null>(null);
 	const [name, setName] = useState("");
 
 	const listYnabPlans = useListYnabPlans();
@@ -144,6 +169,8 @@ export function MigrationImportWizard({
 		setYnabToken("");
 		setYnabPlans(null);
 		setSelectedYnabPlanId("");
+		setYnabOverrides(DEFAULT_YNAB_OVERRIDES);
+		setHeldPreview(null);
 		setName("");
 		listYnabPlans.reset();
 		preview.reset();
@@ -181,9 +208,15 @@ export function MigrationImportWizard({
 		if (!file) return;
 		const zipBase64 = arrayBufferToBase64(await file.arrayBuffer());
 		setYnabZipUpload({ fileName: file.name, zipBase64 });
+		setYnabOverrides(DEFAULT_YNAB_OVERRIDES);
+		setHeldPreview(null);
 		commit.reset();
 		preview.mutate(
-			{ source: "ynab", ynabZip: { fileName: file.name, zipBase64 } },
+			{
+				source: "ynab",
+				ynabZip: { fileName: file.name, zipBase64 },
+				ynabOptions: DEFAULT_YNAB_OVERRIDES,
+			},
 			{ onSuccess: (result) => setName(result.budget?.name ?? "") },
 		);
 	}
@@ -249,13 +282,47 @@ export function MigrationImportWizard({
 	function previewYnabPlan() {
 		const token = ynabToken.trim();
 		if (!token || !selectedYnabPlanId) return;
+		setYnabOverrides(DEFAULT_YNAB_OVERRIDES);
+		setHeldPreview(null);
 		commit.reset();
 		preview.mutate(
 			{
 				source: "ynab",
 				ynabApi: { accessToken: token, planId: selectedYnabPlanId },
+				ynabOptions: DEFAULT_YNAB_OVERRIDES,
 			},
 			{ onSuccess: (result) => setName(result.budget?.name ?? "") },
+		);
+	}
+
+	/** The YNAB source the current preview was staged from, or null. */
+	function ynabSourceInput() {
+		if (ynabMethod === "zip") {
+			if (!ynabZipUpload) return null;
+			return {
+				ynabZip: {
+					fileName: ynabZipUpload.fileName,
+					zipBase64: ynabZipUpload.zipBase64,
+				},
+			};
+		}
+		const token = ynabToken.trim();
+		if (!token || !selectedYnabPlanId) return null;
+		return {
+			ynabApi: { accessToken: token, planId: selectedYnabPlanId },
+		};
+	}
+
+	/** Applies a Preview override and re-stages the YNAB preview with it. */
+	function changeYnabOverrides(next: YnabOverrides) {
+		const sourceInput = ynabSourceInput();
+		if (!sourceInput) return;
+		setYnabOverrides(next);
+		setHeldPreview(preview.data ?? heldPreview);
+		commit.reset();
+		preview.mutate(
+			{ source: "ynab", ...sourceInput, ynabOptions: next },
+			{ onSuccess: () => setHeldPreview(null) },
 		);
 	}
 
@@ -300,33 +367,13 @@ export function MigrationImportWizard({
 		}
 
 		if (source === "ynab") {
-			if (ynabMethod === "zip") {
-				if (!ynabZipUpload) return;
-				commit.mutate(
-					{
-						source: "ynab",
-						ynabZip: {
-							fileName: ynabZipUpload.fileName,
-							zipBase64: ynabZipUpload.zipBase64,
-						},
-						name: trimmedName,
-					},
-					{
-						onSuccess: (created) => {
-							clearTransientState();
-							onCommitted(created.id);
-						},
-					},
-				);
-				return;
-			}
-
-			const token = ynabToken.trim();
-			if (!token || !selectedYnabPlanId) return;
+			const sourceInput = ynabSourceInput();
+			if (!sourceInput) return;
 			commit.mutate(
 				{
 					source: "ynab",
-					ynabApi: { accessToken: token, planId: selectedYnabPlanId },
+					...sourceInput,
+					ynabOptions: ynabOverrides,
 					name: trimmedName,
 				},
 				{
@@ -339,7 +386,7 @@ export function MigrationImportWizard({
 		}
 	}
 
-	const result = preview.data;
+	const result = preview.data ?? heldPreview ?? undefined;
 	const selectedYnabPlan = ynabPlans?.find(
 		(plan) => plan.id === selectedYnabPlanId,
 	);
@@ -404,6 +451,16 @@ export function MigrationImportWizard({
 				onBack={backFromPreview}
 				committing={commit.isPending}
 				commitError={commit.error?.message ?? null}
+				ynabOverrides={
+					source === "ynab"
+						? {
+								value: ynabOverrides,
+								onChange: changeYnabOverrides,
+								restaging: preview.isPending,
+								error: heldPreview ? (preview.error?.message ?? null) : null,
+							}
+						: null
+				}
 			/>
 		);
 	}
@@ -762,6 +819,122 @@ function FileUploadDropzone({
 	);
 }
 
+interface YnabOverridesControl {
+	value: YnabOverrides;
+	onChange: (next: YnabOverrides) => void;
+	/** True while a changed override re-stages the preview. */
+	restaging: boolean;
+	/** Why the last re-stage failed, if it did. */
+	error: string | null;
+}
+
+/**
+ * The YNAB target **Budget Mode** override: Zero-Based Mode (default) or
+ * Forecast Mode, which omits Zero-Based-only data and can seed **Planned**.
+ */
+function YnabBudgetModeOverride({
+	control,
+}: {
+	control: YnabOverridesControl;
+}) {
+	const { value, onChange, restaging } = control;
+	const forecast = value.targetMode === "forecast";
+	return (
+		<CardContent className="space-y-3">
+			<fieldset className="space-y-2" disabled={restaging}>
+				<legend className="mb-2 text-sm font-medium">Import as</legend>
+				<div className="flex flex-wrap gap-4 text-sm">
+					{YNAB_IMPORT_TARGET_MODES.map((mode) => (
+						<label key={mode} className="flex items-center gap-2">
+							<input
+								type="radio"
+								name="ynab-target-mode"
+								value={mode}
+								checked={value.targetMode === mode}
+								onChange={() =>
+									onChange({
+										...value,
+										targetMode: mode,
+										seedForecastPlanned:
+											mode === "forecast" ? value.seedForecastPlanned : false,
+									})
+								}
+							/>
+							{BUDGET_MODE_LABELS[mode]}
+						</label>
+					))}
+				</div>
+			</fieldset>
+			{forecast && (
+				<>
+					<Alert>
+						<AlertTriangle />
+						<AlertTitle>Omitted in Forecast Mode</AlertTitle>
+						<AlertDescription>
+							Forecast Mode has no Targets or Credit Card Payment Categories, so
+							YNAB Targets, Target Snoozes, Assigned history, and Credit Card
+							Payment Categories aren't imported. Credit card payments import as
+							plain transfers.
+						</AlertDescription>
+					</Alert>
+					<label className="flex items-center gap-2 text-sm">
+						<input
+							type="checkbox"
+							checked={value.seedForecastPlanned}
+							disabled={restaging}
+							onChange={(event) =>
+								onChange({
+									...value,
+									seedForecastPlanned: event.target.checked,
+								})
+							}
+						/>
+						Seed monthly Planned amounts from the latest month's Assigned
+					</label>
+				</>
+			)}
+		</CardContent>
+	);
+}
+
+/** A per-account toggle importing a `lineOfCredit` as a Credit Card Budget Account. */
+function LineOfCreditOverride({
+	account,
+	control,
+}: {
+	account: MigrationPreviewAccount;
+	control: YnabOverridesControl;
+}) {
+	const { value, onChange, restaging } = control;
+	const asCreditCard = value.lineOfCreditAsCreditCard.includes(account.ref);
+	return (
+		<select
+			aria-label={`Import ${account.name} as`}
+			className="mt-1 block h-8 rounded-md border border-input bg-background px-2 text-xs disabled:cursor-not-allowed disabled:opacity-60"
+			value={asCreditCard ? "credit_card" : "tracking"}
+			disabled={restaging}
+			onChange={(event) => {
+				const others = value.lineOfCreditAsCreditCard.filter(
+					(ref) => ref !== account.ref,
+				);
+				onChange({
+					...value,
+					lineOfCreditAsCreditCard:
+						event.target.value === "credit_card"
+							? [...others, account.ref]
+							: others,
+				});
+			}}
+		>
+			{Object.entries(LINE_OF_CREDIT_CHOICES).map(([choice, label]) => (
+				<option key={choice} value={choice}>
+					{label}
+				</option>
+			))}
+		</select>
+	);
+}
+
 function MigrationPreviewStep({
 	preview,
 	sourcePrefix,
@@ -773,6 +946,7 @@ function MigrationPreviewStep({
 	onBack,
 	committing,
 	commitError,
+	ynabOverrides,
 }: {
 	preview: MigrationPreview;
 	sourcePrefix: string;
@@ -784,6 +958,8 @@ function MigrationPreviewStep({
 	onBack: () => void;
 	committing: boolean;
 	commitError: string | null;
+	/** The YNAB Preview overrides; null for other sources. */
+	ynabOverrides: YnabOverridesControl | null;
 }) {
 	const currency = preview.budget?.currency ?? "USD";
 	const isYnab = preview.source === "ynab";
@@ -835,6 +1011,9 @@ function MigrationPreviewStep({
 							<CardTitle>Budget Mode</CardTitle>
 							<CardDescription>{preview.modeSummary}</CardDescription>
 						</CardHeader>
+						{ynabOverrides && (
+							<YnabBudgetModeOverride control={ynabOverrides} />
+						)}
 					</Card>
 				</>
 			)}
@@ -898,6 +1077,13 @@ function MigrationPreviewStep({
 							</thead>
 							<tbody>
 								{preview.accounts.map((account) => {
+									const typeOverride =
+										ynabOverrides && account.canOverrideAsCreditCard ? (
+											<LineOfCreditOverride
+												account={account}
+												control={ynabOverrides}
+											/>
+										) : null;
 									const targetLabel = ACCOUNT_TYPE_LABELS[account.type];
 									const sourceTypeLabel = account.sourceAccountType
 										? (MIGRATION_SOURCE_ACCOUNT_TYPE_LABELS[
@@ -923,6 +1109,7 @@ function MigrationPreviewStep({
 														({sourceTypeLabel})
 													</span>
 												)}
+												{typeOverride}
 											</td>
 											<td className="py-1 text-right tabular-nums">
 												{account.transactionCount}
@@ -1168,6 +1355,11 @@ function MigrationPreviewStep({
 					</CardContent>
 				</Card>
 			)}
+			{ynabOverrides?.error && (
+				<p role="alert" className="text-destructive">
+					{ynabOverrides.error}
+				</p>
+			)}
 			{commitError && (
 				<p role="alert" className="text-destructive">
 					{commitError}
@@ -1183,7 +1375,12 @@ function MigrationPreviewStep({
 				</Button>
 				<Button
 					type="submit"
-					disabled={!preview.canCommit || !name.trim() || committing}
+					disabled={
+						!preview.canCommit ||
+						!name.trim() ||
+						committing ||
+						Boolean(ynabOverrides?.restaging || ynabOverrides?.error)
+					}
 				>
 					{isExternalImport
 						? committing

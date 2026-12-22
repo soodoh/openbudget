@@ -22,6 +22,8 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
+          # The changeset check diffs the PR head against its base.
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Setup Bun
@@ -34,3 +36,11 @@ jobs:
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
         run: printf '%s\n' "$PR_TITLE" | bunx --bun commitlint
+
+      # A step of this job because the main ruleset already requires it.
+      - name: Require a changeset
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: bash scripts/require-changeset.sh "$PR_BASE" "$PR_HEAD"

@@ -5,6 +5,7 @@ import {
 	category,
 	categoryGroup,
 	financialAccount,
+	goal,
 	payee,
 	tag,
 	transactionRule,
@@ -15,24 +16,39 @@ import {
 	crossBoundaryTransferRequiresCategory,
 	type EntryKind,
 	foldPayeeName,
+	type GoalKind,
 	type Minor,
 	type ReviewStatus,
+	RULE_GUARD_STATUSES,
+	RULE_GUARDS,
 	type RuleFallbackSkipReason,
+	type RuleGuard,
 	type RuleTraceStatus,
 } from "@/lib/contracts/common";
+import {
+	type GoalLink,
+	type GoalLinkFields,
+	goalLinkAmountRefusal,
+	goalLinkGoalRefusal,
+	goalLinkOf,
+} from "@/lib/contracts/goals";
 import type {
 	RuleActions,
 	RuleClassification,
 	RuleCondition,
 	TransactionRuleDefinition,
 } from "@/lib/contracts/transaction-rules";
+import { carriedGoalLink, goalLinkColumns } from "@/lib/services/goal-links";
 import type { DbExecutor } from "@/lib/services/payee-service";
+import type { SplitLine } from "@/lib/services/split-lines";
 
 /**
  * A ledger row as Transaction Rules see it. The cascade reads and rewrites this
  * shape only, so the same evaluation serves imports, dry runs, and previews.
+ * `goalId` and `goalLinkKind` are the row's own link; the lines of a split row
+ * hold the links instead.
  */
-export interface RuleSubject {
+export interface RuleSubject extends GoalLinkFields {
 	accountId: string;
 	/** Signed minor units; negative is an outflow. */
 	amount: Minor;
@@ -47,6 +63,8 @@ export interface RuleSubject {
 	isHidden: boolean;
 	reviewStatus: ReviewStatus;
 	reviewerId: string | null;
+	/** Member Attribution: a member's user ID, or null for Shared. */
+	attributedUserId?: string | null;
 	entryKind: EntryKind;
 	/**
 	 * Set only when an Auto-Split rule split the row during this evaluation;
@@ -55,16 +73,31 @@ export interface RuleSubject {
 	splitLines?: RuleSplitLine[];
 }
 
-/** One line an Auto-Split rule gives a row. */
-export interface RuleSplitLine {
+/** One line an Auto-Split rule gives a row, with the row's Goal link. */
+export interface RuleSplitLine extends GoalLinkFields {
 	categoryId: string;
 	payee: { id: string; name: string } | null;
 	memo: string | null;
 	tagIds: string[];
+	/** Per-split Member Attribution override (`null` = Shared), omitted when inherited. */
+	attributedUserId?: string | null;
 	/** Signed like the row. */
 	amount: Minor;
 	/** Rounding leftover added to this line (the preview's `+1¢`), else 0. */
 	residual: Minor;
+}
+
+/** The split line that writing `line` leaves on the row. */
+export function ruleSplitLineToWrite(line: RuleSplitLine): SplitLine {
+	return {
+		categoryId: line.categoryId,
+		payeeId: line.payee?.id ?? null,
+		amount: line.amount,
+		memo: line.memo,
+		attributedUserId: line.attributedUserId,
+		goalLink: goalLinkOf(line),
+		tagIds: line.tagIds,
+	};
 }
 
 interface CatalogPayee {
@@ -85,11 +118,15 @@ export interface RuleEngineCatalog {
 	tagIds: ReadonlySet<string>;
 	/** Owner and Editor members who can be a Reviewer. */
 	reviewerIds: ReadonlySet<string>;
+	/** Every member, who can hold Member Attribution whatever their role. */
+	memberIds: ReadonlySet<string>;
 	/**
 	 * Open accounts, for Convert to Transfer targets and transfer Category
 	 * rules. A transfer whose other account is missing has no Category.
 	 */
 	accountsById: ReadonlyMap<string, RuleCatalogAccount>;
+	/** Goals that take new links: archived ones are left out (Forecast Mode). */
+	goalsById: ReadonlyMap<string, RuleCatalogGoal>;
 	/**
 	 * Whether the Budget Account side of a transfer with a Tracking Account
 	 * needs a Category (Zero-Based Mode), as it does when saved by hand.
@@ -103,12 +140,19 @@ export interface RuleCatalogAccount {
 	onBudget: boolean;
 }
 
+export interface RuleCatalogGoal {
+	id: string;
+	kind: GoalKind;
+}
+
 export function createRuleEngineCatalog(input: {
 	payees: CatalogPayee[];
 	categoryIds: Iterable<string>;
 	tagIds: Iterable<string>;
 	reviewerIds: Iterable<string>;
+	memberIds?: Iterable<string>;
 	accounts?: Iterable<RuleCatalogAccount>;
+	goals?: Iterable<RuleCatalogGoal>;
 	transferCategoryRequired?: boolean;
 }): RuleEngineCatalog {
 	const catalog: RuleEngineCatalog = {
@@ -117,9 +161,11 @@ export function createRuleEngineCatalog(input: {
 		categoryIds: new Set(input.categoryIds),
 		tagIds: new Set(input.tagIds),
 		reviewerIds: new Set(input.reviewerIds),
+		memberIds: new Set(input.memberIds ?? input.reviewerIds),
 		accountsById: new Map(
 			[...(input.accounts ?? [])].map((account) => [account.id, account]),
 		),
+		goalsById: new Map([...(input.goals ?? [])].map((row) => [row.id, row])),
 		transferCategoryRequired: input.transferCategoryRequired ?? false,
 	};
 	for (const entry of input.payees) addCatalogPayee(catalog, entry);
@@ -160,18 +206,17 @@ export type RuleFieldChange =
 	| { field: "split"; before: null; after: RuleSplitLine[] }
 	| { field: "memo"; before: string | null; after: string | null }
 	| { field: "hidden"; before: boolean; after: boolean }
+	| { field: "goal"; before: GoalLink | null; after: GoalLink }
+	| {
+			field: "attribution";
+			before: string | null;
+			after: string | null;
+	  }
 	| {
 			field: "review";
 			before: { status: ReviewStatus; reviewerId: string | null };
 			after: { status: ReviewStatus; reviewerId: string | null };
 	  };
-
-/**
- * Why a matched rule left the row's classification alone: it was already
- * split, or it is a transfer leg that carries no Category (Budget↔Budget,
- * Tracking↔Tracking, or the Tracking side of a cross-boundary transfer).
- */
-export type RuleGuard = "already_split" | "transfer_category";
 
 export interface RuleTraceStep {
 	ruleId: string;
@@ -305,13 +350,12 @@ function runCascade(
 		);
 		ruleClassified ||= applied.classified;
 		matchedRuleIds.push(rule.id);
+		const guard = RULE_GUARDS.find((name) => applied.guards.includes(name));
 		const status: RuleTraceStatus = rule.stopProcessing
 			? "stopped_chain"
-			: applied.guards.includes("already_split")
-				? "already_split_guarded"
-				: applied.guards.includes("transfer_category")
-					? "transfer_category_skipped"
-					: "matched";
+			: guard
+				? RULE_GUARD_STATUSES[guard]
+				: "matched";
 		steps.push({
 			...step(rule, status),
 			guards: applied.guards,
@@ -321,6 +365,7 @@ function runCascade(
 	}
 
 	const fallback = applyPayeeFallback(current, ruleClassified, catalog);
+	moveGoalLinkToSplitLines(current);
 	return {
 		before,
 		after: current,
@@ -476,9 +521,13 @@ export function matchesCondition(
 			}
 			break;
 		}
-		case "memberAttribution":
-			// Schema hook until v0.6 wires Member attribution.
-			return false;
+		case "memberAttribution": {
+			if (condition.userIds.length === 0) return false;
+			const isListed =
+				row.attributedUserId != null &&
+				condition.userIds.includes(row.attributedUserId);
+			return condition.operator === "is" ? isListed : !isListed;
+		}
 	}
 	return false;
 }
@@ -584,6 +633,21 @@ function applyRuleActions(
 		}
 	}
 
+	const link = ruleGoalLink(actions);
+	if (link) {
+		const guard = goalLinkGuard(row, link, catalog);
+		const before = goalLinkOf(row);
+		if (guard) {
+			if (!guards.includes(guard)) guards.push(guard);
+		} else if (
+			before?.goalId !== link.goalId ||
+			before.goalLinkKind !== link.goalLinkKind
+		) {
+			changes.push({ field: "goal", before, after: link });
+			Object.assign(row, link);
+		}
+	}
+
 	if (actions.setHidden !== undefined && actions.setHidden !== row.isHidden) {
 		changes.push({
 			field: "hidden",
@@ -591,6 +655,20 @@ function applyRuleActions(
 			after: actions.setHidden,
 		});
 		row.isHidden = actions.setHidden;
+	}
+
+	if (actions.setMemberAttribution) {
+		const target = actions.setMemberAttribution.userId;
+		// A member who left the Budget is skipped, like any missing reference.
+		const valid = target === null || catalog.memberIds.has(target);
+		if (valid && (row.attributedUserId ?? null) !== target) {
+			changes.push({
+				field: "attribution",
+				before: row.attributedUserId ?? null,
+				after: target,
+			});
+			row.attributedUserId = target;
+		}
 	}
 
 	if (actions.setReviewStatus) {
@@ -615,6 +693,46 @@ function applyRuleActions(
 	return { changes, guards, classified };
 }
 
+/** The Goal link a rule's Link to Goal action gives rows, or null. */
+export function ruleGoalLink(actions: RuleActions): GoalLink | null {
+	return goalLinkOf({
+		goalId: actions.linkGoalId,
+		goalLinkKind: actions.goalLinkKind,
+	});
+}
+
+/**
+ * Why the row can't take a rule's Goal link, or null when it can. A row that
+ * was split before the cascade keeps its lines as they are, links included.
+ */
+function goalLinkGuard(
+	row: RuleSubject,
+	link: GoalLink,
+	catalog: RuleEngineCatalog,
+): RuleGuard | null {
+	if (row.isSplit && !row.splitLines) return "already_split";
+	const target = catalog.goalsById.get(link.goalId);
+	return target &&
+		goalLinkGoalRefusal(link.goalLinkKind, target.kind) === null &&
+		goalLinkAmountRefusal(link.goalLinkKind, row.amount) === null
+		? null
+		: "goal_link";
+}
+
+/**
+ * A split transaction can't hold a Goal link itself, so once the cascade
+ * settles, a row it split hands its link to the lines that can take it.
+ */
+function moveGoalLinkToSplitLines(row: RuleSubject): void {
+	const link = goalLinkOf(row);
+	if (!link || !row.splitLines) return;
+	row.splitLines = row.splitLines.map((line) => ({
+		...line,
+		...goalLinkColumns(carriedGoalLink(link, line.amount)),
+	}));
+	Object.assign(row, goalLinkColumns(null));
+}
+
 /**
  * The lines an Auto-Split gives `row`, or null when it can't split it: a
  * transfer, a line Category missing from the Budget, or an amount the lines
@@ -636,11 +754,20 @@ function autoSplitLines(
 		const linePayee = line.payeeId
 			? catalog.payeesById.get(line.payeeId)
 			: undefined;
+		const lineAttribution =
+			line.attributedUserId === null ||
+			(typeof line.attributedUserId === "string" &&
+				catalog.memberIds.has(line.attributedUserId))
+				? line.attributedUserId
+				: undefined;
 		return {
 			categoryId: line.categoryId,
 			payee: linePayee ? { id: linePayee.id, name: linePayee.name } : null,
 			memo: line.memo,
 			tagIds: line.tagIds.filter((tagId) => catalog.tagIds.has(tagId)),
+			...(lineAttribution !== undefined && {
+				attributedUserId: lineAttribution,
+			}),
 			amount: allocation.amounts[index],
 			residual: index === allocation.residualIndex ? allocation.residual : 0,
 		};
@@ -777,6 +904,11 @@ export function loadBudgetRuleSet(
 		.from(budget)
 		.where(eq(budget.id, budgetId))
 		.get()?.mode;
+	const members = db
+		.select({ userId: budgetMember.userId, role: budgetMember.role })
+		.from(budgetMember)
+		.where(eq(budgetMember.budgetId, budgetId))
+		.all();
 	const catalog = createRuleEngineCatalog({
 		transferCategoryRequired:
 			mode !== undefined && crossBoundaryTransferRequiresCategory(mode),
@@ -803,13 +935,10 @@ export function loadBudgetRuleSet(
 			.where(eq(tag.budgetId, budgetId))
 			.all()
 			.map((row) => row.id),
-		reviewerIds: db
-			.select({ userId: budgetMember.userId, role: budgetMember.role })
-			.from(budgetMember)
-			.where(eq(budgetMember.budgetId, budgetId))
-			.all()
+		reviewerIds: members
 			.filter((row) => row.role !== "viewer")
 			.map((row) => row.userId),
+		memberIds: members.map((row) => row.userId),
 		accounts: db
 			.select({ id: financialAccount.id, onBudget: financialAccount.onBudget })
 			.from(financialAccount)
@@ -819,6 +948,11 @@ export function loadBudgetRuleSet(
 					eq(financialAccount.closed, false),
 				),
 			)
+			.all(),
+		goals: db
+			.select({ id: goal.id, kind: goal.kind })
+			.from(goal)
+			.where(and(eq(goal.budgetId, budgetId), eq(goal.isArchived, false)))
 			.all(),
 	});
 	return {

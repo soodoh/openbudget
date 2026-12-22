@@ -1,17 +1,26 @@
 import {
 	type BudgetMode,
+	goalModeRefusal,
+	NO_GOAL_LABEL,
 	RULE_AMOUNT_DIRECTION_LABELS,
 	RULE_MEMO_MODE_LABELS,
 	RULE_OPERATOR_LABELS,
 	RULE_UNSET_CATEGORY_LABEL,
 	RULE_UNSET_REFERENCE_LABEL,
+	SHARED_ATTRIBUTION_FILTER,
 	TRANSACTION_HIDE_ACTION_LABELS,
 	TRANSACTION_UNHIDE_ACTION_LABELS,
 	type TransactionRuleFilter,
 } from "@/lib/contracts/common";
+import {
+	goalLinkLabel,
+	goalLinkOf,
+	type LinkableGoal,
+} from "@/lib/contracts/goals";
 import type {
 	RuleActions,
 	RuleCondition,
+	RulePreviewSnapshot,
 	TransactionRuleDto,
 } from "@/lib/contracts/transaction-rules";
 import { formatCurrency } from "@/lib/currency";
@@ -22,9 +31,45 @@ export interface RuleNames {
 	accounts: ReadonlyMap<string, string>;
 	categories: ReadonlyMap<string, string>;
 	tags: ReadonlyMap<string, string>;
+	/** Every member: any of them can hold Member Attribution. */
 	members: ReadonlyMap<string, string>;
+	/** Owner and Editor members, who can be a Reviewer; `members` when absent. */
+	reviewers?: ReadonlyMap<string, string>;
+	/** Whether Member Attribution controls show (shared Budget or `showAttributionOnSolo`). */
+	showAttribution?: boolean;
+	/** Every Goal, archived ones included; only a Forecast Mode Budget has any. */
+	goals?: readonly LinkableGoal[];
 	currency: string;
 	mode: BudgetMode;
+}
+
+/** Whether Member Attribution rule controls should be offered for `names`. */
+export function canShowRuleAttribution(names: RuleNames): boolean {
+	return names.showAttribution ?? names.members.size > 1;
+}
+
+/** Whether Link to Goal shows: account-backed Goals are Forecast Mode only. */
+export function canShowRuleGoalLink(names: RuleNames): boolean {
+	return goalModeRefusal(names.mode) === null;
+}
+
+/**
+ * The Goal link a preview or X-Ray snapshot has, e.g. `Spend from Goal: Japan
+ * Trip`. An Auto-Split gives all its lines the row's link, so the first linked
+ * line speaks for them. A row split before the cascade comes without its lines,
+ * so the label points to them without saying whether any has a link.
+ */
+export function snapshotGoalLinkLabel(
+	snapshot: RulePreviewSnapshot,
+	names: RuleNames,
+): string {
+	if (snapshot.isSplit && !snapshot.splitLines) {
+		return "See split lines";
+	}
+	const link = [snapshot, ...(snapshot.splitLines ?? [])]
+		.map(goalLinkOf)
+		.find((found) => found !== null);
+	return link ? goalLinkLabel(link, names.goals ?? []) : NO_GOAL_LABEL;
 }
 
 function namesOf(
@@ -111,24 +156,38 @@ export function describeRuleActions(
 		case "autoSplit":
 			parts.push(
 				`Auto-Split (${classification.lines
-					.map(
-						(line) =>
-							`${
-								line.share.type === "percent"
-									? `${line.share.basisPoints / 100}%`
-									: formatCurrency(line.share.amount, names.currency)
-							} ${
-								line.categoryId === ""
-									? RULE_UNSET_CATEGORY_LABEL
-									: (names.categories.get(line.categoryId) ??
-										"Unknown Category")
-							}`,
-					)
+					.map((line) => {
+						const share =
+							line.share.type === "percent"
+								? `${line.share.basisPoints / 100}%`
+								: formatCurrency(line.share.amount, names.currency);
+						const categoryName =
+							line.categoryId === ""
+								? RULE_UNSET_CATEGORY_LABEL
+								: (names.categories.get(line.categoryId) ?? "Unknown Category");
+						const attribution =
+							line.attributedUserId === undefined
+								? ""
+								: ` [${
+										line.attributedUserId === null
+											? "Shared"
+											: (names.members.get(line.attributedUserId) ??
+												"Unknown member")
+									}]`;
+						return `${share} ${categoryName}${attribution}`;
+					})
 					.join(" / ")})`,
 			);
 			break;
 		case "unchanged":
 			break;
+	}
+	const goalLink = goalLinkOf({
+		goalId: actions.linkGoalId,
+		goalLinkKind: actions.goalLinkKind,
+	});
+	if (goalLink && canShowRuleGoalLink(names)) {
+		parts.push(`Link to Goal → ${goalLinkLabel(goalLink, names.goals ?? [])}`);
 	}
 	if (actions.addTagIds.length > 0) {
 		parts.push(`+Tag ${namesOf(actions.addTagIds, names.tags, "Unknown Tag")}`);
@@ -148,6 +207,16 @@ export function describeRuleActions(
 			(actions.setHidden
 				? TRANSACTION_HIDE_ACTION_LABELS
 				: TRANSACTION_UNHIDE_ACTION_LABELS)[names.mode],
+		);
+	}
+	if (actions.setMemberAttribution) {
+		const { userId } = actions.setMemberAttribution;
+		parts.push(
+			`Member Attribution → ${
+				userId === null
+					? "Shared"
+					: (names.members.get(userId) ?? "Unknown member")
+			}`,
 		);
 	}
 	if (actions.setReviewStatus?.status === "reviewed") {
@@ -182,4 +251,38 @@ export function ruleMatchesFilter(
 		case "needs_attention":
 			return rule.hasWarning;
 	}
+}
+
+/**
+ * Whether a rule names the Member Attribution `filter` picks: a criterion
+ * listing the member, Set Member Attribution, or an Auto-Split line's
+ * attribution. `""` matches every rule; `shared` matches a rule that sets
+ * Shared (on the row or on a split line).
+ */
+export function ruleMatchesAttributionFilter(
+	rule: Pick<TransactionRuleDto, "conditions" | "actions">,
+	filter: string,
+): boolean {
+	if (filter === "") return true;
+	const target = filter === SHARED_ATTRIBUTION_FILTER ? null : filter;
+	if (
+		rule.conditions.some(
+			(condition) =>
+				condition.field === "memberAttribution" &&
+				target !== null &&
+				condition.userIds.includes(target),
+		)
+	) {
+		return true;
+	}
+	const { setMemberAttribution, classification } = rule.actions;
+	if (setMemberAttribution && setMemberAttribution.userId === target)
+		return true;
+	return (
+		classification.type === "autoSplit" &&
+		classification.lines.some(
+			(line) =>
+				line.attributedUserId !== undefined && line.attributedUserId === target,
+		)
+	);
 }

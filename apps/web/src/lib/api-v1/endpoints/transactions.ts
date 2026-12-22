@@ -1,16 +1,16 @@
 import { z } from "zod";
 import { ENTRY_KINDS, REVIEW_STATUSES } from "@/lib/contracts/common";
 import type * as Ledger from "@/lib/contracts/ledger";
-import type { LedgerDb } from "@/lib/services/payee-service";
+import {
+	type LedgerDb,
+	ReconciledTransactionError,
+} from "@/lib/services/payee-service";
 import {
 	ingestTransactionBatch,
 	MAX_TRANSACTION_BATCH_ITEMS,
 	type TransactionBatchItem,
 } from "@/lib/services/transaction-batch-ingestion";
-import {
-	ReconciledTransactionError,
-	TransactionService,
-} from "@/lib/services/transaction-service";
+import { TransactionService } from "@/lib/services/transaction-service";
 import { apiV1Component } from "../components";
 import {
 	DELTA_SYNC_ERRORS,
@@ -169,7 +169,8 @@ function toApiTransaction(
 	return toApiTransactions(db, budgetId, [row])[0];
 }
 
-const splitLine = z.object({
+/** A split line in a create or update body; Scheduled Transactions reuse it. */
+export const splitLine = z.object({
 	category_id: id.nullable().optional(),
 	payee_id: id.nullable().optional(),
 	transfer_account_id: id

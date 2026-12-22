@@ -1,4 +1,6 @@
+import { goalLinkOf } from "@/lib/contracts/goals";
 import type * as Ledger from "@/lib/contracts/ledger";
+import { goalLinkColumns } from "@/lib/services/goal-links";
 import type { DbExecutor } from "@/lib/services/payee-service";
 import {
 	addCatalogPayee,
@@ -34,6 +36,8 @@ function draftSubject(
 		isHidden: draft.isHidden ?? false,
 		reviewStatus: draft.reviewStatus ?? "needs_review",
 		reviewerId: draft.reviewerId ?? null,
+		goalId: draft.goalId,
+		goalLinkKind: draft.goalLinkKind,
 		entryKind: "normal",
 	};
 }
@@ -51,6 +55,20 @@ function payeeFields(
 	return after.id
 		? { payeeId: after.id, payeeName: undefined }
 		: { payeeId: undefined, payeeName: after.name };
+}
+
+/**
+ * The Goal link the rules leave the row with. A draft whose link they left
+ * alone keeps its own fields, so an invalid one is still rejected on save.
+ */
+function goalLinkFields(
+	draft: Ledger.CreateTransactionInput,
+	after: RuleSubject,
+): Pick<Ledger.CreateTransactionInput, "goalId" | "goalLinkKind"> {
+	return after.goalId === draft.goalId &&
+		after.goalLinkKind === draft.goalLinkKind
+		? { goalId: draft.goalId, goalLinkKind: draft.goalLinkKind }
+		: goalLinkColumns(goalLinkOf(after));
 }
 
 /**
@@ -81,6 +99,7 @@ export function createEntryApplyingRules(
 		isHidden: after.isHidden,
 		reviewStatus: after.reviewStatus,
 		reviewerId: after.reviewerId,
+		...goalLinkFields(draft, after),
 		splits: after.splitLines
 			? after.splitLines.map((line) => ({
 					categoryId: line.categoryId,
@@ -88,6 +107,7 @@ export function createEntryApplyingRules(
 					memo: line.memo,
 					tagIds: line.tagIds,
 					amount: line.amount,
+					...goalLinkColumns(goalLinkOf(line)),
 				}))
 			: draft.splits,
 	});

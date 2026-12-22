@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import type {
 	BulkTransactionInput,
 	CreateTransactionInput,
@@ -36,6 +36,7 @@ export function buildTransactionFilterParams(
 export function useTransactions(
 	budgetId: string,
 	filter: TransactionListFilter = {},
+	enabled = true,
 ) {
 	const query = buildTransactionFilterParams(filter);
 	return useQuery({
@@ -44,8 +45,42 @@ export function useTransactions(
 			ledgerRequest<TransactionListResponse>(
 				`${transactionsUrl(budgetId)}?${query}`,
 			),
-		enabled: Boolean(budgetId),
+		enabled: Boolean(budgetId) && enabled,
 	});
+}
+
+/** The matching rows page by page, for lists with **Load More**. */
+export function useTransactionPages(
+	budgetId: string,
+	filter: TransactionListFilter,
+	enabled = true,
+) {
+	return useInfiniteQuery({
+		queryKey: [...queryKeys.transactionList(budgetId, filter), "infinite"],
+		initialPageParam: undefined as string | undefined,
+		queryFn: ({ pageParam }) => {
+			const query = buildTransactionFilterParams({
+				...filter,
+				...(pageParam ? { cursor: pageParam } : {}),
+			});
+			return ledgerRequest<TransactionListResponse>(
+				`${transactionsUrl(budgetId)}?${query}`,
+			);
+		},
+		getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
+		enabled: Boolean(budgetId) && enabled,
+	});
+}
+
+/** Rows of every loaded page, each once even if a new row shifted the pages. */
+export function mergeTransactionPages(
+	pages: readonly TransactionListResponse[] | undefined,
+): TransactionDto[] {
+	const byId = new Map<string, TransactionDto>();
+	for (const tx of pages?.flatMap((page) => page.transactions) ?? []) {
+		if (!byId.has(tx.id)) byId.set(tx.id, tx);
+	}
+	return [...byId.values()];
 }
 
 export function useCreateTransaction(budgetId: string) {

@@ -6,11 +6,20 @@ import {
 	upsertBalanceSnapshot,
 } from "./endpoints/accounts";
 import { getBudget, listBudgets } from "./endpoints/budgets";
+import { getMonth, updateMonth } from "./endpoints/months";
 import {
 	getIncomeExpenseReport,
 	getNetWorthReport,
 	getSpendingReport,
 } from "./endpoints/reports";
+import {
+	createScheduledTransaction,
+	deleteScheduledTransaction,
+	getScheduledTransaction,
+	listScheduledTransactions,
+	updateScheduledTransaction,
+} from "./endpoints/scheduled-transactions";
+import { createTarget, listTargets, updateTarget } from "./endpoints/targets";
 import {
 	createTransaction,
 	deleteTransaction,
@@ -41,6 +50,16 @@ export const API_V1_ENDPOINTS: readonly ApiV1Endpoint[] = [
 	createTransaction,
 	updateTransaction,
 	deleteTransaction,
+	getMonth,
+	updateMonth,
+	listTargets,
+	createTarget,
+	updateTarget,
+	listScheduledTransactions,
+	getScheduledTransaction,
+	createScheduledTransaction,
+	updateScheduledTransaction,
+	deleteScheduledTransaction,
 	getSpendingReport,
 	getIncomeExpenseReport,
 	getNetWorthReport,

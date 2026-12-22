@@ -654,6 +654,47 @@ describe("TransactionService", () => {
 		});
 	});
 
+	it("leaves a reconciled counterpart with a different date unchanged on a memo edit", () => {
+		const source = create({ transferAccountId: savings });
+		const otherId = source.transferTransactionId as string;
+		db.update(transaction)
+			.set({ date: later, cleared: true, reconciled: true })
+			.where(eq(transaction.id, otherId))
+			.run();
+		const before = service.getById("budget", otherId);
+
+		expect(
+			service.update("budget", source.id, { memo: "Card payment" }),
+		).toMatchObject({ date: cutoff, memo: "Card payment" });
+		expect(service.getById("budget", otherId)).toEqual(before);
+	});
+
+	it("stops a counterpart from being reconciled when an override moves it to another account", () => {
+		const source = create({ transferAccountId: savings });
+		const otherId = source.transferTransactionId as string;
+		db.update(transaction)
+			.set({ cleared: true, reconciled: true })
+			.where(eq(transaction.id, otherId))
+			.run();
+		const reserve = accounts.create("budget", {
+			name: "Reserve",
+			type: "savings",
+		}).id;
+
+		service.update(
+			"budget",
+			source.id,
+			{ transferAccountId: reserve },
+			"editor",
+			{ reconciled: "override" },
+		);
+
+		expect(service.getById("budget", otherId)).toMatchObject({
+			accountId: reserve,
+			reconciled: false,
+		});
+	});
+
 	it("applies all bulk actions atomically and deduplicates selected transfer pairs", () => {
 		const tags = new TagService(db);
 		const greenTag = tags.create("budget", { name: "Green", color: "green" });
@@ -1219,12 +1260,17 @@ describe("TransactionService", () => {
 			])
 			.run();
 
-		// Default create is reviewed with null reviewerId and null reviewNote
-		const normal = create();
+		// A categorized create is reviewed with null reviewerId and null reviewNote
+		const normal = create({ categoryId: "cat-budget" });
 		expect(normal).toMatchObject({
 			reviewStatus: "reviewed",
 			reviewerId: null,
 			reviewNote: null,
+		});
+		// An uncategorized manual entry is flagged (autoFlagUncategorized defaults on)
+		expect(create()).toMatchObject({
+			reviewStatus: "needs_review",
+			reviewerId: null,
 		});
 
 		// Creating with needs_review + reviewNote + valid editor reviewer persists them

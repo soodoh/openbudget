@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { ReflectReports } from "@/components/reports/reflect-reports";
+import { Reports } from "@/components/reports/reports";
 import { useBudgets } from "@/lib/hooks/use-budgets";
 
 export const Route = createFileRoute(
@@ -18,10 +18,12 @@ function BudgetReportsPage(): React.ReactElement {
 			</p>
 		);
 	return (
-		<ReflectReports
+		<Reports
 			key={budget.id}
 			budgetId={budget.id}
 			currency={budget.currency}
+			timezone={budget.timezone}
+			mode={budget.mode}
 		/>
 	);
 }

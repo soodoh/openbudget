@@ -11,6 +11,9 @@ import {
 	FORECAST_LAYOUTS,
 	FORECAST_PLAN_ENTRY_KINDS,
 	FORECAST_PLAN_TARGET_KINDS,
+	HOLDING_PRICING_SOURCES,
+	INVESTMENT_ASSET_CLASSES,
+	INVESTMENT_VALUATION_MODES,
 	isTargetType,
 	isValidDay,
 	isValidMonth,
@@ -51,6 +54,7 @@ import {
 	type RuleReference,
 	type RuleRowReferenceKind,
 	reconcileDeadRuleReferences,
+	scrubRuleUserReferences,
 	withoutRemovedMemberWarnings,
 } from "@/lib/transaction-rule-references";
 import type {
@@ -81,6 +85,12 @@ const RULES_AND_VIEWS_SECTIONS = [
 	"importMappings",
 ] as const;
 
+/** Sections formatVersion 8 added: Investment Account Holdings. */
+const INVESTMENT_HOLDINGS_SECTIONS = ["investmentHoldings"] as const;
+
+/** The first formatVersion that carries `INVESTMENT_HOLDINGS_SECTIONS`. */
+const INVESTMENT_HOLDINGS_FORMAT_VERSION = 8;
+
 /**
  * Sections this build understands. A section missing here means the file came
  * from a newer OpenBudget, so the import is blocked rather than losing data.
@@ -92,6 +102,7 @@ const RESTORED_SECTIONS = [
 	"budget",
 	"accounts",
 	"accountBalanceSnapshots",
+	...INVESTMENT_HOLDINGS_SECTIONS,
 	"groups",
 	"categories",
 	"payees",
@@ -240,6 +251,8 @@ const backupSchema = z.object({
 			onBudget: z.boolean(),
 			closed: z.boolean().default(false),
 			notes: text,
+			valuationMode: z.enum(INVESTMENT_VALUATION_MODES).default("holdings"),
+			cashSettlementBalance: minor.default(0),
 			sortOrder: z.number().int().default(0),
 		}),
 	),
@@ -394,6 +407,20 @@ const backupSchema = z.object({
 			balance: minor,
 			source: z.enum(ACCOUNT_BALANCE_SNAPSHOT_SOURCES).default("manual"),
 			createdAt: z.iso.datetime().nullable().default(null),
+		}),
+	),
+	investmentHoldings: z.array(
+		z.object({
+			accountId: id,
+			symbol: text,
+			name: z.string(),
+			assetClass: z.enum(INVESTMENT_ASSET_CLASSES),
+			quantity: z.string(),
+			averageCostBasis: minor,
+			quoteCurrency: z.string(),
+			pricingSource: z.enum(HOLDING_PRICING_SOURCES),
+			manualPrice: minor.nullable().default(null),
+			externalHoldingId: text,
 		}),
 	),
 	scheduledTransactions: z
@@ -566,6 +593,8 @@ function normalize(backup: Backup): NormalizedBudgetImport {
 			onBudget: a.onBudget,
 			closed: a.closed,
 			notes: a.notes,
+			valuationMode: a.valuationMode,
+			cashSettlementBalance: a.cashSettlementBalance,
 			sortOrder: a.sortOrder,
 			sourceBalance: sourceBalances.get(a.id) ?? 0,
 		})),
@@ -682,6 +711,18 @@ function normalize(backup: Backup): NormalizedBudgetImport {
 			source: snapshot.source,
 			createdAt:
 				snapshot.createdAt === null ? null : new Date(snapshot.createdAt),
+		})),
+		investmentHoldings: backup.investmentHoldings.map((holding) => ({
+			accountRef: holding.accountId,
+			symbol: holding.symbol,
+			name: holding.name,
+			assetClass: holding.assetClass,
+			quantity: holding.quantity,
+			averageCostBasis: holding.averageCostBasis,
+			quoteCurrency: holding.quoteCurrency,
+			pricingSource: holding.pricingSource,
+			manualPrice: holding.manualPrice,
+			externalHoldingId: holding.externalHoldingId,
 		})),
 		assignments: backup.monthlyBudgets.map((m) => ({
 			categoryRef: m.categoryId,
@@ -1046,6 +1087,47 @@ function upgradeFromVersion6(
 	return { ...record, formatVersion: 7 };
 }
 
+/**
+ * Reads a formatVersion 7 file as version 8. Version 7 had no investment
+ * valuation fields on `accounts`, so they default to `holdings` and `0`.
+ */
+function upgradeFromVersion7(
+	record: Record<string, unknown>,
+): Record<string, unknown> {
+	return {
+		...record,
+		accounts: mapRows(record.accounts, (row) => ({
+			valuationMode: "holdings",
+			cashSettlementBalance: 0,
+			...row,
+		})),
+		...Object.fromEntries(INVESTMENT_HOLDINGS_SECTIONS.map((s) => [s, []])),
+		formatVersion: 8,
+	};
+}
+
+/**
+ * Reads a formatVersion 8 file as version 9. Version 9 adds optional per-split
+ * `attributedUserId` on Auto-Split Transaction Rule lines; version 8 rules
+ * omit it (inheriting the row's Member Attribution).
+ */
+function upgradeFromVersion8(
+	record: Record<string, unknown>,
+): Record<string, unknown> {
+	return { ...record, formatVersion: 9 };
+}
+
+/**
+ * Reads a formatVersion 9 file as version 10. Version 10 adds the optional
+ * `goalLinkKind` that goes with a Transaction Rule's `linkGoalId`; no version 9
+ * rule could be saved with a Link to Goal action.
+ */
+function upgradeFromVersion9(
+	record: Record<string, unknown>,
+): Record<string, unknown> {
+	return { ...record, formatVersion: 10 };
+}
+
 type KnownRowIds = Record<RuleRowReferenceKind, ReadonlySet<string>>;
 
 function missingRowReferencesWarning(dead: readonly RuleReference[]): string {
@@ -1067,7 +1149,7 @@ function missingRowReferencesWarning(dead: readonly RuleReference[]): string {
 /**
  * Reconciles Transaction Rules that name a Payee, Category, Tag or account
  * missing from the backup (for example a row deleted before the backup or
- * omitted by Fresh Start):
+ * omitted by Fresh Start), or a Goal, which backups never include:
  *
  * - Lossless dead references (`is` / `has_any` criteria with at least one
  *   surviving ID, `removeTagIds`, and optional Auto-Split line `payeeId` /
@@ -1075,7 +1157,8 @@ function missingRowReferencesWarning(dead: readonly RuleReference[]): string {
  *   state intact.
  * - Non-lossless dead references (widening criteria `is_not` / `has_none` /
  *   `has_all`, emptied `is` / `has_any` criteria, `setPayeeId`, `setCategory`,
- *   `convertToTransfer`, `addTagIds`, and Auto-Split line `categoryId`) are
+ *   `convertToTransfer`, `linkGoalId`, `addTagIds`, and Auto-Split line
+ *   `categoryId`) are
  *   converted to disabled+warned unresolved rules with zero source IDs
  *   surviving, instead of dropping the rule.
  * - Rules that already hold invalid blank slots (enabled or unwarned) are left
@@ -1090,6 +1173,7 @@ function reconcileRulesWithMissingReferences(backup: Backup): {
 		category: new Set(backup.categories.map(({ id }) => id)),
 		tag: new Set(backup.tags.map(({ id }) => id)),
 		account: new Set(backup.accounts.map(({ id }) => id)),
+		goal: new Set(),
 	};
 	const isDead = (reference: { kind: string; id: string }) => {
 		if (
@@ -1101,8 +1185,41 @@ function reconcileRulesWithMissingReferences(backup: Backup): {
 		return !known[reference.kind as RuleRowReferenceKind].has(reference.id);
 	};
 
+	// User references belong to the source instance: scrub them first, and drop
+	// a rule that matched only on Member Attribution (nothing would be left).
+	const droppedMemberOnly: Backup["transactionRules"] = [];
+	const scrubbedRules: Backup["transactionRules"] = [];
+	for (const rule of backup.transactionRules) {
+		if (rule.conditions.length === 0) {
+			scrubbedRules.push(rule);
+			continue;
+		}
+		// A rule holding invalid blank slots is left alone so validation rejects it.
+		if (
+			hasUnresolvedRuleReferences(rule) &&
+			!(!rule.enabled && rule.hasWarning)
+		) {
+			scrubbedRules.push(rule);
+			continue;
+		}
+		const scrubbed = scrubRuleUserReferences(rule);
+		if (scrubbed) scrubbedRules.push(scrubbed);
+		else droppedMemberOnly.push(rule);
+	}
+	const memberWarnings: MigrationWarning[] = [];
+	if (droppedMemberOnly.length > 0) {
+		const names = new Intl.ListFormat("en", { type: "conjunction" }).format(
+			droppedMemberOnly.map(({ name }) => `"${name}"`),
+		);
+		const one = droppedMemberOnly.length === 1;
+		memberWarnings.push({
+			code: "transaction_rules_dropped",
+			message: `${one ? "A Transaction Rule wasn't" : `${droppedMemberOnly.length} Transaction Rules weren't`} restored: ${names} matched only on Member Attribution, which backups don't include. Create ${one ? "it" : "them"} again in the new Budget.`,
+		});
+	}
+
 	const disabled: Backup["transactionRules"] = [];
-	const reconciledRules = backup.transactionRules.map((rawRule) => {
+	const reconciledRules = scrubbedRules.map((rawRule) => {
 		if (
 			hasUnresolvedRuleReferences(rawRule) &&
 			!(!rawRule.enabled && rawRule.hasWarning)
@@ -1137,7 +1254,7 @@ function reconcileRulesWithMissingReferences(backup: Backup): {
 	if (disabled.length === 0) {
 		return {
 			backup: { ...backup, transactionRules: reconciledRules },
-			warnings: [],
+			warnings: memberWarnings,
 		};
 	}
 
@@ -1148,9 +1265,10 @@ function reconcileRulesWithMissingReferences(backup: Backup): {
 	return {
 		backup: { ...backup, transactionRules: reconciledRules },
 		warnings: [
+			...memberWarnings,
 			{
 				code: "transaction_rules_disabled",
-				message: `${one ? "A Transaction Rule was" : `${disabled.length} Transaction Rules were`} restored disabled in Needs Attention: ${names} named a Payee, Category, Tag or account missing from the backup. Review and fix ${one ? "it" : "them"} in Settings > Rules.`,
+				message: `${one ? "A Transaction Rule was" : `${disabled.length} Transaction Rules were`} restored disabled in Needs Attention: ${names} named a Payee, Category, Tag, account or Goal missing from the backup. Review and fix ${one ? "it" : "them"} in Settings > Rules.`,
 			},
 		],
 	};
@@ -1330,12 +1448,25 @@ export function parseOpenBudgetBackup(contents: string): MigrationParseResult {
 				`This backup is damaged: formatVersion ${formatVersion} backups can't have Transaction Rules, Focused Views or import mappings.`,
 			],
 		};
+	if (
+		formatVersion < INVESTMENT_HOLDINGS_FORMAT_VERSION &&
+		INVESTMENT_HOLDINGS_SECTIONS.some((s) => s in record)
+	)
+		return {
+			ok: false,
+			errors: [
+				`This backup is damaged: formatVersion ${formatVersion} backups can't have Investment Account Holdings.`,
+			],
+		};
 	let upgraded = record;
 	if (formatVersion <= 2) upgraded = upgradeFromVersion2(upgraded);
 	if (formatVersion <= 3) upgraded = upgradeFromVersion3(upgraded);
 	if (formatVersion <= 4) upgraded = upgradeFromVersion4(upgraded);
 	if (formatVersion <= 5) upgraded = upgradeFromVersion5(upgraded);
 	if (formatVersion <= 6) upgraded = upgradeFromVersion6(upgraded);
+	if (formatVersion <= 7) upgraded = upgradeFromVersion7(upgraded);
+	if (formatVersion <= 8) upgraded = upgradeFromVersion8(upgraded);
+	if (formatVersion <= 9) upgraded = upgradeFromVersion9(upgraded);
 	const parsed = backupSchema.safeParse(upgraded);
 	if (!parsed.success)
 		return { ok: false, errors: [describeSchemaError(parsed.error)] };
@@ -1370,7 +1501,7 @@ export function parseOpenBudgetBackup(contents: string): MigrationParseResult {
 }
 
 /**
- * Restores an OpenBudget **Budget Backup**: `formatVersion` 2 to 7, written by
+ * Restores an OpenBudget **Budget Backup**: `formatVersion` 2 to 9, written by
  * `ExportService.exportBackup`, or an older unversioned export (OpenBudget 0.2
  * to 0.6). The restored Budget keeps the backup's own **Budget Mode**
  * (ADR-0001), except a v0.2.0 export, which is Zero-Based. Switching goes

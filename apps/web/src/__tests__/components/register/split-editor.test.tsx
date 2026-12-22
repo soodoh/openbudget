@@ -10,6 +10,7 @@ import type {
 	PayeeSummary,
 	TagSummary,
 } from "@/lib/contracts/ledger";
+import { makeAccount } from "../../account-fixture";
 
 const transactionPost = vi.fn();
 
@@ -23,20 +24,13 @@ function renderForm(form: ReactElement) {
 }
 
 const accounts: AccountSummary[] = [
-	{
+	makeAccount({
 		id: "acc-checking",
-		budgetId: "budget-1",
 		name: "Checking",
 		type: "checking",
-		onBudget: true,
-		closed: false,
-		notes: null,
-		sortOrder: 0,
 		workingBalance: 100000,
 		clearedBalance: 100000,
-		unclearedBalance: 0,
-		linkedCategoryId: null,
-	},
+	}),
 ];
 
 const marketPayee: PayeeSummary = {

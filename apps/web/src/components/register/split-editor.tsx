@@ -1,8 +1,10 @@
 import { Plus, Trash2 } from "lucide-react";
+import { GoalLinkSelect } from "@/components/goals/goal-link-controls";
+import { MemberAttributionSelect } from "@/components/member-attribution-controls";
 import { TagPicker } from "@/components/tags/tag-picker";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import type { GridGroup } from "@/lib/contracts/budget";
+import type { GridGroup, MemberAvatarDto } from "@/lib/contracts/budget";
 import {
 	BUDGET_MODE_LABELS,
 	type BudgetMode,
@@ -10,6 +12,11 @@ import {
 	type Minor,
 	nullCategoryLabel,
 } from "@/lib/contracts/common";
+import {
+	type GoalLink,
+	goalLinkAmountRefusal,
+	type LinkableGoal,
+} from "@/lib/contracts/goals";
 import type {
 	AccountSummary,
 	PayeeSummary,
@@ -35,6 +42,10 @@ export interface SplitLineState extends SplitClassification {
 	inflow: string;
 	tagIds: string[];
 	selectedTags?: TagReference[];
+	/** Per-split Member Attribution override (`null` = Shared); `undefined` follows parent. */
+	attributedUserId?: string | null;
+	/** The line's Goal link (`null` = none); `undefined` is none, not yet chosen. */
+	goalLink?: GoalLink | null;
 }
 
 export function evaluateSplitLineAmount(
@@ -68,13 +79,20 @@ interface SplitTransferContext {
 	accounts: AccountSummary[];
 	source: AccountSummary | undefined;
 	budgetMode: BudgetMode;
+	/** Set when Member Attribution editing is active, so inherited split lines follow the parent. */
+	parentAttributedUserId?: string | null;
 }
 
 export function validateSplitLines(
 	lines: SplitLineState[],
 	parent: { amount: Minor; valid: boolean },
 	currency: string,
-	{ accounts, source, budgetMode }: SplitTransferContext,
+	{
+		accounts,
+		source,
+		budgetMode,
+		parentAttributedUserId,
+	}: SplitTransferContext,
 ): {
 	valid: boolean;
 	remaining: bigint;
@@ -94,7 +112,9 @@ export function validateSplitLines(
 	}
 
 	let sum = 0n;
-	let transferError: string | null = null;
+	let lineError: string | null = null;
+	// Kept apart: a linked line still at 0 mustn't block Auto-Distribute.
+	let goalLinkError: string | null = null;
 	const drafts: SplitDraft[] = [];
 
 	for (let i = 0; i < lines.length; i++) {
@@ -110,19 +130,30 @@ export function validateSplitLines(
 			};
 		}
 		sum += BigInt(evaluated.amount);
-		if (line.transferAccountId && transferError === null) {
+		if (line.goalLink && goalLinkError === null) {
+			const refusal = goalLinkAmountRefusal(
+				line.goalLink.goalLinkKind,
+				evaluated.amount,
+			);
+			if (refusal) goalLinkError = `Split line ${i + 1}: ${refusal}.`;
+		}
+		if (line.transferAccountId && lineError === null) {
 			const destination = accounts.find(
 				(account) => account.id === line.transferAccountId,
 			);
 			if (!isOpenTransferDestination(source?.id, destination)) {
-				transferError = `Split line ${i + 1} needs a different, open destination account.`;
+				lineError = `Split line ${i + 1} needs a different, open destination account.`;
 			} else if (
 				!line.categoryId &&
 				splitTransferRequiresCategory(budgetMode, source, destination)
 			) {
-				transferError = `Split line ${i + 1} requires a category for this transfer in ${BUDGET_MODE_LABELS[budgetMode]}.`;
+				lineError = `Split line ${i + 1} requires a category for this transfer in ${BUDGET_MODE_LABELS[budgetMode]}.`;
 			}
 		}
+		const resolvedAttribution =
+			line.attributedUserId !== undefined
+				? line.attributedUserId
+				: parentAttributedUserId;
 		drafts.push({
 			...(line.persistedId ? { id: line.persistedId } : {}),
 			categoryId: line.categoryId,
@@ -133,6 +164,15 @@ export function validateSplitLines(
 			amount: evaluated.amount,
 			memo: line.memo.trim() || null,
 			tagIds: line.tagIds,
+			...(resolvedAttribution !== undefined
+				? { attributedUserId: resolvedAttribution }
+				: {}),
+			...(line.goalLink !== undefined
+				? {
+						goalId: line.goalLink?.goalId ?? null,
+						goalLinkKind: line.goalLink?.goalLinkKind ?? null,
+					}
+				: {}),
 		});
 	}
 
@@ -144,17 +184,18 @@ export function validateSplitLines(
 			error: `Split amounts must equal the transaction total (${formatCurrency(Number(remaining), currency)} remaining).`,
 			drafts: [],
 			distributableAmounts:
-				parent.valid && transferError === null
+				parent.valid && lineError === null
 					? drafts.map((draft) => draft.amount)
 					: null,
 		};
 	}
 
+	const error = lineError ?? goalLinkError;
 	return {
-		valid: transferError === null,
+		valid: error === null,
 		remaining,
-		error: transferError,
-		drafts: transferError === null ? drafts : [],
+		error,
+		drafts: error === null ? drafts : [],
 		distributableAmounts: null,
 	};
 }
@@ -180,6 +221,9 @@ interface SplitEditorProps extends SplitTransferContext {
 	currency: string;
 	groups: GridGroup[];
 	tags?: readonly TagSummary[];
+	attributionMembers?: readonly MemberAvatarDto[];
+	/** The Budget's Goals; only a Forecast Mode Budget has any to link. */
+	goals?: readonly LinkableGoal[];
 	lines: SplitLineState[];
 	onChange: (lines: SplitLineState[]) => void;
 	disabled?: boolean;
@@ -196,6 +240,8 @@ export function SplitEditor({
 	currency,
 	groups,
 	tags = [],
+	attributionMembers,
+	goals,
 	lines,
 	onChange,
 	disabled = false,
@@ -379,17 +425,45 @@ export function SplitEditor({
 								</div>
 							</div>
 
-							<TagPicker
-								tags={tags}
-								selectedIds={line.tagIds}
-								selectedTags={line.selectedTags}
-								onChange={(nextTagIds) =>
-									updateLine(line.id, { tagIds: nextTagIds })
-								}
-								disabled={disabled}
-								ariaLabel={`Split ${index + 1} tags`}
-								placeholder="Add split tags"
-							/>
+							<div className="flex flex-wrap items-center gap-2">
+								<div className="min-w-44 flex-1">
+									<TagPicker
+										tags={tags}
+										selectedIds={line.tagIds}
+										selectedTags={line.selectedTags}
+										onChange={(nextTagIds) =>
+											updateLine(line.id, { tagIds: nextTagIds })
+										}
+										disabled={disabled}
+										ariaLabel={`Split ${index + 1} tags`}
+										placeholder="Add split tags"
+									/>
+								</div>
+								{attributionMembers && (
+									<MemberAttributionSelect
+										ariaLabel={`Split ${index + 1} Member Attribution`}
+										members={attributionMembers}
+										value={line.attributedUserId}
+										inheritLabel="Same attribution"
+										disabled={disabled}
+										onChange={(next) =>
+											updateLine(line.id, { attributedUserId: next })
+										}
+										className="h-8 text-xs"
+									/>
+								)}
+								{goals && (
+									<GoalLinkSelect
+										ariaLabel={`Split ${index + 1} Goal`}
+										goals={goals}
+										value={line.goalLink ?? null}
+										amount={evaluateSplitLineAmount(line, currency).amount}
+										disabled={disabled}
+										onChange={(goalLink) => updateLine(line.id, { goalLink })}
+										className="h-8 max-w-64 text-xs"
+									/>
+								)}
+							</div>
 						</div>
 					);
 				})}

@@ -1,7 +1,8 @@
 import {
 	BUDGET_MODE_LABELS,
 	FORECAST_LAYOUT_LABELS,
-	isTrackingAccountType,
+	isInvestmentAccountType,
+	isOffBudgetOnlyAccountType,
 } from "@/lib/contracts/common";
 import type {
 	MigrationPreview,
@@ -34,7 +35,11 @@ function modeSummary(
 			? `${BUDGET_MODE_LABELS.forecast} (${FORECAST_LAYOUT_LABELS[forecastLayout]})`
 			: BUDGET_MODE_LABELS[mode];
 	if (source === "ynab") {
-		return `${label} (default for YNAB imports). To switch modes later, use Fresh Start.`;
+		const reason =
+			mode === "zero_based"
+				? "default for YNAB imports"
+				: "chosen in this Preview";
+		return `${label} (${reason}). To switch modes later, use Fresh Start.`;
 	}
 	if (source === "monarch") {
 		return `${label} (default for Monarch Money). To switch modes later, use Fresh Start.`;
@@ -84,9 +89,11 @@ export function buildMigrationPreview({
 				type: account.type,
 				sourceAccountType: metadata?.sourceAccountType ?? null,
 				canOverrideAsCreditCard: metadata?.canOverrideAsCreditCard ?? false,
-				family: isTrackingAccountType(account.type)
-					? ("tracking" as const)
-					: ("budget" as const),
+				family: isInvestmentAccountType(account.type)
+					? ("investment" as const)
+					: isOffBudgetOnlyAccountType(account.type)
+						? ("tracking" as const)
+						: ("budget" as const),
 				onBudget: account.onBudget,
 				closed: account.closed,
 				transactionCount,
@@ -153,6 +160,9 @@ export function buildMigrationPreview({
 			accounts: accounts.length,
 			budgetAccounts: accounts.filter(({ family }) => family === "budget")
 				.length,
+			investmentAccounts: accounts.filter(
+				({ family }) => family === "investment",
+			).length,
 			trackingAccounts: accounts.filter(({ family }) => family === "tracking")
 				.length,
 			closedAccounts: accounts.filter(({ closed }) => closed).length,
@@ -170,6 +180,7 @@ export function buildMigrationPreview({
 			targetSnoozes: data.targetSnoozes.length,
 			scheduledTransactions: data.scheduledTransactions.length,
 			balanceSnapshots: data.balanceSnapshots.length,
+			investmentHoldings: data.investmentHoldings.length,
 			transactionRules: data.transactionRules.length,
 			focusedViews: data.focusedViews.length,
 			importMappings: data.importMappings.length,

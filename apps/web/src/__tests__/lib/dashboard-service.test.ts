@@ -1,0 +1,706 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import * as schema from "@/db/schema";
+import { generateId } from "@/lib/id";
+import { AccountService } from "@/lib/services/account-service";
+import { BudgetGridService } from "@/lib/services/budget-grid-service";
+import { BudgetService } from "@/lib/services/budget-service";
+import { CategoryService } from "@/lib/services/category-service";
+import { DashboardPreferencesService } from "@/lib/services/dashboard-preferences-service";
+import { DashboardService } from "@/lib/services/dashboard-service";
+import { ForecastPlanningService } from "@/lib/services/forecast-planning-service";
+import { ForecastRolloverService } from "@/lib/services/forecast-rollover-settings";
+import { ForecastSettingsService } from "@/lib/services/forecast-settings-service";
+import { MemberService } from "@/lib/services/member-service";
+import { TargetService } from "@/lib/services/target-service";
+import { TransactionService } from "@/lib/services/transaction-service";
+import { createTestDb } from "../test-utils";
+
+describe("DashboardService", () => {
+	let db: ReturnType<typeof createTestDb>;
+	let ownerId: string;
+	let editorId: string;
+	let viewerId: string;
+	let outsiderId: string;
+
+	function createUser(email: string): string {
+		const id = generateId();
+		db.insert(schema.user)
+			.values({
+				id,
+				name: email.split("@")[0],
+				email,
+				emailVerified: false,
+				createdAt: new Date(),
+				updatedAt: new Date(),
+			})
+			.run();
+		return id;
+	}
+
+	function recordSqlQueries(testDb: ReturnType<typeof createTestDb>): {
+		queries: string[];
+		restore: () => void;
+	} {
+		const queries: string[] = [];
+		const client = testDb.$client;
+		const proto = Object.getPrototypeOf(client) as {
+			query: typeof client.query;
+			prepare: typeof client.prepare;
+		};
+		const querySpy = vi.spyOn(client, "query").mockImplementation(((
+			sql: string,
+		) => {
+			queries.push(sql);
+			return proto.query.call(client, sql);
+		}) as typeof client.query);
+		const prepareSpy = vi.spyOn(client, "prepare").mockImplementation(((
+			sql: string,
+		) => {
+			queries.push(sql);
+			return proto.prepare.call(client, sql);
+		}) as typeof client.prepare);
+		return {
+			queries,
+			restore: () => {
+				querySpy.mockRestore();
+				prepareSpy.mockRestore();
+			},
+		};
+	}
+
+	beforeEach(() => {
+		db = createTestDb();
+		ownerId = createUser("owner@example.com");
+		editorId = createUser("editor@example.com");
+		viewerId = createUser("viewer@example.com");
+		outsiderId = createUser("outsider@example.com");
+	});
+
+	it("aggregates Zero-Based Budget Snapshot (Ready to Assign, overspent, underfunded, Targets Summary progress) and Accounts Summary", async () => {
+		const budgets = new BudgetService(db);
+		const accounts = new AccountService(db);
+		const categories = new CategoryService(db);
+		const grid = new BudgetGridService(db);
+		const targets = new TargetService(db);
+		const transactions = new TransactionService(db);
+
+		const created = budgets.create(ownerId, {
+			name: "Home Zero-Based",
+			currency: "USD",
+			mode: "zero_based",
+			timezone: "UTC",
+		});
+		budgets.update(created.id, { referenceMonthlyIncome: 200_000 }, "owner");
+
+		const checking = accounts.create(
+			created.id,
+			{
+				name: "Checking",
+				type: "checking",
+				openingBalance: 100_000,
+				openingDate: "2026-03-01",
+			},
+			"owner",
+		);
+		accounts.create(
+			created.id,
+			{
+				name: "Savings",
+				type: "savings",
+				openingBalance: 50_000,
+				openingDate: "2026-03-01",
+			},
+			"owner",
+		);
+		accounts.create(
+			created.id,
+			{
+				name: "Visa",
+				type: "credit_card",
+				openingBalance: -25_000,
+				openingDate: "2026-03-01",
+			},
+			"owner",
+		);
+		accounts.create(
+			created.id,
+			{
+				name: "Home Equity",
+				type: "real_estate",
+				openingBalance: 500_000,
+				openingDate: "2026-03-01",
+			},
+			"owner",
+		);
+		const closedAccount = accounts.create(
+			created.id,
+			{
+				name: "Old Checking",
+				type: "checking",
+				openingBalance: 99_999,
+				openingDate: "2026-03-01",
+			},
+			"owner",
+		);
+		accounts.update(created.id, closedAccount.id, { closed: true }, "owner");
+
+		const group = categories.createGroup(created.id, { name: "Bills" });
+		const rent = categories.createCategory(created.id, group.id, {
+			name: "Rent",
+		});
+		const groceries = categories.createCategory(created.id, group.id, {
+			name: "Groceries",
+		});
+		const fun = categories.createCategory(created.id, group.id, {
+			name: "Fun",
+		});
+
+		// Rent target: $800, fully funded ($800 assigned)
+		targets.upsert(
+			created.id,
+			rent.id,
+			{ cadence: "monthly", rolloverBehavior: "set_aside", amount: 80_000 },
+			"owner",
+		);
+		grid.assignMoney(created.id, rent.id, "2026-03", 80_000, ownerId);
+
+		// Groceries target: $400, partially funded ($100 assigned -> underfunded by $300)
+		targets.upsert(
+			created.id,
+			groceries.id,
+			{ cadence: "monthly", rolloverBehavior: "set_aside", amount: 40_000 },
+			"owner",
+		);
+		grid.assignMoney(created.id, groceries.id, "2026-03", 10_000, ownerId);
+
+		// Fun target: $200, snoozed in 2026-03, plus overspent by $50 cash
+		targets.upsert(
+			created.id,
+			fun.id,
+			{ cadence: "monthly", rolloverBehavior: "set_aside", amount: 20_000 },
+			"owner",
+		);
+		targets.setSnoozed(created.id, fun.id, "2026-03", true, "owner");
+		transactions.create(
+			created.id,
+			{
+				accountId: checking.id,
+				categoryId: fun.id,
+				date: "2026-03-10",
+				amount: -5_000,
+			},
+			"owner",
+		);
+
+		const dashboard = await new DashboardService(db).getDashboard(
+			ownerId,
+			created.id,
+			{ now: new Date("2026-03-15T12:00:00Z") },
+		);
+
+		expect(dashboard.mode).toBe("zero_based");
+		expect(dashboard.month).toBe("2026-03");
+		expect(dashboard.today).toBe("2026-03-15");
+		expect(dashboard.widgets.map((w) => [w.id, w.visible])).toEqual([
+			["budget_snapshot", true],
+			["accounts_summary", true],
+		]);
+
+		expect(dashboard.payloads.budget_snapshot).toMatchObject({
+			mode: "zero_based",
+			month: "2026-03",
+			// 100_000 + 50_000 + 99_999 (closed checking still had cash inflow) - 90_000 assigned = 159_999
+			readyToAssign: 159_999,
+			overspentCount: 1,
+			underfundedCount: 1,
+			totalUnderfunded: 30_000,
+			targets: {
+				totalCount: 3,
+				activeCount: 2,
+				fundedCount: 1,
+				currentMonthTotal: 140_000,
+				activeTargetTotal: 120_000,
+				fundedTotal: 90_000,
+				progressPercent: 75,
+				snoozedCount: 1,
+				snoozedSubtotal: 20_000,
+				referenceMonthlyIncome: 200_000,
+				incomeDelta: 60_000,
+			},
+		});
+
+		// Closed checking account ($999.99) MUST be excluded from Accounts Summary open families.
+		// Checking ($1,000 - $50 spend = $950) + Savings ($500) = $1,450 Cash; -$250 CC; $5,000 Tracking = $6,200 total.
+		expect(dashboard.payloads.accounts_summary).toEqual({
+			totalBalance: 620_000,
+			openAccountCount: 4,
+			families: [
+				{ family: "cash", label: "Cash", balance: 145_000, accountCount: 2 },
+				{
+					family: "credit_cards",
+					label: "Credit Cards",
+					balance: -25_000,
+					accountCount: 1,
+				},
+				{ family: "loans", label: "Loans", balance: 0, accountCount: 0 },
+				{
+					family: "investments",
+					label: "Investments",
+					balance: 0,
+					accountCount: 0,
+				},
+				{
+					family: "tracking",
+					label: "Tracking",
+					balance: 500_000,
+					accountCount: 1,
+				},
+			],
+		});
+	});
+
+	it("aggregates Forecast Mode Budget Snapshot in Flex Layout with budget-timezone pacing tick and Category Layout progress", async () => {
+		const budgets = new BudgetService(db);
+		const accounts = new AccountService(db);
+		const categories = new CategoryService(db);
+		const forecast = new ForecastPlanningService(db);
+		const forecastSettings = new ForecastSettingsService(db);
+		const transactions = new TransactionService(db);
+
+		const created = budgets.create(ownerId, {
+			name: "Forecast Household",
+			currency: "USD",
+			mode: "forecast",
+			timezone: "Pacific/Honolulu", // UTC-10: 2026-03-16T04:00:00Z is still 2026-03-15 in Honolulu!
+		});
+
+		const checking = accounts.create(
+			created.id,
+			{
+				name: "Checking",
+				type: "checking",
+				openingBalance: 250_000,
+				openingDate: "2026-03-01",
+			},
+			"owner",
+		);
+		const incomeGroup = categories.createGroup(created.id, {
+			name: "Income",
+			kind: "income",
+		});
+		const salary = categories.createCategory(created.id, incomeGroup.id, {
+			name: "Salary",
+		});
+		const expenseGroup = categories.createGroup(created.id, {
+			name: "Living",
+			kind: "expense",
+		});
+		const rent = categories.createCategory(created.id, expenseGroup.id, {
+			name: "Rent",
+		});
+		const dining = categories.createCategory(created.id, expenseGroup.id, {
+			name: "Dining",
+		});
+		forecastSettings.setFlexBucket(
+			created.id,
+			{ target: { kind: "category", categoryId: rent.id }, bucket: "fixed" },
+			"owner",
+		);
+
+		forecast.setPlanned(
+			created.id,
+			{
+				target: { kind: "category", categoryId: salary.id },
+				month: "2026-03",
+				amount: 500_000,
+			},
+			"owner",
+		);
+		forecast.setPlanned(
+			created.id,
+			{
+				target: { kind: "category", categoryId: rent.id },
+				month: "2026-03",
+				amount: 200_000,
+			},
+			"owner",
+		);
+		forecast.setPlanned(
+			created.id,
+			{ target: { kind: "flex_budget" }, month: "2026-03", amount: 100_000 },
+			"owner",
+		);
+		// Spending $400 on Dining (flex bucket) and $2,100 on Rent (fixed)
+		transactions.create(
+			created.id,
+			{
+				accountId: checking.id,
+				categoryId: dining.id,
+				date: "2026-03-10",
+				amount: -40_000,
+			},
+			"owner",
+		);
+		transactions.create(
+			created.id,
+			{
+				accountId: checking.id,
+				categoryId: rent.id,
+				date: "2026-03-02",
+				amount: -210_000,
+			},
+			"owner",
+		);
+
+		const service = new DashboardService(db);
+		const flexDashboard = await service.getDashboard(ownerId, created.id, {
+			now: new Date("2026-03-16T04:00:00Z"),
+		});
+		expect(flexDashboard.today).toBe("2026-03-15");
+		expect(flexDashboard.month).toBe("2026-03");
+		expect(flexDashboard.payloads.budget_snapshot).toEqual({
+			mode: "forecast",
+			month: "2026-03",
+			layout: "flex",
+			expectedIncome: 500_000,
+			plannedExpenses: 300_000,
+			plannedGoals: 0,
+			leftToBudget: 200_000,
+			actualIncome: 0,
+			actualExpenses: 250_000,
+			flex: {
+				planned: 100_000,
+				actual: 40_000,
+				remaining: 60_000,
+				rolloverActive: false,
+				rolloverCarry: 0,
+				fixedPlanned: 200_000,
+				nonMonthlyPlanned: 0,
+				pacing: {
+					today: "2026-03-15",
+					dayOfMonth: 15,
+					daysInMonth: 31,
+					monthProgressPercent: 48,
+				},
+			},
+			category: null,
+		});
+
+		// Switch to Category Layout and plan $500 on Dining
+		forecastSettings.setLayout(created.id, { layout: "category" }, "owner");
+		forecast.setPlanned(
+			created.id,
+			{
+				target: { kind: "category", categoryId: dining.id },
+				month: "2026-03",
+				amount: 50_000,
+			},
+			"owner",
+		);
+
+		const categoryDashboard = await service.getDashboard(ownerId, created.id, {
+			now: new Date("2026-03-16T04:00:00Z"),
+		});
+		expect(categoryDashboard.payloads.budget_snapshot).toEqual({
+			mode: "forecast",
+			month: "2026-03",
+			layout: "category",
+			expectedIncome: 500_000,
+			plannedExpenses: 250_000,
+			plannedGoals: 0,
+			leftToBudget: 250_000,
+			actualIncome: 0,
+			actualExpenses: 250_000,
+			flex: null,
+			category: {
+				expensePlanned: 250_000,
+				expenseActual: 250_000,
+				expenseRolloverCarry: 0,
+				expenseRemaining: 0,
+				overBudgetCount: 1, // Rent: 200_000 planned, 210_000 actual
+				onTrackCount: 1, // Dining: 50_000 planned, 40_000 actual
+				totalCategoryCount: 2,
+			},
+		});
+	});
+
+	it("includes active Rollover carry in Flex Layout and aligns Category Layout counts with hidden active expense categories", async () => {
+		const budgets = new BudgetService(db);
+		const accounts = new AccountService(db);
+		const categories = new CategoryService(db);
+		const forecast = new ForecastPlanningService(db);
+		const rollover = new ForecastRolloverService(db);
+		const forecastSettings = new ForecastSettingsService(db);
+		const transactions = new TransactionService(db);
+
+		const created = budgets.create(ownerId, {
+			name: "Rollover Forecast",
+			currency: "USD",
+			mode: "forecast",
+			timezone: "UTC",
+		});
+		const checking = accounts.create(
+			created.id,
+			{
+				name: "Checking",
+				type: "checking",
+				openingBalance: 500_000,
+				openingDate: "2026-03-01",
+			},
+			"owner",
+		);
+		const expenseGroup = categories.createGroup(created.id, {
+			name: "Living",
+			kind: "expense",
+		});
+		const dining = categories.createCategory(created.id, expenseGroup.id, {
+			name: "Dining",
+		});
+		const legacyHidden = categories.createCategory(
+			created.id,
+			expenseGroup.id,
+			{
+				name: "Legacy",
+			},
+		);
+
+		// Flex Layout: Planned $1,000, Rollover starting balance $200, Actual $400 -> $800 remaining
+		forecast.setPlanned(
+			created.id,
+			{ target: { kind: "flex_budget" }, month: "2026-03", amount: 100_000 },
+			"owner",
+		);
+		rollover.setRollover(
+			created.id,
+			{
+				target: { kind: "flex_budget" },
+				enabled: true,
+				startMonth: "2026-03",
+				startBalance: 20_000,
+			},
+			"owner",
+		);
+		transactions.create(
+			created.id,
+			{
+				accountId: checking.id,
+				categoryId: dining.id,
+				date: "2026-03-10",
+				amount: -40_000,
+			},
+			"owner",
+		);
+
+		const service = new DashboardService(db);
+		const flexWithRollover = await service.getDashboard(ownerId, created.id, {
+			now: new Date("2026-03-15T12:00:00Z"),
+		});
+		expect(flexWithRollover.payloads.budget_snapshot).toMatchObject({
+			mode: "forecast",
+			layout: "flex",
+			flex: {
+				planned: 100_000,
+				actual: 40_000,
+				rolloverActive: true,
+				rolloverCarry: 20_000,
+				remaining: 80_000,
+			},
+		});
+
+		// Category Layout: Dining ($500 planned + $150 rollover - $400 actual = $250 remaining, on track)
+		// plus hidden Legacy category with $100 unbudgeted spend (-$100 remaining, over budget)
+		forecastSettings.setLayout(created.id, { layout: "category" }, "owner");
+		forecast.setPlanned(
+			created.id,
+			{
+				target: { kind: "category", categoryId: dining.id },
+				month: "2026-03",
+				amount: 50_000,
+			},
+			"owner",
+		);
+		rollover.setRollover(
+			created.id,
+			{
+				target: { kind: "category", categoryId: dining.id },
+				enabled: true,
+				startMonth: "2026-03",
+				startBalance: 15_000,
+			},
+			"owner",
+		);
+		categories.updateCategory(created.id, legacyHidden.id, { isHidden: true });
+		transactions.create(
+			created.id,
+			{
+				accountId: checking.id,
+				categoryId: legacyHidden.id,
+				date: "2026-03-11",
+				amount: -10_000,
+			},
+			"owner",
+		);
+
+		const categoryWithRollover = await service.getDashboard(
+			ownerId,
+			created.id,
+			{
+				now: new Date("2026-03-15T12:00:00Z"),
+			},
+		);
+		expect(categoryWithRollover.payloads.budget_snapshot).toMatchObject({
+			mode: "forecast",
+			layout: "category",
+			category: {
+				expensePlanned: 50_000,
+				expenseActual: 50_000,
+				expenseRolloverCarry: 15_000,
+				expenseRemaining: 15_000,
+				overBudgetCount: 1, // hidden Legacy category is counted alongside its spend
+				onTrackCount: 1, // Dining
+				totalCategoryCount: 2,
+			},
+		});
+	});
+
+	it("skips hidden widget payloads and avoids running their underlying SQL queries", async () => {
+		const budgets = new BudgetService(db);
+		const prefs = new DashboardPreferencesService(db);
+		const dashboardService = new DashboardService(db);
+
+		const zb = budgets.create(ownerId, {
+			name: "ZB",
+			currency: "USD",
+			mode: "zero_based",
+			timezone: "UTC",
+		});
+
+		// 1) Hide budget_snapshot -> accounts_summary runs, budget grid / target / category queries must NOT run.
+		prefs.update(ownerId, zb.id, { hiddenWidgetIds: ["budget_snapshot"] });
+		const rec1 = recordSqlQueries(db);
+		const onlyAccounts = await dashboardService.getDashboard(ownerId, zb.id, {
+			now: new Date("2026-03-15T00:00:00Z"),
+		});
+		rec1.restore();
+
+		expect("budget_snapshot" in onlyAccounts.payloads).toBe(false);
+		expect(onlyAccounts.payloads.accounts_summary).toBeDefined();
+		expect(onlyAccounts.widgets).toEqual([
+			expect.objectContaining({ id: "budget_snapshot", visible: false }),
+			expect.objectContaining({ id: "accounts_summary", visible: true }),
+		]);
+		expect(
+			rec1.queries.filter((sql) =>
+				/\b(monthly_budget|forecast_plan_entry|"target"|"target_snooze")\b/i.test(
+					sql,
+				),
+			),
+		).toEqual([]);
+
+		// 2) Hide accounts_summary -> budget_snapshot runs, accounts summary query must NOT run.
+		prefs.update(ownerId, zb.id, { hiddenWidgetIds: ["accounts_summary"] });
+		const rec2 = recordSqlQueries(db);
+		const onlyBudget = await dashboardService.getDashboard(ownerId, zb.id, {
+			now: new Date("2026-03-15T00:00:00Z"),
+		});
+		rec2.restore();
+
+		expect(onlyBudget.payloads.budget_snapshot).toBeDefined();
+		expect("accounts_summary" in onlyBudget.payloads).toBe(false);
+		expect(
+			rec2.queries.some((sql) =>
+				/\bsort_order\b.*\bcleared\b|\bcleared\b.*\bsort_order\b/i.test(sql),
+			),
+		).toBe(false);
+
+		// 3) Hide BOTH -> ZERO ledger, account, category, or scheduled transaction queries run.
+		prefs.update(ownerId, zb.id, {
+			hiddenWidgetIds: ["budget_snapshot", "accounts_summary"],
+		});
+		const rec3 = recordSqlQueries(db);
+		const noneVisible = await dashboardService.getDashboard(ownerId, zb.id, {
+			now: new Date("2026-03-15T00:00:00Z"),
+		});
+		rec3.restore();
+
+		expect(noneVisible.payloads).toEqual({});
+		expect(
+			rec3.queries.some((sql) =>
+				/\b(financial_account|transaction|category|monthly_budget|scheduled_transaction|forecast_plan_entry|target)\b/i.test(
+					sql,
+				),
+			),
+		).toBe(false);
+	});
+
+	it("isolates layout and visibility per member and allows Owner, Editor, and Viewer while rejecting non-members", async () => {
+		const budgets = new BudgetService(db);
+		const members = new MemberService(db);
+		const prefs = new DashboardPreferencesService(db);
+		const dashboardService = new DashboardService(db);
+
+		const created = budgets.create(ownerId, {
+			name: "Shared",
+			mode: "forecast",
+			timezone: "UTC",
+		});
+		members.addByEmail(created.id, {
+			email: "editor@example.com",
+			role: "editor",
+		});
+		members.addByEmail(created.id, {
+			email: "viewer@example.com",
+			role: "viewer",
+		});
+
+		// Viewer puts accounts_summary first and hides budget_snapshot
+		prefs.update(viewerId, created.id, {
+			widgetOrder: [
+				"accounts_summary",
+				"net_worth",
+				"cash_flow",
+				"goals_progress",
+				"upcoming_recurring",
+				"recent_transactions",
+				"budget_snapshot",
+				"investments_summary",
+			],
+			hiddenWidgetIds: ["budget_snapshot"],
+		});
+
+		const viewerDash = await dashboardService.getDashboard(
+			viewerId,
+			created.id,
+			{
+				now: new Date("2026-03-15T00:00:00Z"),
+			},
+		);
+		expect(viewerDash.widgets.map((w) => [w.id, w.visible])).toEqual([
+			["accounts_summary", true],
+			["budget_snapshot", false],
+		]);
+		expect("budget_snapshot" in viewerDash.payloads).toBe(false);
+		expect(viewerDash.payloads.accounts_summary).toBeDefined();
+
+		// Owner and Editor still see the mode default order with both visible
+		for (const memberId of [ownerId, editorId]) {
+			const dash = await dashboardService.getDashboard(memberId, created.id, {
+				now: new Date("2026-03-15T00:00:00Z"),
+			});
+			expect(dash.widgets.map((w) => [w.id, w.visible])).toEqual([
+				["budget_snapshot", true],
+				["accounts_summary", true],
+			]);
+			expect(dash.payloads.budget_snapshot).toBeDefined();
+			expect(dash.payloads.accounts_summary).toBeDefined();
+		}
+
+		// Non-member is rejected with 403; missing budget with 404
+		await expect(
+			dashboardService.getDashboard(outsiderId, created.id),
+		).rejects.toThrow(expect.objectContaining({ status: 403 }));
+		await expect(
+			dashboardService.getDashboard(ownerId, "missing-id"),
+		).rejects.toThrow(expect.objectContaining({ status: 404 }));
+	});
+});

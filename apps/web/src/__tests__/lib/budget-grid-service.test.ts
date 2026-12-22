@@ -6,6 +6,7 @@ import type {
 	MoveMoneyInput,
 } from "@/lib/contracts/budget";
 import type { AccountType, Month } from "@/lib/contracts/common";
+import { monthsReportPeriod } from "@/lib/contracts/report-period";
 import { generateId } from "@/lib/id";
 import { AccountService } from "@/lib/services/account-service";
 import { AutoAssignService } from "@/lib/services/auto-assign-service";
@@ -1574,8 +1575,7 @@ describe("BudgetGridService", () => {
 		expect(
 			new ReportService(db).getSpendingBreakdown(
 				budgetId,
-				"2026-03",
-				"2026-03",
+				monthsReportPeriod("2026-03", "2026-03"),
 			),
 		).toMatchObject({ total: 950, items: [{ categoryId, amount: 950 }] });
 	});

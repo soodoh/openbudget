@@ -3,6 +3,54 @@ export type Month = string;
 export type Day = string;
 export const BUDGET_ROLES = ["owner", "editor", "viewer"] as const;
 export type BudgetRole = (typeof BUDGET_ROLES)[number];
+export const BUDGET_ROLE_LABELS: Record<BudgetRole, string> = {
+	owner: "Owner",
+	editor: "Editor",
+	viewer: "Viewer",
+};
+
+/** Roles a Shareable Invite Link can grant; an Owner is added directly. */
+export const INVITE_ROLES = ["editor", "viewer"] as const;
+export type InviteRole = (typeof INVITE_ROLES)[number];
+export const INVITE_ROLE_LABELS: Record<InviteRole, string> = {
+	editor: BUDGET_ROLE_LABELS.editor,
+	viewer: BUDGET_ROLE_LABELS.viewer,
+};
+
+/** A Shareable Invite Link stays redeemable for 14 days. */
+export const INVITE_LIFETIME_DAYS = 14;
+
+/** List filter sentinel for rows whose Reviewer is Anyone (`reviewerId IS NULL`). */
+export const UNASSIGNED_REVIEWER_FILTER = "none" as const;
+
+/** List filter sentinel for rows or accounts attributed to Shared (`attributedUserId IS NULL`). */
+export const SHARED_ATTRIBUTION_FILTER = "shared" as const;
+
+/** Canonical per-Budget Review Queue auto-flag and attribution defaults. */
+export const DEFAULT_BUDGET_COLLABORATION_SETTINGS = {
+	showAttributionOnSolo: false,
+	autoFlagImported: true,
+	autoFlagScheduled: true,
+	autoFlagUncategorized: true,
+	autoAssignReviewerFromAttribution: false,
+} as const;
+
+export const COLLABORATION_SETTING_KEYS = [
+	"showAttributionOnSolo",
+	"autoFlagImported",
+	"autoFlagScheduled",
+	"autoFlagUncategorized",
+	"autoAssignReviewerFromAttribution",
+] as const satisfies readonly (keyof typeof DEFAULT_BUDGET_COLLABORATION_SETTINGS)[];
+export type CollaborationSettingKey =
+	(typeof COLLABORATION_SETTING_KEYS)[number];
+
+export const AVATAR_MODES = [
+	"initials_color",
+	"emoji",
+	"uploaded_image",
+] as const;
+export type AvatarMode = (typeof AVATAR_MODES)[number];
 
 export const BUDGET_MOVE_KINDS = ["assign", "move", "auto_assign"] as const;
 export type BudgetMoveKind = (typeof BUDGET_MOVE_KINDS)[number];
@@ -45,6 +93,47 @@ export const BUILT_IN_FOCUSED_VIEW_LABELS: Record<BuiltInFocusedView, string> =
 		overspent: "Overspent",
 		money_available: "Money Available",
 	};
+
+export const FORECAST_BUILT_IN_FOCUSED_VIEWS = [
+	"all",
+	"overspent",
+	"under_budget",
+] as const;
+export type ForecastBuiltInFocusedView =
+	(typeof FORECAST_BUILT_IN_FOCUSED_VIEWS)[number];
+export const FORECAST_BUILT_IN_FOCUSED_VIEW_LABELS: Record<
+	ForecastBuiltInFocusedView,
+	string
+> = {
+	all: "All",
+	overspent: "Overspent",
+	under_budget: "Under Budget",
+};
+
+export const FORECAST_CALENDAR_HORIZONS = ["monthly", "yearly"] as const;
+export type ForecastCalendarHorizon =
+	(typeof FORECAST_CALENDAR_HORIZONS)[number];
+export const FORECAST_CALENDAR_HORIZON_LABELS: Record<
+	ForecastCalendarHorizon,
+	string
+> = {
+	monthly: "Monthly",
+	yearly: "Yearly",
+};
+
+export const FORECAST_ANNUAL_TOTAL_MODES = [
+	"projected_actual",
+	"full_year_planned",
+] as const;
+export type ForecastAnnualTotalMode =
+	(typeof FORECAST_ANNUAL_TOTAL_MODES)[number];
+export const FORECAST_ANNUAL_TOTAL_MODE_LABELS: Record<
+	ForecastAnnualTotalMode,
+	string
+> = {
+	projected_actual: "Projected Actual",
+	full_year_planned: "Full-Year Planned",
+};
 
 export type CategoryPlanStatus =
 	"none" | "funded" | "underfunded" | "overspent" | "upcoming_shortfall";
@@ -162,6 +251,24 @@ export function crossBoundaryTransferRequiresCategory(
 	return mode === "zero_based";
 }
 
+/**
+ * How a Scheduled Transaction (or one of its splits) treats its Category given
+ * its transfer: `drop` for same-side transfers (no Category), `required` for
+ * cross-boundary transfers where the Budget Mode demands one, otherwise
+ * `optional`. `destination` is `null` for non-transfers.
+ */
+export type ScheduledTransferCategoryRule = "drop" | "required" | "optional";
+
+export function scheduledTransferCategoryRule(
+	source: { onBudget: boolean },
+	destination: { onBudget: boolean } | null | undefined,
+	mode: BudgetMode,
+): ScheduledTransferCategoryRule {
+	if (!destination) return "optional";
+	if (!isCrossBoundaryTransfer(source, destination)) return "drop";
+	return crossBoundaryTransferRequiresCategory(mode) ? "required" : "optional";
+}
+
 export const TRANSACTION_HIDE_ACTION_LABELS: Record<BudgetMode, string> = {
 	zero_based: "Hide from reports",
 	forecast: "Hide from budget & reports",
@@ -213,9 +320,21 @@ export const TRACKING_ACCOUNT_TYPES = [
 ] as const;
 export type TrackingAccountType = (typeof TRACKING_ACCOUNT_TYPES)[number];
 
+export const INVESTMENT_ACCOUNT_TYPES = [
+	"inv_brokerage",
+	"inv_401k_403b",
+	"inv_ira",
+	"inv_hsa",
+	"inv_529",
+	"inv_crypto",
+	"inv_other",
+] as const;
+export type InvestmentAccountType = (typeof INVESTMENT_ACCOUNT_TYPES)[number];
+
 export const ACCOUNT_TYPES = [
 	...BUDGET_ACCOUNT_TYPES,
 	...TRACKING_ACCOUNT_TYPES,
+	...INVESTMENT_ACCOUNT_TYPES,
 ] as const;
 export type AccountType = (typeof ACCOUNT_TYPES)[number];
 
@@ -229,6 +348,13 @@ export const ACCOUNT_TYPE_LABELS: Record<AccountType, string> = {
 	valuable: "Valuable",
 	other_asset: "Other Asset",
 	other_liability: "Other Liability",
+	inv_brokerage: "Brokerage",
+	inv_401k_403b: "401(k) / 403(b)",
+	inv_ira: "IRA",
+	inv_hsa: "HSA",
+	inv_529: "529 Plan",
+	inv_crypto: "Crypto",
+	inv_other: "Other Investment",
 };
 
 export function isTrackingAccountType(
@@ -240,6 +366,93 @@ export function isTrackingAccountType(
 	);
 }
 
+export function isInvestmentAccountType(
+	value: unknown,
+): value is InvestmentAccountType {
+	return (
+		typeof value === "string" &&
+		(INVESTMENT_ACCOUNT_TYPES as readonly string[]).includes(value)
+	);
+}
+
+export function isOffBudgetOnlyAccountType(
+	value: unknown,
+): value is TrackingAccountType | InvestmentAccountType {
+	return isTrackingAccountType(value) || isInvestmentAccountType(value);
+}
+
+/**
+ * Shared off-budget invariant for account creation, updates, and Migration
+ * Import validation. Returns the refusal reason, or `null` when allowed.
+ */
+export function accountOnBudgetRefusal(
+	type: AccountType,
+	onBudget: boolean,
+): string | null {
+	if (!onBudget) return null;
+	if (isTrackingAccountType(type))
+		return "Tracking accounts must be off-budget";
+	if (isInvestmentAccountType(type))
+		return "Investment accounts must be off-budget";
+	return null;
+}
+
+export const DEFAULT_INVESTMENT_VALUATION_MODE: InvestmentValuationMode =
+	"holdings";
+export const DEFAULT_CASH_SETTLEMENT_BALANCE: Minor = 0;
+
+export const ACCOUNT_INVESTMENT_SETTINGS_REFUSAL_MESSAGE =
+	"Valuation mode and cash settlement balance apply only to investment accounts";
+export const CASH_SETTLEMENT_BALANCE_INVALID_MESSAGE =
+	"Cash settlement balance must be an integer minor amount";
+
+/**
+ * Shared invariant for `valuationMode` and `cashSettlementBalance` on an
+ * account: validates integer minor units and refuses non-default investment
+ * settings on non-investment accounts, while permitting the default
+ * `"holdings"` / `0` values exported on non-investment backup rows.
+ */
+export function accountInvestmentSettingsRefusal(
+	type: AccountType,
+	settings: {
+		valuationMode?: InvestmentValuationMode;
+		cashSettlementBalance?: Minor;
+	},
+): string | null {
+	const { valuationMode, cashSettlementBalance } = settings;
+	if (
+		cashSettlementBalance !== undefined &&
+		!isValidMinor(cashSettlementBalance)
+	) {
+		return CASH_SETTLEMENT_BALANCE_INVALID_MESSAGE;
+	}
+	if (isInvestmentAccountType(type)) return null;
+	if (
+		(valuationMode !== undefined &&
+			valuationMode !== DEFAULT_INVESTMENT_VALUATION_MODE) ||
+		(cashSettlementBalance !== undefined &&
+			cashSettlementBalance !== DEFAULT_CASH_SETTLEMENT_BALANCE)
+	) {
+		return ACCOUNT_INVESTMENT_SETTINGS_REFUSAL_MESSAGE;
+	}
+	return null;
+}
+
+export function accountClassificationLabel(account: {
+	onBudget: boolean;
+	type: AccountType;
+}): string {
+	if (account.onBudget) return "On-Budget";
+	if (isInvestmentAccountType(account.type)) return "Investment";
+	return "Tracking";
+}
+
+export function offBudgetSubtypeFieldLabel(type: AccountType): string {
+	return isInvestmentAccountType(type)
+		? "Investment Account Subtype"
+		: "Tracking Account Subtype";
+}
+
 export function isBudgetAccountType(
 	value: unknown,
 ): value is BudgetAccountType {
@@ -247,6 +460,259 @@ export function isBudgetAccountType(
 		typeof value === "string" &&
 		(BUDGET_ACCOUNT_TYPES as readonly string[]).includes(value)
 	);
+}
+
+/** How an Investment Account calculates its live working balance. */
+export const INVESTMENT_VALUATION_MODES = ["holdings", "balance_only"] as const;
+export type InvestmentValuationMode =
+	(typeof INVESTMENT_VALUATION_MODES)[number];
+export const INVESTMENT_VALUATION_MODE_LABELS: Record<
+	InvestmentValuationMode,
+	string
+> = {
+	holdings: "Holdings",
+	balance_only: "Balance Only",
+};
+
+export const INVESTMENT_ASSET_CLASSES = [
+	"us_equity",
+	"intl_equity",
+	"fixed_income",
+	"cash_equiv",
+	"crypto",
+	"real_estate",
+	"commodity",
+	"other",
+] as const;
+export type InvestmentAssetClass = (typeof INVESTMENT_ASSET_CLASSES)[number];
+export const INVESTMENT_ASSET_CLASS_LABELS: Record<
+	InvestmentAssetClass,
+	string
+> = {
+	us_equity: "US Equity",
+	intl_equity: "International Equity",
+	fixed_income: "Fixed Income",
+	cash_equiv: "Cash & Equivalents",
+	crypto: "Cryptocurrency",
+	real_estate: "Real Estate",
+	commodity: "Commodity",
+	other: "Other",
+};
+
+export const HOLDING_PRICING_SOURCES = ["market", "manual"] as const;
+export type HoldingPricingSource = (typeof HOLDING_PRICING_SOURCES)[number];
+export const HOLDING_PRICING_SOURCE_LABELS: Record<
+	HoldingPricingSource,
+	string
+> = {
+	market: "Market Price",
+	manual: "Manual Price",
+};
+
+/** What an off-budget **Investment Transaction** records. */
+export const INVESTMENT_TRANSACTION_KINDS = [
+	"buy",
+	"sell",
+	"dividend",
+	"interest",
+	"contribution",
+	"withdrawal",
+	"split",
+] as const;
+export type InvestmentTransactionKind =
+	(typeof INVESTMENT_TRANSACTION_KINDS)[number];
+export const INVESTMENT_TRANSACTION_KIND_LABELS: Record<
+	InvestmentTransactionKind,
+	string
+> = {
+	buy: "Buy",
+	sell: "Sell",
+	dividend: "Dividend",
+	interest: "Interest",
+	contribution: "Contribution",
+	withdrawal: "Withdrawal",
+	split: "Split",
+};
+
+/** How an Investment Transaction kind changes its Holding. */
+export type InvestmentHoldingEffect = "buy" | "sell" | "split";
+
+/**
+ * What each Investment Transaction kind carries and does. The one rule set
+ * behind input validation, the transaction engine, the service and the UI.
+ */
+export interface InvestmentTransactionKindTraits {
+	/** Whether the entry names a Holding. */
+	holding: "required" | "optional" | "none";
+	/** The decimal `quantity` it carries: shares, a split factor, or none. */
+	quantity: "shares" | "split_factor" | null;
+	/** Carries a per-unit price; its total is `quantity * unitPrice`. */
+	unitPrice: boolean;
+	/** Carries a client-entered `totalAmount`. */
+	amount: boolean;
+	/** Carries fees. */
+	fees: boolean;
+	/** The change it makes to its Holding, if any. */
+	holdingEffect: InvestmentHoldingEffect | null;
+	/**
+	 * Direction of cash settlement movement: an inflow brings in
+	 * `total - fees`, an outflow pays `total + fees`.
+	 */
+	cash: "inflow" | "outflow" | null;
+	/** Whether the user may record it without moving cash settlement. */
+	cashSettlementOptional: boolean;
+}
+
+export const INVESTMENT_TRANSACTION_KIND_TRAITS: Record<
+	InvestmentTransactionKind,
+	InvestmentTransactionKindTraits
+> = {
+	buy: {
+		holding: "required",
+		quantity: "shares",
+		unitPrice: true,
+		amount: false,
+		fees: true,
+		holdingEffect: "buy",
+		cash: "outflow",
+		cashSettlementOptional: true,
+	},
+	sell: {
+		holding: "required",
+		quantity: "shares",
+		unitPrice: true,
+		amount: false,
+		fees: true,
+		holdingEffect: "sell",
+		cash: "inflow",
+		cashSettlementOptional: true,
+	},
+	split: {
+		holding: "required",
+		quantity: "split_factor",
+		unitPrice: false,
+		amount: false,
+		fees: false,
+		holdingEffect: "split",
+		cash: null,
+		cashSettlementOptional: false,
+	},
+	dividend: {
+		holding: "optional",
+		quantity: null,
+		unitPrice: false,
+		amount: true,
+		fees: true,
+		holdingEffect: null,
+		cash: "inflow",
+		cashSettlementOptional: true,
+	},
+	interest: {
+		holding: "optional",
+		quantity: null,
+		unitPrice: false,
+		amount: true,
+		fees: true,
+		holdingEffect: null,
+		cash: "inflow",
+		cashSettlementOptional: true,
+	},
+	contribution: {
+		holding: "none",
+		quantity: null,
+		unitPrice: false,
+		amount: true,
+		fees: true,
+		holdingEffect: null,
+		cash: "inflow",
+		cashSettlementOptional: false,
+	},
+	withdrawal: {
+		holding: "none",
+		quantity: null,
+		unitPrice: false,
+		amount: true,
+		fees: true,
+		holdingEffect: null,
+		cash: "outflow",
+		cashSettlementOptional: false,
+	},
+};
+
+/**
+ * Whether recording a kind moves the cash settlement balance, given the
+ * user's choice for kinds where settlement is optional.
+ */
+export function investmentTransactionMovesCash(
+	kind: InvestmentTransactionKind,
+	adjustCashSettlement: boolean,
+): boolean {
+	const traits = INVESTMENT_TRANSACTION_KIND_TRAITS[kind];
+	if (traits.cash === null) return false;
+	return traits.cashSettlementOptional ? adjustCashSettlement : true;
+}
+
+const ISO_CURRENCY_CODES: ReadonlySet<string> = new Set(
+	typeof Intl.supportedValuesOf === "function"
+		? Intl.supportedValuesOf("currency")
+		: [],
+);
+
+/** Whether `value` is an ISO 4217 currency code known to the runtime. */
+export function isIsoCurrencyCode(value: unknown): value is string {
+	return (
+		typeof value === "string" &&
+		/^[A-Z]{3}$/.test(value) &&
+		(ISO_CURRENCY_CODES.size === 0 || ISO_CURRENCY_CODES.has(value))
+	);
+}
+
+/** Where a cached FX rate came from (`fx_rate_cache.source`). */
+export const FX_RATE_SOURCES = ["frankfurter", "exchangerate_api"] as const;
+export type FxRateSource = (typeof FX_RATE_SOURCES)[number];
+
+/** Security price feeds a **Budget** brings its own API key for. */
+export const MARKET_DATA_PROVIDERS = [
+	"tiingo",
+	"twelve_data",
+	"coingecko_demo",
+] as const;
+export type MarketDataProviderId = (typeof MARKET_DATA_PROVIDERS)[number];
+export const MARKET_DATA_PROVIDER_LABELS: Record<MarketDataProviderId, string> =
+	{
+		tiingo: "Tiingo",
+		twelve_data: "Twelve Data",
+		coingecko_demo: "CoinGecko Demo",
+	};
+
+export function isMarketDataProvider(
+	value: unknown,
+): value is MarketDataProviderId {
+	return (
+		typeof value === "string" &&
+		(MARKET_DATA_PROVIDERS as readonly string[]).includes(value)
+	);
+}
+
+/** What a market symbol names, so a stock and a coin can share a ticker. */
+export const ASSET_KINDS = ["equity", "crypto"] as const;
+export type AssetKind = (typeof ASSET_KINDS)[number];
+
+/** The kind of symbol each provider prices. */
+export const MARKET_DATA_PROVIDER_ASSET_KINDS: Record<
+	MarketDataProviderId,
+	AssetKind
+> = {
+	tiingo: "equity",
+	twelve_data: "equity",
+	coingecko_demo: "crypto",
+};
+
+/** A Holding's symbol is a coin when its asset class is Cryptocurrency. */
+export function assetKindForAssetClass(
+	assetClass: InvestmentAssetClass,
+): AssetKind {
+	return assetClass === "crypto" ? "crypto" : "equity";
 }
 
 export const ACCOUNT_BALANCE_SNAPSHOT_SOURCES = [
@@ -302,6 +768,17 @@ export function isMoveDestination(
 	sourceAccountIds: ReadonlySet<string>,
 ): boolean {
 	return !account.closed && !sourceAccountIds.has(account.id);
+}
+
+/**
+ * Whether Net Worth counts an account on `day`: a closed one counts on the days
+ * before it closed, and not on or after that date.
+ */
+export function countsInNetWorth(
+	{ closedDate }: { closedDate: string | null },
+	day: string,
+): boolean {
+	return closedDate === null || day < closedDate;
 }
 
 export function canDuplicateEntryKind(entryKind: EntryKind): boolean {
@@ -1091,7 +1568,12 @@ export const RULE_CONDITION_FIELDS = [
 	"memo",
 	"tags",
 ] as const;
-export type RuleConditionField = (typeof RULE_CONDITION_FIELDS)[number];
+/**
+ * A criterion can also test Member Attribution; the editor offers it only on a
+ * Budget that shows attribution chrome, so it is not in the menu list above.
+ */
+export type RuleConditionField =
+	(typeof RULE_CONDITION_FIELDS)[number] | "memberAttribution";
 export const RULE_CONDITION_FIELD_LABELS: Record<RuleConditionField, string> = {
 	originalStatement: "Original Statement",
 	payee: "Payee",
@@ -1100,6 +1582,7 @@ export const RULE_CONDITION_FIELD_LABELS: Record<RuleConditionField, string> = {
 	category: "Category",
 	memo: "Memo",
 	tags: "Tags",
+	memberAttribution: "Member Attribution",
 };
 
 export const RULE_MEMO_MODES = ["replace", "append", "set_if_empty"] as const;
@@ -1123,6 +1606,7 @@ export const RULE_TRACE_STATUSES = [
 	"stopped_chain",
 	"already_split_guarded",
 	"transfer_category_skipped",
+	"goal_link_skipped",
 	"halted",
 	"condition_not_met",
 	"disabled",
@@ -1134,12 +1618,36 @@ export const RULE_TRACE_STATUS_LABELS: Record<RuleTraceStatus, string> = {
 	stopped_chain: "STOPPED CHAIN",
 	already_split_guarded: "Already-split guarded",
 	transfer_category_skipped: "Transfer has no Category",
+	goal_link_skipped: "Goal link skipped",
 	/** Transaction X-Ray appends the halting rule, e.g. `Halted by #2 Amazon`. */
 	halted: "Halted by",
 	condition_not_met: "Condition not met",
 	disabled: "Disabled",
 	protected_system: "Protected system entry",
 };
+
+/**
+ * Why a matched rule left part of the row alone, most prominent first:
+ * - `already_split`: the row was split before the cascade, so it holds its
+ *   Category and Goal links on its lines;
+ * - `transfer_category`: it is a transfer leg that carries no Category
+ *   (Budget↔Budget, Tracking↔Tracking, or the Tracking side of a
+ *   cross-boundary transfer);
+ * - `goal_link`: the rule's Goal is archived or deleted, or can't take a link
+ *   of this kind from this row (**Spend from Goal** on an inflow).
+ */
+export const RULE_GUARDS = [
+	"already_split",
+	"transfer_category",
+	"goal_link",
+] as const;
+export type RuleGuard = (typeof RULE_GUARDS)[number];
+/** The trace status a guard gives a matched step that has no stop gate. */
+export const RULE_GUARD_STATUSES = {
+	already_split: "already_split_guarded",
+	transfer_category: "transfer_category_skipped",
+	goal_link: "goal_link_skipped",
+} as const satisfies Record<RuleGuard, RuleTraceStatus>;
 
 /** Why the terminal Payee Auto-Category fallback left a row alone. */
 export const RULE_FALLBACK_SKIP_REASONS = [
@@ -1216,11 +1724,13 @@ export const RULE_ROW_REFERENCE_KINDS = [
 	"category",
 	"account",
 	"tag",
+	"goal",
 ] as const;
 export type RuleRowReferenceKind = (typeof RULE_ROW_REFERENCE_KINDS)[number];
 export const RULE_ROW_REFERENCE_LABELS: Record<RuleRowReferenceKind, string> = {
 	account: "Account",
 	category: "Category",
+	goal: "Goal",
 	payee: "Payee",
 	tag: "Tag",
 };
@@ -1271,18 +1781,6 @@ export const PLAID_ENVIRONMENT_LABELS: Record<PlaidEnvironment, string> = {
 	sandbox: "Sandbox",
 	production: "Production",
 };
-
-export const INVESTMENT_ASSET_CLASSES = [
-	"us_equity",
-	"intl_equity",
-	"fixed_income",
-	"cash_equiv",
-	"crypto",
-	"real_estate",
-	"commodity",
-	"other",
-] as const;
-export type InvestmentAssetClass = (typeof INVESTMENT_ASSET_CLASSES)[number];
 
 export const BANK_CONNECTION_STATUSES = [
 	"active",
@@ -1406,6 +1904,70 @@ export const SYNC_ENTITY_TYPES = [
 ] as const;
 export type SyncEntityType = (typeof SYNC_ENTITY_TYPES)[number];
 
+// --- Forecast Mode Goals (ADR-0005) ---
+
+/** Account-backed **Goal** kinds in **Forecast Mode**. */
+export const GOAL_KINDS = ["save_up", "pay_down"] as const;
+export type GoalKind = (typeof GOAL_KINDS)[number];
+export const GOAL_KIND_LABELS: Record<GoalKind, string> = {
+	save_up: "Save Up",
+	pay_down: "Pay Down",
+};
+
+/** How a **Fund Allocation** claims an account's balance for a **Save Up** **Goal**. */
+export const GOAL_ALLOCATION_MODES = ["fixed_amount", "full_balance"] as const;
+export type GoalAllocationMode = (typeof GOAL_ALLOCATION_MODES)[number];
+export const GOAL_ALLOCATION_MODE_LABELS: Record<GoalAllocationMode, string> = {
+	fixed_amount: "Fixed amount",
+	full_balance: "Full balance",
+};
+
+/** How a ledger transaction or split links to a **Save Up** **Goal**. */
+export const GOAL_LINK_KINDS = ["contribution", "spend_from_goal"] as const;
+export type GoalLinkKind = (typeof GOAL_LINK_KINDS)[number];
+export const GOAL_LINK_KIND_LABELS: Record<GoalLinkKind, string> = {
+	contribution: "Contribution",
+	spend_from_goal: "Spend from Goal",
+};
+/** Shown for a transaction or split line that isn't linked to a **Goal**. */
+export const NO_GOAL_LABEL = "No Goal";
+
+/** How a liability payment is tracked in **Forecast Mode** (Double-Count Guard). */
+export const GOAL_LIABILITY_TRACKING_PATHS = [
+	"pay_down_goal",
+	"expense_category",
+	"unplanned",
+] as const;
+export type GoalLiabilityTrackingPath =
+	(typeof GOAL_LIABILITY_TRACKING_PATHS)[number];
+export const GOAL_LIABILITY_TRACKING_PATH_LABELS: Record<
+	GoalLiabilityTrackingPath,
+	string
+> = {
+	pay_down_goal: "Pay Down Goal",
+	expense_category: "Expense Category",
+	unplanned: "Unplanned",
+};
+
+/** Progress classification for a **Goal** projection. */
+export const GOAL_STATUSES = ["ahead", "on_track", "at_risk"] as const;
+export type GoalStatus = (typeof GOAL_STATUSES)[number];
+export const GOAL_STATUS_LABELS: Record<GoalStatus, string> = {
+	ahead: "Ahead",
+	on_track: "On track",
+	at_risk: "At risk",
+};
+
+/**
+ * Why account-backed **Goals** can't be used in a `mode` **Budget**, or null
+ * when they can (ADR-0005). Used by `GoalService` (422).
+ */
+export function goalModeRefusal(mode: BudgetMode): string | null {
+	return mode === "forecast"
+		? null
+		: "Goals are only available in Forecast Mode";
+}
+
 /** Built-in single-account Register Import CSV presets auto-detected from headers. */
 export const BUILT_IN_CSV_PRESETS = [
 	"Monarch Money",
@@ -1456,4 +2018,25 @@ export const DASHBOARD_WIDGET_LABELS: Record<DashboardWidgetId, string> = {
 	recent_transactions: "Recent Transactions",
 	accounts_summary: "Accounts Summary",
 	investments_summary: "Investments Summary",
+};
+
+/** Canonical account families, for the **Dashboard** Accounts Summary band and report filters. */
+export const DASHBOARD_ACCOUNT_FAMILIES = [
+	"cash",
+	"credit_cards",
+	"loans",
+	"investments",
+	"tracking",
+] as const;
+export type DashboardAccountFamily =
+	(typeof DASHBOARD_ACCOUNT_FAMILIES)[number];
+export const DASHBOARD_ACCOUNT_FAMILY_LABELS: Record<
+	DashboardAccountFamily,
+	string
+> = {
+	cash: "Cash",
+	credit_cards: "Credit Cards",
+	loans: "Loans",
+	investments: "Investments",
+	tracking: "Tracking",
 };

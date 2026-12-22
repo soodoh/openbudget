@@ -254,6 +254,7 @@ export const SERVICE_ERROR_CODES: Record<ServiceError["status"], string> = {
 	403: "forbidden",
 	404: "not_found",
 	409: "conflict",
+	410: "gone",
 	413: "payload_too_large",
 	415: "unsupported_media_type",
 	422: "unprocessable_entity",

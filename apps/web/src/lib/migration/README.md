@@ -26,8 +26,8 @@ in-memory PAT), `POST /api/budgets/import/preview` (writes nothing), and
 commit take a `z.union` payload keyed by `source` (with two mutually exclusive
 `source: "ynab"` variants keyed by `ynabApi` or `ynabZip`):
 `{ source: "openbudget_json", contents }`,
-`{ source: "ynab", ynabApi: { accessToken, planId } }`,
-`{ source: "ynab", ynabZip: { fileName?, zipBase64 } }`, or
+`{ source: "ynab", ynabApi: { accessToken, planId }, ynabOptions? }`,
+`{ source: "ynab", ynabZip: { fileName?, zipBase64 }, ynabOptions? }`, or
 `{ source: "monarch", bundle: { transactionsFiles, balanceHistoryFile?, budgetFile?, overrides? } }`;
 commit also takes `name`. The wizard is at `/budgets/import`.
 
@@ -40,6 +40,13 @@ source.
 - The currency (`isSupportedCurrency`) and timezone are valid.
 - Refs are unique per entity kind and resolve. A `transferPairSnapshot`'s
   Category ref only has to resolve.
+- Account off-budget and investment settings invariants: Tracking Accounts and
+  Investment Accounts must have `onBudget = false` (`accountOnBudgetRefusal` in
+  `lib/contracts/common.ts`), and `cashSettlementBalance` must be a valid
+  integer Minor amount with non-default `valuationMode` (`balance_only`) or
+  non-zero `cashSettlementBalance` refused on non-investment accounts
+  (`accountInvestmentSettingsRefusal` in `lib/contracts/common.ts`, also used
+  by `AccountService.create`).
 - Category Group kinds are allowed by `budget.mode` (`categoryGroupKindRefusal`
   in `lib/contracts/common.ts`, the predicate the Category service also uses).
 - Mode-specific metadata the Budget Mode doesn't allow is refused: a linked
@@ -86,12 +93,14 @@ source.
   counts any other linked occurrence; they agree on app-made data because
   `overrideOccurrence` deletes every other Link on a transaction), and no transfer to their own account.
 - Account Balance Snapshots: a valid date, and one per account and day.
+- Investment Holdings: belong to an Investment Account, pass the Holding
+  input rules, and a manually priced Holding has a manual price.
 - Transaction Rules: the stored schema (`storedTransactionRuleSchema`, which
   allows empty criterion ID arrays and Auto-Split line `categoryId: ""` only
-  when `enabled === false && hasWarning === true`), no unshipped feature
-  (`unavailableRuleFeature`), Auto-Split line totals and matching `Amount =`
-  condition (`autoSplitRuleIssues`), and every non-blank Payee, Category, Tag
-  and account ref (`listRuleReferences` / `isRowReference`).
+  when `enabled === false && hasWarning === true`), Auto-Split line totals and
+  matching `Amount =` condition (`autoSplitRuleIssues`), and every non-blank
+  Payee, Category, Tag and account ref (`listRuleReferences` /
+  `isRowReference`). The IR has no Goals, so a rule with a Goal ref is refused.
 - Focused Views: the save schema (`saveFocusedViewInput`) and every Category
   ref.
 - Import mappings: a name, a supported file type (`csv` or `ofx`), and a
@@ -149,6 +158,29 @@ Budget Mode override or binary input for a YNAB export ZIP) widens its
 discriminated `load(input)` payload and request variant; `commitNormalizedImport`
 stays unchanged.
 
+## YNAB Preview overrides
+
+Both YNAB variants take optional `ynabOptions` (`ynabImportOptionsSchema`),
+which the wizard sends on every preview and on the commit, so the commit
+stages exactly what the preview showed:
+
+- `lineOfCreditAsCreditCard`: refs of `lineOfCredit` accounts
+  (`canOverrideAsCreditCard`) to import as on-budget `credit_card` Budget
+  Accounts instead of the default off-budget `other_liability` Tracking
+  Account. `ynab-api.ts` applies it while mapping accounts, so the card gets a
+  linked Credit Card Payment Category in Zero-Based Mode and its transactions
+  keep their Categories. A YNAB Export ZIP has no account types, so it has no
+  overridable accounts.
+- `targetMode` (`zero_based` by default) and `seedForecastPlanned`:
+  `ynab-target-mode.ts` (`applyYnabTargetMode`) runs after either YNAB parser.
+  Forecast Mode drops the `cc_payment` group and every Credit Card Payment
+  Category (clearing Category refs to them, so card payments stay plain
+  transfers), Targets, Target Snoozes and Assigned, and adds a
+  `ynab_forecast_mode_omissions` warning. With seeding on, it first takes the
+  latest month with non-zero Assigned on an expense Category and writes a
+  `from` Planned entry for each expense Category Assigned a positive amount
+  that month.
+
 ## Monarch Money CSV bundles
 
 `sources/monarch-csv.ts` reads one or more Monarch Transactions CSV files
@@ -164,7 +196,7 @@ same-boundary pairs; unpaired transfer rows and `Owner` labels surface in
 
 ## OpenBudget JSON backups
 
-`sources/openbudget-json.ts` reads `formatVersion` 2 to 7 files written by
+`sources/openbudget-json.ts` reads `formatVersion` 2 to 10 files written by
 `ExportService.exportBackup`, and older unversioned exports (see
 [Legacy unversioned exports](#legacy-unversioned-exports)). A `formatVersion` above `BACKUP_FORMAT_VERSION`, or a top-level section
 it doesn't know, blocks the import with the "newer version of OpenBudget"
@@ -202,14 +234,17 @@ there is no merged-but-unreleased format to edit. Parallel PRs that each change
 the backup format bump in merge order: whichever merges second rebases onto the
 new version and adds the next one.
 
-| `formatVersion` | Written by                                  | Adds                                                                                                        |
-| --------------- | ------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| 2               | OpenBudget 0.7–0.13                         | The versioned envelope and the core ledger                                                                  |
-| 3               | OpenBudget 0.14                             | Forecast planning: `forecastPlanEntries`, `forecastRolloverMoves`, `forecastRolloverResets`                 |
-| 4               | OpenBudget 0.15–0.16                        | Target Snoozes: `targetSnoozes`                                                                             |
-| 5               | OpenBudget 0.17+                            | Posting history and Account Balance Snapshots: `scheduledTransactionOccurrences`, `accountBalanceSnapshots` |
-| 6               | The release that includes the rules restore | `transactionRules`, `focusedViews`, `focusedViewCategories`, `importMappings`                               |
-| 7               | The release that includes this change       | Explicit unresolved blank slots (`[]` criteria, Auto-Split `categoryId: ""`) on disabled+warned rules       |
+| `formatVersion` | Written by                                  | Adds                                                                                                                             |
+| --------------- | ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| 2               | OpenBudget 0.7–0.13                         | The versioned envelope and the core ledger                                                                                       |
+| 3               | OpenBudget 0.14                             | Forecast planning: `forecastPlanEntries`, `forecastRolloverMoves`, `forecastRolloverResets`                                      |
+| 4               | OpenBudget 0.15–0.16                        | Target Snoozes: `targetSnoozes`                                                                                                  |
+| 5               | OpenBudget 0.17+                            | Posting history and Account Balance Snapshots: `scheduledTransactionOccurrences`, `accountBalanceSnapshots`                      |
+| 6               | The release that includes the rules restore | `transactionRules`, `focusedViews`, `focusedViewCategories`, `importMappings`                                                    |
+| 7               | The release that includes this change       | Explicit unresolved blank slots (`[]` criteria, Auto-Split `categoryId: ""`) on disabled+warned rules                            |
+| 8               | The release that includes this change       | Off-budget Investment Account subtypes, per-account `valuationMode` and `cashSettlementBalance` fields, and `investmentHoldings` |
+| 9               | The release that includes this change       | Member Attribution rule support: optional per-split `attributedUserId` on Auto-Split `transactionRules` (`lines[]`)              |
+| 10              | The release that includes this change       | How a rule's Link to Goal action links rows: optional `goalLinkKind` in `transactionRules` actions                               |
 
 Never name the release for a `formatVersion` that hasn't shipped yet. Write "the
 release that includes this change" in the table, and a docs follow-up fills in
@@ -241,6 +276,24 @@ Transaction Rules, Focused Views or import mappings. A file older than version
 `upgradeFromVersion6` then reads a version 6 file as version 7. A file older
 than version 7 that already has unresolved blank rule reference slots (`[]`
 criterion ID lists or Auto-Split line `categoryId: ""`) is reported as damaged.
+
+`upgradeFromVersion7` then reads a version 7 file as version 8, defaulting
+missing `valuationMode` and `cashSettlementBalance` fields on `accounts` rows
+to `"holdings"` and `0`, with no `investmentHoldings`. A file older than
+version 8 that already has an `investmentHoldings` section is reported as
+damaged. A Holding must belong to an Investment Account and pass the same
+checks as one created in the app (`createHoldingInputSchema`, and a manual
+price when it is manually priced); otherwise the preview refuses the file.
+
+`upgradeFromVersion8` then reads a version 8 file as version 9. Version 9 adds
+optional per-split `attributedUserId` on Auto-Split Transaction Rule lines;
+version 8 rules omit it, so their lines inherit the row's Member Attribution.
+
+`upgradeFromVersion9` then reads a version 9 file as version 10. Version 10 adds
+the optional `goalLinkKind` that goes with a rule's `linkGoalId`. No version 9
+rule could be saved with a Link to Goal action, so there is nothing to convert.
+Backups leave Goals out, so a rule that links to one restores without the
+action, disabled in Needs Attention.
 
 Tests build an older backup with `backupAtVersion(backup, version)`
 (`__tests__/lib/backup-format-contract.ts`), which keeps the envelope and only
@@ -306,13 +359,18 @@ whose parent is missing blocks the import rather than being dropped.
 and Needs Attention flags. Their `conditions` and `actions` name Payees,
 Categories, Tags and Accounts by id inside JSON, so the commit maps each one
 through `mapRuleReferences` (`lib/transaction-rule-references.ts`) to the
-restored row. A user reference (such as a Needs Review Reviewer) belongs to
-the source instance: the export writes it as Anyone and strips any
-removed-member warning (clearing Needs Attention when no other warning text
-remains), and the commit does the same for any that remain.
+restored row. A user reference (such as a Needs Review Reviewer or a Member Attribution in a
+criterion, `setMemberAttribution`, or Auto-Split line `attributedUserId`)
+belongs to the source instance: the export scrubs Reviewers to Anyone, Member
+Attribution actions/lines to Shared, omits rules whose criteria matched only on
+Member Attribution, switches off multi-condition rules that lost a Member
+Attribution criterion so they cannot widen, and strips any removed-member
+warning (including its widened-criteria suffix, clearing Needs Attention when
+no other warning text remains, unless the rule still holds unresolved blank
+slots); the adapter and the commit scrub any user references that remain in
+the same way.
 Validation applies the rules contract's stored checks
-(`storedTransactionRuleSchema`, `unavailableRuleFeature`,
-`autoSplitRuleIssues`), and the adapter reads both columns with the stored
+(`storedTransactionRuleSchema`, `autoSplitRuleIssues`), and the adapter reads both columns with the stored
 schemas, which the contract test freezes like the other JSON columns.
 Disabled+warned rules (`enabled === false && hasWarning === true`) with
 explicit unresolved blank slots (`[]` criterion ID lists or Auto-Split line
@@ -322,15 +380,16 @@ rule whose target account has since closed still restores: the API checks the
 account is open only when the rule is saved.
 Deleting a Payee, Category, Tag or account leaves rules naming it, as does a
 Fresh Start that couldn't carry one over, and the backup has no row to map
-that id to. Before validation, restore reconciles missing row references using
+that id to. The same goes for every Goal a rule links to, since backups leave
+Goals out. Before validation, restore reconciles missing row references using
 the shared lossless-vs-non-lossless helper (`reconcileDeadRuleReferences`):
 semantically lossless dead references (`is` / `has_any` criteria with at least
 one surviving ID, `removeTagIds`, and optional Auto-Split line `payeeId` /
 `tagIds`) are silently pruned so the rule keeps working with no source id
 surviving, while non-lossless dead references (widening criteria `is_not`,
 `has_none`, `has_all`, emptied `is` / `has_any` criteria, primary THEN actions
-`setPayeeId`, `setCategory`, `convertToTransfer`, `addTagIds`, and Auto-Split
-line `categoryId`) are converted into disabled+warned unresolved rules with
+`setPayeeId`, `setCategory`, `convertToTransfer`, `linkGoalId`, `addTagIds`,
+and Auto-Split line `categoryId`) are converted into disabled+warned unresolved rules with
 zero source IDs surviving instead of being dropped, and the preview emits a
 non-blocking `transaction_rules_disabled` warning listing them.
 

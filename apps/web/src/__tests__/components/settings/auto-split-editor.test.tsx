@@ -276,16 +276,39 @@ it("shows each preview line's amount and marks the +1¢ rounding leftover", asyn
 });
 
 it("shows a Viewer the Auto-Split lines without editing controls", async () => {
-	stubRulesApi([]);
-	await openDraft(
-		[costco],
-		splitActions({
-			type: "autoSplit",
-			mode: "percent",
-			lines: [percentLine("c-groceries", 5000), percentLine("c-gas", 5000)],
-		}),
-		"viewer",
+	stubRulesApi(
+		[],
+		{},
+		{
+			members: [
+				{
+					id: "m-ana",
+					budgetId: "budget-1",
+					userId: "u-ana",
+					name: "Ana",
+					email: "ana@example.com",
+					role: "owner",
+				},
+			],
+		},
 	);
+	await renderRulesSettings("viewer", {
+		showAttributionOnSolo: true,
+		initialEditor: {
+			draft: ruleDraft({
+				name: "Costco split",
+				conditions: [costco],
+				actions: splitActions({
+					type: "autoSplit",
+					mode: "percent",
+					lines: [
+						{ ...percentLine("c-groceries", 5000), attributedUserId: "u-ana" },
+						percentLine("c-gas", 5000),
+					],
+				}),
+			}),
+		},
+	});
 
 	await expect
 		.element(editor().getByRole("combobox", { name: "Auto-Split mode" }))
@@ -294,9 +317,90 @@ it("shows a Viewer the Auto-Split lines without editing controls", async () => {
 		.element(line(1).getByRole("combobox", { name: "Split line 1 category" }))
 		.toBeDisabled();
 	await expect
+		.element(
+			line(1).getByRole("combobox", {
+				name: "Split line 1 Member Attribution",
+			}),
+		)
+		.toBeDisabled();
+	await expect
+		.element(editor().getByRole("combobox", { name: "Member Attribution" }))
+		.toBeDisabled();
+	await expect
 		.element(editor().getByRole("button", { name: "Add split line" }))
 		.not.toBeInTheDocument();
 	await expect
 		.element(editor().getByRole("button", { name: "Remove split line 1" }))
 		.not.toBeInTheDocument();
+});
+
+it("offers Member Attribution condition, action, and per-split selectors on a solo Budget when showAttributionOnSolo is enabled", async () => {
+	const { mutations } = stubRulesApi(
+		[],
+		{},
+		{
+			members: [
+				{
+					id: "m-ana",
+					budgetId: "budget-1",
+					userId: "u-ana",
+					name: "Ana",
+					email: "ana@example.com",
+					role: "owner",
+				},
+			],
+		},
+	);
+	await renderRulesSettings("owner", {
+		showAttributionOnSolo: true,
+		initialEditor: {
+			draft: ruleDraft({
+				name: "Solo split",
+				conditions: [costco],
+				actions: splitActions({
+					type: "autoSplit",
+					mode: "percent",
+					lines: [percentLine("c-groceries", 5000), percentLine("c-gas", 5000)],
+				}),
+			}),
+		},
+	});
+
+	await editor().getByRole("button", { name: "Add Condition" }).click();
+	const condition2Field = editor().getByRole("combobox", {
+		name: "Condition 2 field",
+	});
+	await condition2Field.selectOptions("Member Attribution");
+	await expect
+		.element(condition2Field)
+		.toHaveDisplayValue("Member Attribution");
+	await editor().getByRole("button", { name: "Remove Condition 2" }).click();
+	await expect
+		.element(editor().getByRole("combobox", { name: "Member Attribution" }))
+		.toBeVisible();
+
+	await line(1)
+		.getByRole("combobox", { name: "Split line 1 Member Attribution" })
+		.selectOptions("Ana");
+	await line(2)
+		.getByRole("combobox", { name: "Split line 2 Member Attribution" })
+		.selectOptions("Shared");
+	await saveButton().click();
+
+	expect(mutations).toHaveBeenCalledWith(
+		rulesUrl,
+		"POST",
+		expect.objectContaining({
+			actions: expect.objectContaining({
+				classification: {
+					type: "autoSplit",
+					mode: "percent",
+					lines: [
+						{ ...percentLine("c-groceries", 5000), attributedUserId: "u-ana" },
+						{ ...percentLine("c-gas", 5000), attributedUserId: null },
+					],
+				},
+			}),
+		}),
+	);
 });

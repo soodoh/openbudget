@@ -13,6 +13,7 @@ import type {
 } from "@/lib/contracts/ledger";
 import type { ScheduledTransactionDto } from "@/lib/contracts/planning";
 import { queryKeys } from "@/lib/contracts/query-keys";
+import { makeAccount } from "../../account-fixture";
 import { renderRegister } from "./register-harness";
 
 const {
@@ -65,20 +66,14 @@ const mockBudgets: BudgetSummary[] = [
 ];
 
 const mockAccounts: AccountSummary[] = [
-	{
+	makeAccount({
 		id: "acc-checking",
-		budgetId: "budget-1",
 		name: "Main Checking",
 		type: "checking",
-		onBudget: true,
-		closed: false,
-		notes: null,
-		sortOrder: 0,
 		workingBalance: 95000,
 		clearedBalance: 100000,
 		unclearedBalance: -5000,
-		linkedCategoryId: null,
-	},
+	}),
 ];
 
 const mockTags: TagSummary[] = [
@@ -1096,20 +1091,13 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 	});
 
 	it("enforces closed-account guards on schedules and bulk selection", async () => {
-		const closedAccount: AccountSummary = {
+		const closedAccount: AccountSummary = makeAccount({
 			id: "acc-closed",
-			budgetId: "budget-1",
 			name: "Old Closed Card",
 			type: "credit_card",
-			onBudget: true,
 			closed: true,
-			notes: null,
 			sortOrder: 1,
-			workingBalance: 0,
-			clearedBalance: 0,
-			unclearedBalance: 0,
-			linkedCategoryId: null,
-		};
+		});
 
 		const closedTx: TransactionDto = {
 			...mockTransactions[1],
@@ -2027,20 +2015,15 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 	});
 
 	it("displays subtype badge and inline editable Account Notes in Tracking Account header for Owner/Editor", async () => {
-		const trackingAccount: AccountSummary = {
+		const trackingAccount: AccountSummary = makeAccount({
 			id: "acc-home",
-			budgetId: "budget-1",
 			name: "Primary Home",
 			type: "real_estate",
 			onBudget: false,
-			closed: false,
 			notes: "123 Oak St",
-			sortOrder: 0,
 			workingBalance: 45000000,
 			clearedBalance: 45000000,
-			unclearedBalance: 0,
-			linkedCategoryId: null,
-		};
+		});
 		useAccountsMock.mockReturnValue({
 			data: [trackingAccount],
 			isLoading: false,
@@ -2100,20 +2083,15 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 	});
 
 	it("renders Tracking Account header subtype badge and read-only Account Notes for Viewer", async () => {
-		const trackingAccount: AccountSummary = {
+		const trackingAccount: AccountSummary = makeAccount({
 			id: "acc-home",
-			budgetId: "budget-1",
 			name: "Primary Home",
 			type: "real_estate",
 			onBudget: false,
-			closed: false,
 			notes: "123 Oak St",
-			sortOrder: 0,
 			workingBalance: 45000000,
 			clearedBalance: 45000000,
-			unclearedBalance: 0,
-			linkedCategoryId: null,
-		};
+		});
 		useAccountsMock.mockReturnValue({
 			data: [trackingAccount],
 			isLoading: false,
@@ -2176,20 +2154,15 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 	});
 
 	it("switches between Transactions and Balance History tabs on Tracking Accounts for Editor and hides tabs on Budget Accounts", async () => {
-		const trackingAccount: AccountSummary = {
+		const trackingAccount: AccountSummary = makeAccount({
 			id: "acc-home",
-			budgetId: "budget-1",
 			name: "Primary Home",
 			type: "real_estate",
 			onBudget: false,
-			closed: false,
 			notes: "123 Oak St",
-			sortOrder: 0,
 			workingBalance: 45000000,
 			clearedBalance: 45000000,
-			unclearedBalance: 0,
-			linkedCategoryId: null,
-		};
+		});
 		useAccountsMock.mockReturnValue({
 			data: [trackingAccount, mockAccounts[0]],
 			isLoading: false,

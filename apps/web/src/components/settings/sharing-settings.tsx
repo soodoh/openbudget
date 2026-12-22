@@ -1,5 +1,11 @@
 import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
+import { MemberAvatar } from "@/components/member-avatar";
+import { InviteLinks } from "@/components/settings/invite-links";
+import {
+	LeaveBudgetButton,
+	TransferOwnershipDialog,
+} from "@/components/settings/membership-actions";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -18,7 +24,7 @@ import {
 	SelectTrigger,
 	SelectValue,
 } from "@/components/ui/select";
-import type { BudgetRole } from "@/lib/contracts/common";
+import { BUDGET_ROLE_LABELS, type BudgetRole } from "@/lib/contracts/common";
 import {
 	BudgetMemberRequestError,
 	useAddMember,
@@ -27,18 +33,14 @@ import {
 	useUpdateMemberRole,
 } from "@/lib/hooks/use-members";
 
-const roles: Record<BudgetRole, string> = {
-	owner: "Owner",
-	editor: "Editor",
-	viewer: "Viewer",
-};
-
 export function SharingSettings({
 	budgetId,
+	budgetName,
 	role,
 	signedInEmail,
 }: {
 	budgetId: string;
+	budgetName: string;
 	role: BudgetRole;
 	signedInEmail: string;
 }) {
@@ -118,6 +120,7 @@ export function SharingSettings({
 						</Button>
 					</form>
 				)}
+				{canManage && <InviteLinks budgetId={budgetId} />}
 				{error && (
 					<p role="alert" className="text-destructive">
 						{error === addMember.error &&
@@ -145,13 +148,24 @@ export function SharingSettings({
 								key={member.id}
 								className="flex flex-wrap items-center gap-x-3 gap-y-2 p-3"
 							>
+								<MemberAvatar
+									member={{
+										userId: member.userId,
+										name: member.name,
+										avatarMode: member.avatarMode,
+										avatarEmoji: member.avatarEmoji,
+										hasAvatarImage: member.hasAvatarImage,
+									}}
+								/>
 								<div className="min-w-0 flex-1 basis-40">
 									<p className="break-words font-medium">{member.name}</p>
 									<p className="break-words text-xs text-muted-foreground">
 										{member.email}
 									</p>
 								</div>
-								<Badge variant="secondary">{roles[member.role]}</Badge>
+								<Badge variant="secondary">
+									{BUDGET_ROLE_LABELS[member.role]}
+								</Badge>
 								{canManage && (
 									<div className="flex items-center gap-2">
 										<MemberRoleSelect
@@ -184,6 +198,26 @@ export function SharingSettings({
 						))}
 					</ul>
 				)}
+				{members.data && (
+					<div className="flex flex-wrap items-start gap-3">
+						{canManage && (
+							<TransferOwnershipDialog
+								budgetId={budgetId}
+								members={members.data}
+								signedInEmail={signedInEmail}
+							/>
+						)}
+						<LeaveBudgetButton
+							budgetId={budgetId}
+							budgetName={budgetName}
+							isSoleOwner={
+								role === "owner" &&
+								members.data.filter((member) => member.role === "owner")
+									.length <= 1
+							}
+						/>
+					</div>
+				)}
 			</CardContent>
 		</Card>
 	);
@@ -204,7 +238,7 @@ function MemberRoleSelect({
 }) {
 	return (
 		<Select
-			items={roles}
+			items={BUDGET_ROLE_LABELS}
 			value={role}
 			disabled={disabled}
 			onValueChange={(value) => {
@@ -215,7 +249,7 @@ function MemberRoleSelect({
 				<SelectValue />
 			</SelectTrigger>
 			<SelectContent>
-				{Object.entries(roles).map(([value, name]) => (
+				{Object.entries(BUDGET_ROLE_LABELS).map(([value, name]) => (
 					<SelectItem key={value} value={value}>
 						{name}
 					</SelectItem>

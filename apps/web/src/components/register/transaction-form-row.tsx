@@ -6,6 +6,8 @@ import {
 	Split,
 } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { GoalLinkSelect } from "@/components/goals/goal-link-controls";
+import { MemberAttributionSelect } from "@/components/member-attribution-controls";
 import { TagPicker } from "@/components/tags/tag-picker";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -20,7 +22,7 @@ import {
 	SelectTrigger,
 	SelectValue,
 } from "@/components/ui/select";
-import type { GridGroup } from "@/lib/contracts/budget";
+import type { GridGroup, MemberAvatarDto } from "@/lib/contracts/budget";
 import {
 	autofillCategoryId,
 	type BudgetMode,
@@ -29,6 +31,12 @@ import {
 	TRANSACTION_HIDE_ACTION_LABELS,
 	UNCATEGORIZED_TRANSACTION_LABELS,
 } from "@/lib/contracts/common";
+import {
+	type GoalLink,
+	goalLinkAmountRefusal,
+	goalLinkOf,
+	type LinkableGoal,
+} from "@/lib/contracts/goals";
 import type {
 	AccountSummary,
 	CreateTransactionInput,
@@ -66,6 +74,9 @@ interface TransactionFormRowProps {
 	accounts: AccountSummary[];
 	groups: GridGroup[];
 	tags?: TagSummary[];
+	attributionMembers?: readonly MemberAvatarDto[];
+	/** The Budget's Goals; only a Forecast Mode Budget has any to link. */
+	goals?: readonly LinkableGoal[];
 	currency: string;
 	defaultAccountId?: string;
 	initialTransferAccountId?: string;
@@ -83,17 +94,26 @@ function initialSplitsFromTransaction(
 	if (!tx || tx.splits.length === 0) {
 		return [createEmptySplitLine(0), createEmptySplitLine(1)];
 	}
-	return tx.splits.map((s) => ({
-		id: s.id,
-		persistedId: s.id,
-		categoryId: s.categoryId,
-		payeeId: s.payeeId,
-		transferAccountId: s.transferAccountId,
-		memo: s.memo ?? "",
-		...splitAmountInputs(s.amount, currency),
-		tagIds: s.tags.map((t) => t.id),
-		selectedTags: s.tags,
-	}));
+	const parentAttribution = tx.attributedUserId ?? null;
+	return tx.splits.map((s) => {
+		const goalLink = goalLinkOf(s);
+		return {
+			id: s.id,
+			persistedId: s.id,
+			categoryId: s.categoryId,
+			payeeId: s.payeeId,
+			transferAccountId: s.transferAccountId,
+			memo: s.memo ?? "",
+			...splitAmountInputs(s.amount, currency),
+			tagIds: s.tags.map((t) => t.id),
+			selectedTags: s.tags,
+			...(s.attributedUserId !== undefined &&
+			s.attributedUserId !== parentAttribution
+				? { attributedUserId: s.attributedUserId }
+				: {}),
+			...(goalLink ? { goalLink } : {}),
+		};
+	});
 }
 
 export function TransactionFormRow({
@@ -102,6 +122,8 @@ export function TransactionFormRow({
 	accounts,
 	groups,
 	tags: tagsProp,
+	attributionMembers,
+	goals,
 	currency,
 	defaultAccountId,
 	initialTransferAccountId,
@@ -174,6 +196,17 @@ export function TransactionFormRow({
 	const [tagIds, setTagIds] = useState<string[]>(
 		() => transaction?.tags.map((t) => t.id) ?? [],
 	);
+	const [attributedUserId, setAttributedUserId] = useState<string | null>(
+		() => {
+			if (transaction) return transaction.attributedUserId ?? null;
+			const acct = accounts.find((a) => a.id === initialAccountId);
+			return acct?.attributedUserId ?? null;
+		},
+	);
+	const [attributionDirty, setAttributionDirty] = useState(false);
+	const [goalLink, setGoalLink] = useState<GoalLink | null>(() =>
+		transaction ? goalLinkOf(transaction) : null,
+	);
 	const [validationError, setValidationError] = useState<string | null>(null);
 	const splitPreferenceKey = `openbudget:register:split-editor:${budgetId}`;
 	const [splitEditorExpanded, setSplitEditorExpanded] = useState(() => {
@@ -198,9 +231,21 @@ export function TransactionFormRow({
 
 	useEffect(() => {
 		if (!accountId && openAccounts.length > 0) {
-			setAccountId(defaultAccountId ?? openAccounts[0].id);
+			const fallback = defaultAccountId ?? openAccounts[0].id;
+			setAccountId(fallback);
+			if (!isEdit && !attributionDirty) {
+				const acct = accounts.find((a) => a.id === fallback);
+				setAttributedUserId(acct?.attributedUserId ?? null);
+			}
 		}
-	}, [accountId, defaultAccountId, openAccounts]);
+	}, [
+		accountId,
+		accounts,
+		attributionDirty,
+		defaultAccountId,
+		isEdit,
+		openAccounts,
+	]);
 
 	useEffect(() => {
 		function handleOutsideClick(event: MouseEvent) {
@@ -287,6 +332,9 @@ export function TransactionFormRow({
 						accounts,
 						source: sourceAccount,
 						budgetMode,
+						...(attributionMembers
+							? { parentAttributedUserId: attributedUserId }
+							: {}),
 					})
 				: null,
 		[
@@ -297,6 +345,8 @@ export function TransactionFormRow({
 			accounts,
 			sourceAccount,
 			budgetMode,
+			attributionMembers,
+			attributedUserId,
 		],
 	);
 
@@ -364,6 +414,18 @@ export function TransactionFormRow({
 		}
 	}
 
+	/** Lines that only took over the transaction's link take over the new one. */
+	function handleGoalLinkChange(next: GoalLink | null) {
+		if (goalLink) {
+			setSplitLines((lines) =>
+				lines.map((line) =>
+					line.goalLink === goalLink ? { ...line, goalLink: undefined } : line,
+				),
+			);
+		}
+		setGoalLink(next);
+	}
+
 	function handleCategoryChange(val: string | null) {
 		setCategoryDirty(true);
 		if (!val || val === RTA_VALUE) {
@@ -375,9 +437,18 @@ export function TransactionFormRow({
 			if (isTransfer || isReconciled) return;
 			setIsSplit(true);
 			setCategoryId(null);
-			if (splitLines.length === 0) {
-				setSplitLines([createEmptySplitLine(0), createEmptySplitLine(1)]);
-			}
+			// The link moves to the lines, where each one can be changed.
+			const lines =
+				splitLines.length === 0
+					? [createEmptySplitLine(0), createEmptySplitLine(1)]
+					: splitLines;
+			setSplitLines(
+				goalLink
+					? lines.map((line) =>
+							line.goalLink === undefined ? { ...line, goalLink } : line,
+						)
+					: lines,
+			);
 			return;
 		}
 		setIsSplit(false);
@@ -410,6 +481,15 @@ export function TransactionFormRow({
 		}
 		if (!evaluatedAmount.valid) {
 			setValidationError("Enter a valid outflow or inflow amount expression.");
+			return;
+		}
+
+		const goalLinkRefusal =
+			goals && goalLink && !isSplit
+				? goalLinkAmountRefusal(goalLink.goalLinkKind, evaluatedAmount.amount)
+				: null;
+		if (goalLinkRefusal) {
+			setValidationError(`${goalLinkRefusal}.`);
 			return;
 		}
 
@@ -467,6 +547,24 @@ export function TransactionFormRow({
 				payload.isHidden = isHidden;
 			}
 
+			if (
+				attributionMembers &&
+				attributedUserId !== (transaction.attributedUserId ?? null)
+			) {
+				payload.attributedUserId = attributedUserId;
+			}
+
+			if (goals && !isSplit) {
+				const saved = goalLinkOf(transaction);
+				if (
+					goalLink?.goalId !== saved?.goalId ||
+					goalLink?.goalLinkKind !== saved?.goalLinkKind
+				) {
+					payload.goalId = goalLink?.goalId ?? null;
+					payload.goalLinkKind = goalLink?.goalLinkKind ?? null;
+				}
+			}
+
 			if (!isTransfer) {
 				payload.payeeId = resolvedPayeeId;
 				if (resolvedPayeeName) {
@@ -496,7 +594,15 @@ export function TransactionFormRow({
 
 				if (isSplit && splitLinesChanged && splitValidation?.valid) {
 					payload.categoryId = null;
-					payload.splits = splitValidation.drafts;
+					// The server gives a split transaction's link to lines that leave
+					// theirs out, so a line showing No Goal says so.
+					payload.splits = goals
+						? splitValidation.drafts.map((draft) => ({
+								goalId: null,
+								goalLinkKind: null,
+								...draft,
+							}))
+						: splitValidation.drafts;
 				} else if (!isSplit && transaction.splits.length > 0) {
 					payload.splits = [];
 				}
@@ -521,9 +627,13 @@ export function TransactionFormRow({
 			amount: evaluatedAmount.amount,
 			memo: memo.trim() || null,
 			cleared,
-			reviewStatus: "reviewed",
 			tagIds,
 			...(isHidden ? { isHidden: true } : {}),
+			...(attributionMembers &&
+			attributedUserId !== (sourceAccount?.attributedUserId ?? null)
+				? { attributedUserId }
+				: {}),
+			...(goals && !isSplit ? goalLink : null),
 		};
 
 		if (isTransfer) {
@@ -667,6 +777,10 @@ export function TransactionFormRow({
 							onValueChange={(val) => {
 								if (!val || val === NO_ACCOUNT_VALUE) return;
 								setAccountId(val);
+								if (!isEdit && !attributionDirty) {
+									const acct = accounts.find((a) => a.id === val);
+									setAttributedUserId(acct?.attributedUserId ?? null);
+								}
 								if (transferAccountId === val) {
 									setTransferAccountId("");
 								}
@@ -974,6 +1088,41 @@ export function TransactionFormRow({
 					/>
 				</div>
 
+				{attributionMembers && (
+					<div className="space-y-1">
+						<Label htmlFor={`${formId}-attribution`} className="text-xs">
+							Member Attribution
+						</Label>
+						<MemberAttributionSelect
+							id={`${formId}-attribution`}
+							className="w-full"
+							members={attributionMembers}
+							value={attributedUserId}
+							onChange={(next) => {
+								setAttributionDirty(true);
+								setAttributedUserId(next ?? null);
+							}}
+						/>
+					</div>
+				)}
+
+				{goals && !isSplit && (
+					<div className="space-y-1">
+						<Label htmlFor={`${formId}-goal`} className="text-xs">
+							Goal
+						</Label>
+						<GoalLinkSelect
+							id={`${formId}-goal`}
+							ariaLabel="Goal"
+							className="w-full"
+							goals={goals}
+							value={goalLink}
+							amount={evaluatedAmount.amount}
+							onChange={handleGoalLinkChange}
+						/>
+					</div>
+				)}
+
 				<div className="flex flex-col justify-end space-y-1">
 					<Button
 						type="button"
@@ -1040,6 +1189,8 @@ export function TransactionFormRow({
 							currency={currency}
 							groups={groups}
 							tags={budgetTags}
+							attributionMembers={attributionMembers}
+							goals={goals}
 							payees={payees}
 							accounts={accounts}
 							source={sourceAccount}

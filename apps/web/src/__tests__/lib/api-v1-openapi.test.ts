@@ -30,13 +30,25 @@ describe("/api/v1 OpenAPI document", () => {
 			"/budgets/{budgetId}/accounts",
 			"/budgets/{budgetId}/accounts/{accountId}",
 			"/budgets/{budgetId}/accounts/{accountId}/balance-snapshots",
+			"/budgets/{budgetId}/months/{month}",
 			"/budgets/{budgetId}/reports/income-expense",
 			"/budgets/{budgetId}/reports/net-worth",
 			"/budgets/{budgetId}/reports/spending",
+			"/budgets/{budgetId}/scheduled-transactions",
+			"/budgets/{budgetId}/scheduled-transactions/{scheduledTransactionId}",
+			"/budgets/{budgetId}/targets",
+			"/budgets/{budgetId}/targets/{targetId}",
 			"/budgets/{budgetId}/transactions",
 			"/budgets/{budgetId}/transactions/{transactionId}",
 			"/user",
 		]);
+		// Cross-mode refusals are documented on the planning writes.
+		for (const operation of [
+			document.paths["/budgets/{budgetId}/months/{month}"].patch,
+			document.paths["/budgets/{budgetId}/targets"].post,
+		]) {
+			expect(operation.responses["422"]).toBeDefined();
+		}
 		expect(document.servers).toEqual([{ url: "/api/v1" }]);
 		expect(document.security).toEqual([{ bearerAuth: [] }]);
 		expect(document.components.securitySchemes.bearerAuth).toMatchObject({
@@ -93,6 +105,18 @@ describe("/api/v1 OpenAPI document", () => {
 			maximum: 3,
 		});
 		expect(JSON.stringify(document)).not.toMatch(/\$defs|__shared|\$schema/);
+	});
+
+	it("documents the 422 a Scheduled Transaction write can answer", () => {
+		const document = buildOpenApiDocument(API_V1_ENDPOINTS) as Json;
+		const paths = document.paths;
+		const collection = paths["/budgets/{budgetId}/scheduled-transactions"];
+		const item =
+			paths[
+				"/budgets/{budgetId}/scheduled-transactions/{scheduledTransactionId}"
+			];
+		expect(collection.post.responses["422"]).toBeDefined();
+		expect(item.patch.responses["422"]).toBeDefined();
 	});
 
 	it("states the 60-month limit on every report's end_month parameter", () => {

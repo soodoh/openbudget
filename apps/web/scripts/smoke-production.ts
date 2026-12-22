@@ -4,7 +4,11 @@ import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BudgetSummary, GridData } from "../src/lib/contracts/budget";
-import type { DashboardPreferences } from "../src/lib/contracts/dashboard";
+import { lastDayOfMonth } from "../src/lib/contracts/common";
+import type {
+	DashboardPreferences,
+	DashboardResponse,
+} from "../src/lib/contracts/dashboard";
 import { BACKUP_FORMAT_VERSION } from "../src/lib/contracts/export";
 import type { SavedFocusedView } from "../src/lib/contracts/focused-views";
 import type {
@@ -272,10 +276,14 @@ async function checkStandardBudget(
 			categories: ["Emergency Fund", "Vacation", "Tech/Home"],
 		},
 	]);
-	const groceries = starterGrid.groups
-		.flatMap((group) => group.categories)
-		.find(({ name }) => name === "Groceries");
-	assert.ok(groceries, "Standard budget has a Groceries category");
+	const everyday = starterGrid.groups.find(({ name }) => name === "Everyday");
+	const groceries = everyday?.categories.find(
+		({ name }) => name === "Groceries",
+	);
+	assert.ok(
+		everyday && groceries,
+		"Standard budget has a Groceries category in Everyday",
+	);
 	assert.equal(starterGrid.readyToAssign, 0);
 
 	const accountsPath = `${path}/accounts`;
@@ -514,7 +522,11 @@ async function checkStandardBudget(
 		invalidCount: 0,
 	});
 
-	const reportQuery = `?startMonth=${month}&endMonth=${month}`;
+	const reportRange = {
+		startDate: `${month}-01`,
+		endDate: lastDayOfMonth(month),
+	};
+	const reportQuery = `?${new URLSearchParams(reportRange)}`;
 	const reportPaths = {
 		spending: `${path}/reports/spending-breakdown${reportQuery}`,
 		income: `${path}/reports/income-expense${reportQuery}`,
@@ -524,7 +536,6 @@ async function checkStandardBudget(
 	const expenses = groceriesSpent + 475;
 	const net = 12500 - expenses;
 	const assets = openingBalance + net;
-	const reportRange = { startMonth: month, endMonth: month };
 	assert.deepEqual(
 		await owner(reportPaths.spending),
 		{
@@ -538,16 +549,60 @@ async function checkStandardBudget(
 				},
 				{ categoryId: null, categoryName: null, amount: 475 },
 			],
+			positiveInflowCategories: [],
 		},
-		"Reflect spending counts the card purchase once, not its payment",
+		"Reports spending counts the card purchase once, not its payment",
 	);
+	const payroll = (
+		await owner<{ id: string; name: string }[]>(`${path}/payees`)
+	).find(({ name }) => name === "Smoke Payroll");
+	assert.ok(payroll, "The import created the Smoke Payroll Payee");
+	const oneMonth = (amount: number) => ({ amounts: [amount], total: amount });
 	assert.deepEqual(await owner(reportPaths.income), {
 		...reportRange,
 		rows: [{ month, income: 12500, expenses, net }],
+		// The fixed smoke month is in the past.
+		completedMonths: 1,
+		total: { income: 12500, expenses, net },
+		incomeRows: [
+			{
+				source: "payee",
+				id: payroll.id,
+				name: payroll.name,
+				...oneMonth(12500),
+			},
+		],
+		expenseGroups: [
+			{
+				groupId: everyday.id,
+				groupName: everyday.name,
+				...oneMonth(groceriesSpent),
+				categories: [
+					{
+						categoryId: groceries.id,
+						categoryName: groceries.name,
+						...oneMonth(groceriesSpent),
+					},
+				],
+			},
+		],
+		uncategorizedExpenses: oneMonth(475),
 	});
 	assert.deepEqual(await owner(reportPaths.netWorth), {
 		...reportRange,
-		points: [{ month, assets, liabilities: 0, netWorth: assets }],
+		points: [
+			{
+				month,
+				isToday: false,
+				assets,
+				liabilities: 0,
+				netWorth: assets,
+				families: [
+					{ family: "cash", assets, liabilities: 0 },
+					{ family: "credit_cards", assets: 0, liabilities: 0 },
+				],
+			},
+		],
 	});
 
 	const transactionsCsvPath = `${path}/exports?format=csv`;
@@ -602,8 +657,10 @@ async function checkStandardBudget(
 		{ accountId: checking.id, starred: true },
 		403,
 	);
-	const dashboardPrefsPath = `${path}/dashboard/preferences`;
+	const dashboardPath = `${path}/dashboard`;
+	const dashboardPrefsPath = `${dashboardPath}/preferences`;
 	const dashboardPrefsResetPath = `${dashboardPrefsPath}/reset`;
+	await client().request(dashboardPath, "GET", undefined, 401);
 	await client().request(dashboardPrefsPath, "GET", undefined, 401);
 	await client().request(
 		dashboardPrefsPath,
@@ -612,6 +669,7 @@ async function checkStandardBudget(
 		401,
 	);
 	await client().request(dashboardPrefsResetPath, "POST", undefined, 401);
+	await viewer.request(dashboardPath, "GET", undefined, 403);
 	await viewer.request(dashboardPrefsPath, "GET", undefined, 403);
 	await viewer(
 		dashboardPrefsPath,
@@ -671,7 +729,7 @@ async function checkStandardBudget(
 	await viewer(
 		dashboardPrefsPath,
 		"PUT",
-		{ defaultLandingTab: "reflect" },
+		{ defaultLandingTab: "overview" },
 		400,
 	);
 	await viewer(
@@ -696,6 +754,13 @@ async function checkStandardBudget(
 		await owner<DashboardPreferences>(dashboardPrefsPath),
 		ownerDefaultPrefs,
 	);
+	const viewerDashboard = await viewer<DashboardResponse>(dashboardPath);
+	assert.equal(viewerDashboard.mode, "zero_based");
+	assert.ok(viewerDashboard.payloads.budget_snapshot);
+	assert.equal("accounts_summary" in viewerDashboard.payloads, false);
+	const ownerDashboard = await owner<DashboardResponse>(dashboardPath);
+	assert.ok(ownerDashboard.payloads.budget_snapshot);
+	assert.ok(ownerDashboard.payloads.accounts_summary);
 	const ownerUpdatedPrefs = await owner<DashboardPreferences>(
 		dashboardPrefsPath,
 		"PUT",
@@ -1177,7 +1242,7 @@ try {
 	await checkStandardBudget(owner, outsider, outsiderEmail);
 	await checkPersonalAccessTokens(owner, email);
 	console.log(
-		"Production smoke passed: SSR, auth, budget CRUD, templates, categories, money movement, credit cards, planning, scheduled auto-posting, CSV imports, Reflect reports, exports, settings, Hide Amounts, Differentiate Without Color, Focused Views, Starred Accounts, sharing, access isolation, Fresh Start, and Personal Access Tokens.",
+		"Production smoke passed: SSR, auth, budget CRUD, templates, categories, money movement, credit cards, planning, scheduled auto-posting, CSV imports, Reports, exports, settings, Hide Amounts, Differentiate Without Color, Focused Views, Starred Accounts, sharing, access isolation, Fresh Start, and Personal Access Tokens.",
 	);
 } finally {
 	server.kill();

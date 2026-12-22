@@ -1,0 +1,395 @@
+import {
+	type BudgetMode,
+	DASHBOARD_ACCOUNT_FAMILIES,
+	DASHBOARD_ACCOUNT_FAMILY_LABELS,
+	DASHBOARD_WIDGET_LABELS,
+	type DashboardAccountFamily,
+	type DashboardWidgetId,
+	type Day,
+	lastDayOfMonth,
+	type Month,
+	monthFromDay,
+} from "@/lib/contracts/common";
+import {
+	classifyDashboardAccountFamily,
+	type DashboardAccountFamilySummary,
+	type DashboardAccountsSummaryPayload,
+	type DashboardBudgetSnapshotForecastCategory,
+	type DashboardBudgetSnapshotForecastFlex,
+	type DashboardBudgetSnapshotPayload,
+	type DashboardBudgetSnapshotZeroBased,
+	type DashboardResponse,
+	type DashboardWidgetMeta,
+	type DashboardWidgetPayloads,
+	getDefaultDashboardPreferences,
+	normalizeDashboardPreferences,
+} from "@/lib/contracts/dashboard";
+import type { FxRateRefresher } from "@/lib/market-data/fx-rate-service";
+import { createFxRateService } from "@/lib/market-data/fx-runtime";
+import { getTodayInTimezone } from "@/lib/planning/occurrences";
+import { AccountService } from "./account-service";
+import { BudgetGridService } from "./budget-grid-service";
+import {
+	readStoredPreferenceRow,
+	requireBudgetForMember,
+} from "./dashboard-preferences-service";
+import { ForecastPlanningService } from "./forecast-planning-service";
+import type { LedgerDb } from "./payee-service";
+import { ScheduledTransactionService } from "./scheduled-transaction-service";
+
+interface DashboardWidgetContext {
+	db: LedgerDb;
+	budgetId: string;
+	mode: BudgetMode;
+	currency: string;
+	timezone: string;
+	today: Day;
+	month: Month;
+	ensureScheduledCatchUp: () => void;
+}
+
+type RegisteredDashboardWidgetId = keyof DashboardWidgetPayloads;
+
+interface DashboardWidgetDefinition<
+	K extends RegisteredDashboardWidgetId = RegisteredDashboardWidgetId,
+> {
+	id: K;
+	description: (ctx: DashboardWidgetContext) => string;
+	isEligible?: (ctx: DashboardWidgetContext) => boolean;
+	load: (
+		ctx: DashboardWidgetContext,
+	) => NonNullable<DashboardWidgetPayloads[K]>;
+}
+
+function loadZeroBasedBudgetSnapshot(
+	ctx: DashboardWidgetContext,
+): DashboardBudgetSnapshotZeroBased {
+	const grid = new BudgetGridService(ctx.db).getGridData(
+		ctx.budgetId,
+		ctx.month,
+	);
+	let overspentCount = 0;
+	let underfundedCount = 0;
+	let totalUnderfunded = 0;
+	let totalTargets = 0;
+	let activeTargets = 0;
+	let fundedTargets = 0;
+	let fundedTotal = 0;
+
+	for (const group of grid.groups) {
+		for (const cat of group.categories) {
+			if (!group.isHidden && !cat.isHidden) {
+				if (cat.available < 0) overspentCount++;
+				if (cat.plan.needed > 0) {
+					underfundedCount++;
+					totalUnderfunded += cat.plan.needed;
+				}
+			}
+			if (cat.plan.target !== null && cat.plan.targetProgress !== null) {
+				totalTargets++;
+				if (!cat.plan.targetSnoozed) {
+					activeTargets++;
+					const { baseline, shortfall } = cat.plan.targetProgress;
+					if (shortfall === 0) fundedTargets++;
+					fundedTotal += Math.max(0, baseline - shortfall);
+				}
+			}
+		}
+	}
+
+	const summary = grid.targetsSummary;
+	const currentMonthTotal = summary?.currentMonthTotal ?? 0;
+	const snoozedCount = summary?.snoozedCount ?? 0;
+	const snoozedSubtotal = summary?.snoozedSubtotal ?? 0;
+	const activeTargetTotal = Math.max(0, currentMonthTotal - snoozedSubtotal);
+	const progressPercent =
+		activeTargetTotal > 0
+			? Math.min(100, Math.round((fundedTotal / activeTargetTotal) * 100))
+			: activeTargets > 0
+				? 100
+				: 0;
+
+	return {
+		mode: "zero_based",
+		month: ctx.month,
+		readyToAssign: grid.readyToAssign,
+		overspentCount,
+		underfundedCount,
+		totalUnderfunded,
+		targets: {
+			totalCount: totalTargets,
+			activeCount: activeTargets,
+			fundedCount: fundedTargets,
+			currentMonthTotal,
+			activeTargetTotal,
+			fundedTotal,
+			progressPercent,
+			snoozedCount,
+			snoozedSubtotal,
+			nextMonthTotal: summary?.nextMonthTotal ?? null,
+			referenceMonthlyIncome: summary?.referenceMonthlyIncome ?? null,
+			incomeDelta: summary?.incomeDelta ?? null,
+		},
+	};
+}
+
+function loadForecastBudgetSnapshot(
+	ctx: DashboardWidgetContext,
+): DashboardBudgetSnapshotPayload {
+	const summary = new ForecastPlanningService(ctx.db).getMonth(
+		ctx.budgetId,
+		ctx.month,
+	);
+	const allRows = [...summary.rows, ...summary.hiddenActiveCategories];
+
+	let flex: DashboardBudgetSnapshotForecastFlex | null = null;
+	let category: DashboardBudgetSnapshotForecastCategory | null = null;
+
+	if (summary.layout === "flex") {
+		const flexRow = summary.rows.find(
+			(row) => row.target.kind === "flex_budget",
+		);
+		let fixedPlanned = 0;
+		let nonMonthlyPlanned = 0;
+		for (const row of allRows) {
+			if (row.groupKind !== "expense") continue;
+			if (row.flexBucket === "fixed") fixedPlanned += row.planned;
+			else if (row.flexBucket === "non_monthly") {
+				nonMonthlyPlanned += row.planned;
+			}
+		}
+		const dayOfMonth = Number(ctx.today.slice(8, 10));
+		const daysInMonth = Number(lastDayOfMonth(ctx.month).slice(8, 10));
+		const monthProgressPercent = Math.round((dayOfMonth / daysInMonth) * 100);
+
+		flex = {
+			planned: flexRow?.planned ?? 0,
+			actual: flexRow?.actual ?? 0,
+			remaining: flexRow?.remaining ?? 0,
+			rolloverActive: flexRow?.rolloverActive ?? false,
+			rolloverCarry: flexRow?.rolloverCarry ?? 0,
+			fixedPlanned,
+			nonMonthlyPlanned,
+			pacing: {
+				today: ctx.today,
+				dayOfMonth,
+				daysInMonth,
+				monthProgressPercent,
+			},
+		};
+	} else {
+		const allExpenseRows = allRows.filter((row) => row.groupKind === "expense");
+		let expensePlanned = 0;
+		let expenseActual = 0;
+		let expenseRolloverCarry = 0;
+		let expenseRemaining = 0;
+		let overBudgetCount = 0;
+		let onTrackCount = 0;
+		for (const row of allExpenseRows) {
+			expensePlanned += row.planned;
+			expenseActual += row.actual;
+			if (row.rolloverActive) {
+				expenseRolloverCarry += row.rolloverCarry;
+			}
+			expenseRemaining += row.remaining;
+			if (row.remaining < 0) overBudgetCount++;
+			else onTrackCount++;
+		}
+		category = {
+			expensePlanned,
+			expenseActual,
+			expenseRolloverCarry,
+			expenseRemaining,
+			overBudgetCount,
+			onTrackCount,
+			totalCategoryCount: allExpenseRows.length,
+		};
+	}
+
+	return {
+		mode: "forecast",
+		month: ctx.month,
+		layout: summary.layout,
+		leftToBudget: summary.totals.leftToBudget,
+		expectedIncome: summary.totals.expectedIncome,
+		plannedExpenses: summary.totals.plannedExpenses,
+		plannedGoals: summary.totals.plannedGoals,
+		actualIncome: summary.totals.actualIncome,
+		actualExpenses: summary.totals.actualExpenses,
+		flex,
+		category,
+	};
+}
+
+function loadBudgetSnapshot(
+	ctx: DashboardWidgetContext,
+): DashboardBudgetSnapshotPayload {
+	ctx.ensureScheduledCatchUp();
+	return ctx.mode === "zero_based"
+		? loadZeroBasedBudgetSnapshot(ctx)
+		: loadForecastBudgetSnapshot(ctx);
+}
+
+function loadAccountsSummary(
+	ctx: DashboardWidgetContext,
+): DashboardAccountsSummaryPayload {
+	ctx.ensureScheduledCatchUp();
+	const accounts = new AccountService(ctx.db).list(ctx.budgetId);
+	const totals = new Map<
+		DashboardAccountFamily,
+		{ balance: number; accountCount: number }
+	>(
+		DASHBOARD_ACCOUNT_FAMILIES.map((family) => [
+			family,
+			{ balance: 0, accountCount: 0 },
+		]),
+	);
+
+	let totalBalance = 0;
+	let openAccountCount = 0;
+	for (const account of accounts) {
+		if (account.closed) continue;
+		const family = classifyDashboardAccountFamily(account);
+		const bucket = totals.get(family);
+		if (bucket) {
+			bucket.balance += account.workingBalance;
+			bucket.accountCount += 1;
+		}
+		totalBalance += account.workingBalance;
+		openAccountCount += 1;
+	}
+
+	const families: DashboardAccountFamilySummary[] =
+		DASHBOARD_ACCOUNT_FAMILIES.map((family) => {
+			const bucket = totals.get(family) ?? { balance: 0, accountCount: 0 };
+			return {
+				family,
+				label: DASHBOARD_ACCOUNT_FAMILY_LABELS[family],
+				balance: bucket.balance,
+				accountCount: bucket.accountCount,
+			};
+		});
+
+	return {
+		totalBalance,
+		openAccountCount,
+		families,
+	};
+}
+
+/**
+ * Internal widget registry for the visible-only Dashboard aggregator.
+ * Subsequent widget slices plug in by registering a definition here.
+ */
+const DASHBOARD_WIDGET_REGISTRY: ReadonlyMap<
+	DashboardWidgetId,
+	DashboardWidgetDefinition
+> = new Map<DashboardWidgetId, DashboardWidgetDefinition>([
+	[
+		"budget_snapshot",
+		{
+			id: "budget_snapshot",
+			description: (ctx) =>
+				ctx.mode === "zero_based"
+					? "Ready to Assign, overspent and underfunded counts, and Targets Summary progress."
+					: "Left to Budget, Expected Income vs. Planned Expenses, and monthly spending progress.",
+			load: loadBudgetSnapshot,
+		},
+	],
+	[
+		"accounts_summary",
+		{
+			id: "accounts_summary",
+			description: () =>
+				"Open account balances rolled up across Cash, Credit Cards, and Tracking families.",
+			load: loadAccountsSummary,
+		},
+	],
+]);
+
+function assignPayload<K extends RegisteredDashboardWidgetId>(
+	payloads: DashboardWidgetPayloads,
+	definition: DashboardWidgetDefinition<K>,
+	ctx: DashboardWidgetContext,
+): void {
+	payloads[definition.id] = definition.load(ctx);
+}
+
+export class DashboardService {
+	constructor(
+		private readonly db: LedgerDb,
+		private readonly fxRates: FxRateRefresher = createFxRateService(db),
+	) {}
+
+	/**
+	 * The member's dashboard. When the Accounts Summary widget is shown, today's
+	 * FX rates are cached first so its balances include foreign-currency Holdings.
+	 */
+	async getDashboard(
+		userId: string,
+		budgetId: string,
+		options?: { now?: Date },
+	): Promise<DashboardResponse> {
+		const budgetRow = requireBudgetForMember(this.db, userId, budgetId);
+		const stored = readStoredPreferenceRow(this.db, userId, budgetId);
+		const preferences = stored
+			? normalizeDashboardPreferences(stored, budgetRow.mode)
+			: getDefaultDashboardPreferences(budgetRow.mode);
+
+		const now = options?.now ?? new Date();
+		const today = getTodayInTimezone(budgetRow.timezone, now);
+		const month = monthFromDay(today);
+
+		let caughtUp = false;
+		const ctx: DashboardWidgetContext = {
+			db: this.db,
+			budgetId: budgetRow.id,
+			mode: budgetRow.mode,
+			currency: budgetRow.currency,
+			timezone: budgetRow.timezone,
+			today,
+			month,
+			ensureScheduledCatchUp: () => {
+				if (caughtUp) return;
+				caughtUp = true;
+				new ScheduledTransactionService(this.db).catchUp(budgetRow.id, now);
+			},
+		};
+
+		const hiddenSet = new Set<DashboardWidgetId>(preferences.hiddenWidgetIds);
+		if (!hiddenSet.has("accounts_summary")) {
+			await this.fxRates.refreshBudgetRates(budgetRow.id);
+		}
+		const widgets: DashboardWidgetMeta[] = [];
+		const payloads: DashboardWidgetPayloads = {};
+
+		for (const widgetId of preferences.widgetOrder) {
+			const definition = DASHBOARD_WIDGET_REGISTRY.get(widgetId);
+			if (!definition) continue;
+			if (definition.isEligible && !definition.isEligible(ctx)) continue;
+
+			const visible = !hiddenSet.has(widgetId);
+			widgets.push({
+				id: widgetId,
+				label: DASHBOARD_WIDGET_LABELS[widgetId],
+				description: definition.description(ctx),
+				visible,
+			});
+
+			if (visible) {
+				assignPayload(payloads, definition, ctx);
+			}
+		}
+
+		return {
+			budgetId: budgetRow.id,
+			mode: budgetRow.mode,
+			currency: budgetRow.currency,
+			month,
+			today,
+			preferences,
+			widgets,
+			payloads,
+		};
+	}
+}

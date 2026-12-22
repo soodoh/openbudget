@@ -1,5 +1,122 @@
 # web
 
+## 0.48.0
+
+### Minor Changes
+
+- 72facb4: Income vs. Expense has an Average column, which leaves out months that have not ended unless you include the current month. In Forecast Mode you can group income by Payee as well as by Category.
+
+## 0.47.0
+
+### Minor Changes
+
+- 3abe539: Income vs. Expense is now a monthly table with a Total column: income by Payee (Zero-Based Mode) or income Category (Forecast Mode), and expenses by collapsible Category Group and Category, with refunds netted against spending. Click any amount to list the transactions behind it.
+
+## 0.46.1
+
+### Patch Changes
+
+- 9df1f41: Split lines keep the order they were entered or posted in. Splits that already read back shuffled show in that order too.
+
+## 0.46.0
+
+### Minor Changes
+
+- ceeb1e8: Let Transaction Rules link transactions to your Goals in Forecast Mode. Add **Link to Goal** to a rule, pick the Goal, and choose **Contribution** or **Spend from Goal**, and matching imports and Bank Sync transactions are linked as they arrive. The rule preview and Transaction X-Ray show the link before you save, applying a rule to past transactions links those too, and Undo puts the earlier links back.
+
+## 0.45.0
+
+### Minor Changes
+
+- 2470a31: Accounts now record the day they closed. Net Worth counts a closed account up to that day and leaves it out afterwards, even if it closed with a balance left. Accounts that were already closed are dated by their last transaction or balance snapshot.
+- 6e1a3af: Spending Breakdown lists Positive Inflow Categories, those refunded more than they spent, in their own section.
+- fc443a2: Add a Spending Trends report: spending per month as stacked bars by Category Group, with each group's Categories one click away and a drill-down to the transactions behind any figure.
+
+## 0.44.0
+
+### Minor Changes
+
+- 113b168: Link transactions to your Goals in Forecast Mode. Mark a purchase as **Spend from Goal** and it comes out of the Save Up Goal's Net Funded instead of that month's Actual, so a planned trip no longer blows your Travel budget, even when you pay by credit card. Mark a deposit as a **Contribution** and it counts toward the Goal. Link or unlink from the Register (one transaction, one split line, or a whole selection) or with one click from the Goal itself, where linked card purchases remind you to pay the card back from savings.
+- a730f83: Net Worth now uses Account Balance Snapshots for every account, ends with a Today point that matches your account balances, and breaks assets and liabilities down by account family. Click a point to list that month's transactions.
+
+## 0.43.0
+
+### Minor Changes
+
+- 9dd6373: Filter Forecast Mode reports by Flex Bucket (Include or Exclude Fixed, Non-Monthly and Flex). Categories in a By Group Category Group count in the group's bucket.
+
+## 0.42.0
+
+### Minor Changes
+
+- e4bfbda: Click a figure in Spending Breakdown or Income vs. Expense to list the transactions behind it in a drawer under the report, with search and a jump to each one in its account register.
+
+## 0.41.0
+
+### Minor Changes
+
+- 5beb6aa: Fund Save Up Goals from your accounts. Each Goal can claim a fixed amount or the full balance of any open checking, savings, cash or investment account, and one account can fund several Goals. Sliders mark the most a Goal can claim safely, and Net Funded, the projection curve and status update as you drag. The new Account Allocation Guard shows how each account is shared out, flags accounts that are over-allocated, and fixes them in one click with **Trim to fit**, which takes the overflow from the last Goals in your list first.
+- 1a5b55f: Filter reports by Tag (Any or All, plus Exclude) and by Member Attribution (Shared or a member). Split lines match by their own Member Attribution, and Net Worth by each account's.
+
+## 0.40.1
+
+### Patch Changes
+
+- b99536f: Refuse to change a Holding's quote currency unless its manual price and average cost basis are restated, so an amount is never read in the wrong currency. Holdings CSV import and direct Holding updates now follow the same rule.
+
+## 0.40.0
+
+### Minor Changes
+
+- 82e8a65: Plan Save Up Goals in Forecast Mode. The new **Goals** workspace lets Owners and Editors create, edit, reorder, complete and archive Goals with a target amount, optional target date, Monthly Planned amount and optional expected annual growth. Each Goal shows a compounding projection curve and an Ahead, On track or At risk status. Active Goals count as Planned Goals and reduce Left to Budget in the Forecast month and the yearly Budget Calendar.
+- 3faa998: Narrow every report with Include and Exclude filters on accounts, account families, Category Groups, Categories (or Uncategorized) and Payees (or No Payee), from a searchable Filters popover in the Reports command bar.
+
+## 0.39.0
+
+### Minor Changes
+
+- 6ec5551: Pick report dates to the day from calendar presets, rolling windows, All Time or a custom range, in a command bar that every report shares and that stays in view while you scroll.
+
+### Patch Changes
+
+- 902b7fc: Fix how the two sides of a transfer follow each other. When the sides have different bank dates, editing one side no longer overwrites the other's date, a reconciled side stays untouched by edits to the other, and either side can be moved to another account. Turning a synced transfer back into a normal transaction, or dropping a split transfer line, no longer lets the deleted side come back on the next sync, and the remaining transaction isn't auto-paired again. A reconciled side that an API override moves to another account stops being reconciled.
+
+## 0.38.0
+
+### Minor Changes
+
+- c5be3ea: Add off-budget Investment Transactions (buy, sell, split, dividend, interest, contribution, withdrawal) with exact weighted average cost basis and cash settlement updates, plus an atomic CSV Holdings importer with row-level preview, on the Investment Account detail page.
+
+## 0.37.0
+
+### Minor Changes
+
+- 0c2fcd5: Price Holdings automatically from your own Tiingo, Twelve Data or CoinGecko Demo API key. Owners add, replace, turn off and remove keys in **Settings > Market Data**; keys are encrypted with `OPENBUDGET_ENCRYPTION_KEY_FILE` and never shown again or included in a Budget Backup. Prices refresh once a day, and Owners and Editors can use the new **Refresh Prices** button on Investments and each Investment Account. Manual prices are never overwritten. Each refresh records a daily Account Balance Snapshot for every Investment Account valued from Holdings, and the Net Worth report now uses those snapshots for each month instead of today's value.
+
+## 0.36.0
+
+### Minor Changes
+
+- 0142665: Convert foreign-currency Holdings into the budget's currency with zero-key daily FX rates from Frankfurter (falling back to ExchangeRate-API), cached in `fx_rate_cache`. Foreign-currency Holdings show an FX badge with the applied rate, `OPENBUDGET_FRANKFURTER_BASE_URL` sets the instance's Frankfurter server, and a budget Owner can point a budget at its own server in the new **Settings > Market Data** page.
+
+## 0.35.0
+
+### Minor Changes
+
+- df816f1: Household collaboration and the Review Queue. Owners can share a Budget with a single-use, 14-day invite link (no email needed) that works for existing and newly registered users, and any member can Leave Budget or an Owner can Transfer Ownership. Removing a member or demoting them to Viewer now clears their Reviewer assignments, and removal also resets their Member Attribution to Shared. Transaction Rules that named them fall back to Anyone or Shared with a warning. Accounts, transactions and split lines carry a Member Attribution (Shared by default, inherited from the account, overridable per split) with badges and filters on shared Budgets. New transactions are flagged for review per Budget settings (imported, scheduled, uncategorized, and an opt-in Reviewer from attribution). The new Review Queue page has Reviewer tabs, batch groupings, bulk Mark Reviewed and Reassign, mobile quick-review cards with Undo, and a navigation badge. Members can pick initials, an emoji or an uploaded image as their avatar. Fresh Start carries over members, roles and account attribution, with an opt-out. Budget Backups leave out Member Attribution and the new review preferences, so a restored Budget starts from the defaults.
+
+## 0.34.0
+
+### Minor Changes
+
+- 89a97aa: Migrate YNAB Direct API category Targets (`MF`, `NEED`, `TB`, `TBD`, `DEBT`, including `cc_payoff_by_date`), month-scoped Target Snoozes, and Scheduled Transactions across all 13 frequencies (with splits, top-level and split transfers, and unified Flag-to-Tag mapping).
+
+## 0.33.0
+
+### Minor Changes
+
+- a739c4c: Add the Variant C Focus Stream customizable Dashboard with a collapsible Widget Dock, pointer and keyboard @dnd-kit vertical reordering, visible-only server aggregation (`GET /api/budgets/$budgetId/dashboard`), Budget Snapshot (Zero-Based and Forecast Mode), Accounts Summary bands, and uniform Hide Amounts masking.
+
 ## 0.32.1
 
 ### Patch Changes

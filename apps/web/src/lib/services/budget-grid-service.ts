@@ -46,7 +46,10 @@ import { requireCategoryInBudget } from "./category-service";
 
 import { linksToTrackingAccount } from "./ledger-line-items";
 import { ServiceError } from "./payee-service";
-import { startBudgetMoveBatch } from "./recent-moves-service";
+import {
+	type BudgetMoveSource,
+	startBudgetMoveBatch,
+} from "./recent-moves-service";
 import { readScheduledOutflowProjections } from "./scheduled-outflow-projections";
 
 export type { GridCategory, GridData, GridGroup } from "../contracts/budget";
@@ -778,6 +781,33 @@ export class BudgetGridService {
 		actorUserId: string,
 	): void {
 		if (!isValidMonth(month)) throw new BudgetGridError("Invalid budget month");
+		this.setAssignments(
+			budgetId,
+			month,
+			[{ categoryId, assigned: amount }],
+			actorUserId,
+		);
+	}
+
+	/**
+	 * Sets each Category's **Assigned** for `month` to an absolute amount, as
+	 * one Recent Moves batch and one transaction: a refusal on any row applies
+	 * none. `source` records the Personal Access Token behind an `/api/v1` call.
+	 */
+	setAssignments(
+		budgetId: string,
+		month: Month,
+		assignments: readonly { categoryId: string; assigned: number }[],
+		actorUserId: string,
+		source?: BudgetMoveSource,
+	): void {
+		if (!isValidMonth(month)) throw new BudgetGridError("Invalid budget month");
+		const seen = new Set<string>();
+		for (const { categoryId } of assignments) {
+			if (seen.has(categoryId))
+				throw new BudgetGridError("Duplicate Category in assignments");
+			seen.add(categoryId);
+		}
 		this.db.transaction((tx) => {
 			const batch = startBudgetMoveBatch(
 				tx,
@@ -785,13 +815,42 @@ export class BudgetGridService {
 				month,
 				"assign",
 				actorUserId,
+				source,
 			);
 			requireZeroBasedMode(tx, budgetId);
-			requireCategoryInBudget(tx, budgetId, categoryId);
-			const before = readAssigned(tx, categoryId, month);
-			writeAssigned(tx, categoryId, month, amount);
-			batch.recordAssignment(categoryId, before, amount);
+			for (const { categoryId, assigned } of assignments) {
+				requireCategoryInBudget(tx, budgetId, categoryId);
+				const before = readAssigned(tx, categoryId, month);
+				writeAssigned(tx, categoryId, month, assigned);
+				batch.recordAssignment(categoryId, before, assigned);
+			}
 		});
+	}
+
+	/**
+	 * The stored **Assigned** rows of `month` with the **Budget Revision** each
+	 * last changed at. Categories never assigned in the month have no row.
+	 */
+	listAssignments(
+		budgetId: string,
+		month: Month,
+	): { id: string; categoryId: string; updatedRevision: number }[] {
+		return this.db
+			.select({
+				id: monthlyBudget.id,
+				categoryId: monthlyBudget.categoryId,
+				updatedRevision: monthlyBudget.updatedRevision,
+			})
+			.from(monthlyBudget)
+			.innerJoin(category, eq(monthlyBudget.categoryId, category.id))
+			.innerJoin(categoryGroup, eq(category.groupId, categoryGroup.id))
+			.where(
+				and(
+					eq(categoryGroup.budgetId, budgetId),
+					eq(monthlyBudget.month, month),
+				),
+			)
+			.all();
 	}
 
 	applyAssignmentBatch(

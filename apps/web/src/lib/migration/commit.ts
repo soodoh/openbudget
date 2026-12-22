@@ -1,4 +1,4 @@
-import { inArray, sql } from "drizzle-orm";
+import { eq, inArray, max, sql } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import type { SQLiteTable } from "drizzle-orm/sqlite-core";
 import type * as schema from "@/db/schema";
@@ -13,6 +13,7 @@ import {
 	forecastRolloverMove,
 	forecastRolloverReset,
 	importMapping,
+	investmentHolding,
 	monthlyBudget,
 	payee,
 	scheduledTransaction,
@@ -30,12 +31,21 @@ import {
 	transactionSplitTag,
 	transactionTag,
 } from "@/db/schema";
+import {
+	DEFAULT_CASH_SETTLEMENT_BALANCE,
+	DEFAULT_INVESTMENT_VALUATION_MODE,
+} from "@/lib/contracts/common";
+import { createHoldingInputSchema } from "@/lib/contracts/investments";
 import type { MigrationCommitResult } from "@/lib/contracts/migration";
 import { generateId } from "@/lib/id";
+import { normalizeDecimalString } from "@/lib/investments/decimal";
+import { budgetValuationDate } from "@/lib/market-data/budget-valuation-date";
 import { insertBudget } from "@/lib/services/budget-service";
 import { planTargetColumnValues } from "@/lib/services/forecast-plan-store";
+import type { DbExecutor } from "@/lib/services/payee-service";
 import {
 	mapRuleReferences,
+	scrubRuleUserReferences,
 	withoutRemovedMemberWarningsForRule,
 } from "@/lib/transaction-rule-references";
 import {
@@ -86,6 +96,37 @@ function resolver(ids: ReadonlyMap<string, string>, kind: string) {
 function optional(resolve: (ref: string) => string) {
 	return (ref: string | null): string | null =>
 		ref === null ? null : resolve(ref);
+}
+
+/**
+ * Dates each imported closed account by its last activity: the later of its
+ * last ledger entry and last Account Balance Snapshot. With neither, it was
+ * last updated by this import, so it takes today in the Budget's timezone.
+ */
+function dateClosedAccounts(
+	tx: DbExecutor,
+	budgetId: string,
+	accountIds: string[],
+): void {
+	if (accountIds.length === 0) return;
+	const today = budgetValuationDate(tx, budgetId, new Date());
+	for (const id of accountIds) {
+		const entry = tx
+			.select({ day: max(transaction.date) })
+			.from(transaction)
+			.where(eq(transaction.accountId, id))
+			.get();
+		const snapshot = tx
+			.select({ day: max(accountBalanceSnapshot.date) })
+			.from(accountBalanceSnapshot)
+			.where(eq(accountBalanceSnapshot.accountId, id))
+			.get();
+		const days = [entry?.day, snapshot?.day].filter((day) => day != null);
+		tx.update(financialAccount)
+			.set({ closedDate: days.sort().at(-1) ?? today })
+			.where(eq(financialAccount.id, id))
+			.run();
+	}
 }
 
 /**
@@ -154,6 +195,10 @@ export function commitNormalizedImport(
 					onBudget: account.onBudget,
 					closed: account.closed,
 					notes: account.notes,
+					valuationMode:
+						account.valuationMode ?? DEFAULT_INVESTMENT_VALUATION_MODE,
+					cashSettlementBalance:
+						account.cashSettlementBalance ?? DEFAULT_CASH_SETTLEMENT_BALANCE,
 					sortOrder: account.sortOrder,
 				})),
 			);
@@ -272,6 +317,28 @@ export function commitNormalizedImport(
 			);
 			insertAll(
 				tx,
+				investmentHolding,
+				data.investmentHoldings.map((holding) => {
+					// Write what validation accepted: trimmed, upper-cased and
+					// normalized, as the Holding service stores it.
+					const parsed = createHoldingInputSchema.parse(holding);
+					return {
+						id: generateId(),
+						accountId: accountId(holding.accountRef),
+						symbol: parsed.symbol ?? null,
+						name: parsed.name,
+						assetClass: parsed.assetClass,
+						quantity: normalizeDecimalString(parsed.quantity),
+						averageCostBasis: parsed.averageCostBasis,
+						quoteCurrency: parsed.quoteCurrency ?? holding.quoteCurrency,
+						pricingSource: holding.pricingSource,
+						manualPrice: parsed.manualPrice ?? null,
+						externalHoldingId: parsed.externalHoldingId ?? null,
+					};
+				}),
+			);
+			insertAll(
+				tx,
 				accountBalanceSnapshot,
 				data.balanceSnapshots.map((snapshot) => ({
 					id: generateId(),
@@ -315,6 +382,14 @@ export function commitNormalizedImport(
 				}),
 			);
 			insertAll(tx, transaction, ledgerRows);
+			// After transactions and snapshots, which date the closed accounts.
+			dateClosedAccounts(
+				tx,
+				budgetId,
+				data.accounts
+					.filter(({ closed }) => closed)
+					.map(({ ref }) => accountId(ref)),
+			);
 			// After transactions: a linked occurrence points at one.
 			insertAll(
 				tx,
@@ -467,27 +542,34 @@ export function commitNormalizedImport(
 				category: categoryId,
 				tag: tagId,
 				account: accountId,
+				// A backup has no Goals, so its adapter already unlinked them.
+				goal: () => null,
 				reviewer: () => null,
 				memberAttribution: () => null,
 			};
 			insertAll(
 				tx,
 				transactionRule,
-				data.transactionRules.map((rule, priority) => {
-					const mapped = mapRuleReferences(rule, ({ kind, id }) =>
-						restoredIdByKind[kind](id),
-					);
-					return {
-						id: generateId(),
-						budgetId,
-						name: rule.name,
-						priority,
-						enabled: rule.enabled,
-						stopProcessing: rule.stopProcessing,
-						...mapped,
-						...withoutRemovedMemberWarningsForRule(rule, mapped),
-					};
-				}),
+				data.transactionRules
+					.flatMap((rule) => {
+						const scrubbed = scrubRuleUserReferences(rule);
+						return scrubbed ? [scrubbed] : [];
+					})
+					.map((rule, priority) => {
+						const mapped = mapRuleReferences(rule, ({ kind, id }) =>
+							restoredIdByKind[kind](id),
+						);
+						return {
+							id: generateId(),
+							budgetId,
+							name: rule.name,
+							priority,
+							enabled: rule.enabled,
+							stopProcessing: rule.stopProcessing,
+							...mapped,
+							...withoutRemovedMemberWarningsForRule(rule, mapped),
+						};
+					}),
 			);
 			const views = data.focusedViews.map((view, sortOrder) => ({
 				id: generateId(),
