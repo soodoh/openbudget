@@ -21,7 +21,6 @@ function ensureVisualFreezeStyle(): void {
 async function resetVisualState(): Promise<void> {
 	ensureVisualFreezeStyle();
 	document.documentElement.classList.remove("dark", "light");
-	document.documentElement.style.colorScheme = "";
 	if (document.activeElement instanceof HTMLElement) {
 		document.activeElement.blur();
 	}

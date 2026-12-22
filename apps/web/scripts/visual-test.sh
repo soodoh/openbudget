@@ -11,7 +11,8 @@ Suites:
 
 Options:
   --update                Regenerate reference PNGs for matching specs (requires at least
-                          one filter argument; refused when GITHUB_ACTIONS is non-empty)
+                          one filter argument before any '--'; refused when GITHUB_ACTIONS
+                          is non-empty)
   --repeat <count>        Run the app suite <count> times sequentially against the built
                           server to verify zero-diff repeatability (app suite only)
   -h, --help              Show this help message
@@ -46,6 +47,9 @@ update=0
 repeat=1
 repeat_set=0
 filters=()
+# Arguments after '--' go to the test runner as they are. They can be option
+# values, so they never count as the filter that --update requires.
+passthrough=()
 
 while [[ $# -gt 0 ]]; do
 	case "$1" in
@@ -67,10 +71,8 @@ while [[ $# -gt 0 ]]; do
 			;;
 		--)
 			shift
-			while [[ $# -gt 0 ]]; do
-				filters+=("$1")
-				shift
-			done
+			passthrough=("$@")
+			break
 			;;
 		-*)
 			fail "unknown option: $1"
@@ -94,7 +96,7 @@ fi
 if [[ "$update" -eq 1 ]]; then
 	has_filter=0
 	for arg in "${filters[@]}"; do
-		if [[ "$arg" != -* && -n "$arg" ]]; then
+		if [[ -n "$arg" ]]; then
 			has_filter=1
 			break
 		fi
@@ -178,18 +180,43 @@ archive_changed_screenshots() {
 	fi
 }
 
+# Vitest writes only the actual and diff PNGs for a mismatch, so put the
+# committed reference beside them as the expected image.
+export_expected_screenshots() {
+	local results_dir=visual-results/components
+	local actual relative spec name stem suffix reference
+	[[ -d "$results_dir" ]] || return 0
+	while IFS= read -r -d "" actual; do
+		relative=${actual#"$results_dir"/}
+		spec=${relative%/*}
+		name=${relative##*/}
+		stem=${name%-actual-*}
+		suffix=${name##*-actual-}
+		reference="${spec%/*}/__screenshots__/${spec##*/}/$stem-$suffix"
+		if [[ -f "$reference" ]]; then
+			cp "$reference" "${actual%/*}/$stem-expected-$suffix"
+		fi
+	done < <(find "$results_dir" -type f -name "*-actual-*.png" -print0)
+}
+
 if [[ "$VISUAL_SUITE" == "components" ]]; then
 	if [[ "$VISUAL_UPDATE" == "1" ]]; then
 		snapshot_hashes apps/web/visual /tmp/visual-before.sha256
 	fi
 	cmd=(bun --bun ./node_modules/.bin/vitest run --config vitest.visual.config.ts)
 	if [[ "$VISUAL_UPDATE" == "1" ]]; then
-		cmd+=(--update)
+		# Vitest reads the next argument as the value of a bare --update.
+		cmd+=(--update=all)
 	fi
 	if [[ $# -gt 0 ]]; then
 		cmd+=("$@")
 	fi
-	"${cmd[@]}"
+	status=0
+	"${cmd[@]}" || status=$?
+	if [[ "$status" -ne 0 ]]; then
+		export_expected_screenshots || true
+		exit "$status"
+	fi
 	if [[ "$VISUAL_UPDATE" == "1" ]]; then
 		archive_changed_screenshots apps/web/visual /tmp/visual-before.sha256
 	fi
@@ -230,6 +257,9 @@ create_args=(
 )
 if [[ "${#filters[@]}" -gt 0 ]]; then
 	create_args+=("${filters[@]}")
+fi
+if [[ "${#passthrough[@]}" -gt 0 ]]; then
+	create_args+=("${passthrough[@]}")
 fi
 
 container_id="$(docker create "${create_args[@]}")"

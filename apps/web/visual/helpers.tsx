@@ -20,12 +20,11 @@ export interface RenderVisualOptions {
 	readonly wrapperClassName?: string;
 }
 
-/** Applies the requested theme class and color-scheme to the root document element. */
+/** Applies the requested theme class to the root document element. */
 export function setVisualTheme(theme: VisualTheme): void {
 	const root = document.documentElement;
 	root.classList.remove("dark", "light");
 	root.classList.add(theme);
-	root.style.colorScheme = theme;
 }
 
 /** Resizes the Vitest browser viewport to a named preset or explicit pixel dimensions. */

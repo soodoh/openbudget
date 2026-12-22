@@ -51,6 +51,14 @@ case "$subcmd" in
 		exit 0
 		;;
 	create)
+		# Save the in-container script so the tests can run it.
+		previous=
+		for arg in "$@"; do
+			if [[ "$previous" == "-lc" && -n "${STUB_SCRIPT_FILE:-}" ]]; then
+				printf '%s' "$arg" > "$STUB_SCRIPT_FILE"
+			fi
+			previous=$arg
+		done
 		printf 'stub-container-123\n'
 		exit 0
 		;;
@@ -116,6 +124,7 @@ expect_failure 'unknown suite' invalid-suite
 expect_failure '--update requires' components --update
 expect_failure '--update requires' app --update
 expect_failure '--update requires' components --update -- --reporter=verbose
+expect_failure '--update requires' app --update -- --project chromium-desktop-1280
 expect_failure '--repeat requires a positive integer' app --repeat 0
 expect_failure '--repeat requires a positive integer' app --repeat abc
 expect_failure '--repeat requires a positive integer' app --repeat
@@ -228,5 +237,50 @@ fi
 		bash "$work/apps/web/scripts/visual-test.sh" app
 )
 test ! -e "$work/apps/web/visual-results/app"
+
+# 6. Run the in-container script against a fake /work tree and a stub `bun`.
+container_script="$tmp/container-script.sh"
+OPENBUDGET_VISUAL_IMAGE=prebuilt-visual:test STUB_SCRIPT_FILE="$container_script" \
+	run_runner components >/dev/null
+fake_work="$tmp/container/work"
+fake_tmp="$tmp/container/tmp"
+mkdir -p "$fake_work/apps/web" "$fake_tmp"
+script=$(sed -e "s#/tmp/#$fake_tmp/#g" -e "s#/work#$fake_work#g" "$container_script")
+
+cat > "$bin_dir/bun" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' "$*" > "${STUB_BUN_LOG:?}"
+if [[ -n "${STUB_MISMATCH:-}" ]]; then
+	results=visual-results/components/visual/components/sample.visual.test.tsx
+	mkdir -p "$results"
+	printf 'actual-png' > "$results/card-actual-chromium-linux.png"
+	printf 'diff-png' > "$results/card-diff-chromium-linux.png"
+fi
+exit "${STUB_BUN_EXIT:-0}"
+EOF
+chmod +x "$bin_dir/bun"
+bun_log="$tmp/bun.log"
+
+run_container() {
+	local update=$1
+	shift
+	PATH="$bin_dir:$PATH" STUB_BUN_LOG="$bun_log" \
+		VISUAL_SUITE=components VISUAL_UPDATE="$update" VISUAL_REPEAT=1 \
+		bash -c "$script" -- "$@"
+}
+
+# A targeted update must not let Vitest take the filter as the --update value.
+run_container 1 sample
+grep -Fq -- '--update=all sample' "$bun_log"
+
+# A mismatch exports the committed reference as `expected` and keeps the exit status.
+references="$fake_work/apps/web/visual/components/__screenshots__/sample.visual.test.tsx"
+mkdir -p "$references"
+printf 'reference-png' > "$references/card-chromium-linux.png"
+status=0
+STUB_MISMATCH=1 STUB_BUN_EXIT=3 run_container 0 || status=$?
+[[ "$status" -eq 3 ]]
+[[ "$(cat "$fake_work/apps/web/visual-results/components/visual/components/sample.visual.test.tsx/card-expected-chromium-linux.png")" == "reference-png" ]]
 
 printf 'Visual test runner tests passed.\n'

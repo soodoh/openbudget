@@ -1,8 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { expect, type Page } from "@playwright/test";
+import { setTimeout as delay } from "node:timers/promises";
+import { expect, type Page, type TestInfo, test } from "@playwright/test";
 import type { BudgetSummary } from "../../src/lib/contracts/budget";
+import type { BudgetMode } from "../../src/lib/contracts/common";
 import type {
 	AccountSummary,
+	CreateAccountInput,
+	CreateTransactionInput,
 	TransactionDto,
 } from "../../src/lib/contracts/ledger";
 import { VISUAL_DISABLE_MOTION_CSS } from "../../visual-browser-options.mjs";
@@ -50,7 +54,6 @@ export async function setVisualPageTheme(
 		const root = document.documentElement;
 		root.classList.remove("dark", "light");
 		root.classList.add(nextTheme);
-		root.style.colorScheme = nextTheme;
 	}, theme);
 	await settleVisualPage(page);
 }
@@ -104,17 +107,12 @@ export interface VisualApiClient {
 		readonly name: string;
 		readonly currency?: string;
 		readonly template?: "blank" | "standard";
-		readonly mode?: "zero_based" | "forecast";
+		readonly mode?: BudgetMode;
 	}): Promise<BudgetSummary>;
+	/** `openingDate` defaults to the day of `DEFAULT_VISUAL_NOW`, not the server's today. */
 	createAccount(
 		budgetId: string,
-		input: {
-			readonly name: string;
-			readonly type: string;
-			readonly onBudget?: boolean;
-			readonly openingBalance?: number;
-			readonly openingDate?: string;
-		},
+		input: CreateAccountInput,
 	): Promise<AccountSummary>;
 	createCategoryGroup(
 		budgetId: string,
@@ -134,8 +132,34 @@ export interface VisualApiClient {
 	): Promise<void>;
 	createTransaction(
 		budgetId: string,
-		input: Record<string, unknown>,
+		input: CreateTransactionInput,
 	): Promise<TransactionDto>;
+}
+
+/** Sign-ups and sign-ins share Better Auth's production limit of 3 per 10 seconds. */
+const MAX_RATE_LIMITED_ATTEMPTS = 5;
+
+const seededUserCounts = new WeakMap<TestInfo, number>();
+
+/**
+ * The sidebar shows the email, so it must be the same on every run. It must
+ * also differ between tests and projects, which share one server.
+ */
+function defaultVisualEmail(): string {
+	const info = test.info();
+	const count = (seededUserCounts.get(info) ?? 0) + 1;
+	seededUserCounts.set(info, count);
+	return `visual-${info.testId}-${count}@example.test`;
+}
+
+/** Waits out a 429, extending the test timeout by the time spent waiting. */
+async function waitForRateLimit(retryAfter: string | undefined): Promise<void> {
+	const waitMs = (Number(retryAfter) || 10) * 1000;
+	const { timeout } = test.info();
+	if (timeout > 0) {
+		test.setTimeout(timeout + waitMs);
+	}
+	await delay(waitMs);
 }
 
 /**
@@ -149,7 +173,7 @@ export async function createAuthenticatedVisualUser(
 	options: SeedVisualUserOptions = {},
 ): Promise<VisualApiClient> {
 	const name = options.name ?? "Visual Test User";
-	const email = options.email ?? `visual-${randomUUID()}@example.test`;
+	const email = options.email ?? defaultVisualEmail();
 	const password = options.password ?? `VisualPass-${randomUUID()}`;
 	const origin = new URL(baseURL).origin;
 	const apiRequest = page.context().request;
@@ -166,14 +190,26 @@ export async function createAuthenticatedVisualUser(
 			readonly expectedStatus?: number;
 		} = {},
 	): Promise<T> {
-		const response = await apiRequest.fetch(`${origin}${path}`, {
-			method,
-			headers: {
-				Origin: origin,
-				...(body === undefined ? {} : { "Content-Type": "application/json" }),
-			},
-			data: body === undefined ? undefined : JSON.stringify(body),
-		});
+		const send = () =>
+			apiRequest.fetch(`${origin}${path}`, {
+				method,
+				headers: {
+					Origin: origin,
+					...(body === undefined ? {} : { "Content-Type": "application/json" }),
+				},
+				data: body === undefined ? undefined : JSON.stringify(body),
+			});
+		let response = await send();
+		for (
+			let attempt = 1;
+			response.status() === 429 &&
+			expectedStatus !== 429 &&
+			attempt < MAX_RATE_LIMITED_ATTEMPTS;
+			attempt++
+		) {
+			await waitForRateLimit(response.headers()["x-retry-after"]);
+			response = await send();
+		}
 		expect(
 			response.status(),
 			`${method} ${path} -> ${await response.text()}`,
@@ -243,7 +279,10 @@ export async function createAuthenticatedVisualUser(
 		createAccount(budgetId, input) {
 			return request<AccountSummary>(`/api/budgets/${budgetId}/accounts`, {
 				method: "POST",
-				body: input,
+				body: {
+					...input,
+					openingDate: input.openingDate ?? DEFAULT_VISUAL_NOW.slice(0, 10),
+				},
 				expectedStatus: 201,
 			});
 		},
