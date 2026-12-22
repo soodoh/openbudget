@@ -1,5 +1,11 @@
 # web
 
+## 0.35.0
+
+### Minor Changes
+
+- df816f1: Household collaboration and the Review Queue. Owners can share a Budget with a single-use, 14-day invite link (no email needed) that works for existing and newly registered users, and any member can Leave Budget or an Owner can Transfer Ownership. Removing a member or demoting them to Viewer now clears their Reviewer assignments, and removal also resets their Member Attribution to Shared. Transaction Rules that named them fall back to Anyone or Shared with a warning. Accounts, transactions and split lines carry a Member Attribution (Shared by default, inherited from the account, overridable per split) with badges and filters on shared Budgets. New transactions are flagged for review per Budget settings (imported, scheduled, uncategorized, and an opt-in Reviewer from attribution). The new Review Queue page has Reviewer tabs, batch groupings, bulk Mark Reviewed and Reassign, mobile quick-review cards with Undo, and a navigation badge. Members can pick initials, an emoji or an uploaded image as their avatar. Fresh Start carries over members, roles and account attribution, with an opt-out. Budget Backups leave out Member Attribution and the new review preferences, so a restored Budget starts from the defaults.
+
 ## 0.34.0
 
 ### Minor Changes
