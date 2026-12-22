@@ -256,6 +256,18 @@ describe("/api/v1 transactions", () => {
 			expect(forced.status).toBe(200);
 			expect((await call("GET", `/transactions/${r.id}`)).status).toBe(404);
 		});
+		it("answers 400 to a PATCH holding only allow_reconciled_override", async () => {
+			const r = await reconciledTransaction();
+			const revisionBefore = revision();
+
+			const response = await call("PATCH", `/transactions/${r.id}`, {
+				allow_reconciled_override: true,
+			});
+
+			expect(response.status).toBe(400);
+			expect(revision()).toBe(revisionBefore);
+		});
+
 		it("refuses changes to a transfer whose other side is reconciled", async () => {
 			const transfer = await create({
 				amount: -1_000,

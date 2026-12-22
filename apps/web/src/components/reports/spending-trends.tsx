@@ -53,6 +53,7 @@ export function SpendingTrends({
 	filters,
 	filtered,
 	comparison,
+	onIncludeSpendFromGoal,
 }: ReportProps) {
 	const { data, error } = useSpendingTrends(
 		budgetId,
@@ -80,11 +81,14 @@ export function SpendingTrends({
 	if (!data) return <ReportLoading />;
 
 	const matching = filtered ? " matches the filters" : "";
+	const offer = data.spendFromGoalHidden && onIncludeSpendFromGoal;
 	if (!selected && data.groups.length === 0)
 		return (
 			<div ref={view}>
 				<ReportBody range={data}>
-					<ReportEmpty>{`No spending${matching} in this date range.`}</ReportEmpty>
+					<ReportEmpty
+						onIncludeSpendFromGoal={offer}
+					>{`No spending${matching} in this date range.`}</ReportEmpty>
 				</ReportBody>
 			</div>
 		);
@@ -241,7 +245,7 @@ export function SpendingTrends({
 					</Button>
 				)}
 				{series.length === 0 ? (
-					<ReportEmpty>
+					<ReportEmpty onIncludeSpendFromGoal={offer}>
 						{`No spending in ${selected ? seriesName(selected) : ""}${matching} in this date range.`}
 					</ReportEmpty>
 				) : (

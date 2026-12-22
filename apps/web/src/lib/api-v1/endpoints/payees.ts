@@ -15,7 +15,12 @@ import {
 	deltaSyncQuery,
 	readDeltaSyncWindow,
 } from "../delta-sync";
-import { ApiV1Error, dataEnvelope, defineBudgetEndpoint } from "../endpoint";
+import {
+	ApiV1Error,
+	changesSomething,
+	dataEnvelope,
+	defineBudgetEndpoint,
+} from "../endpoint";
 
 const id = z.string().min(1);
 const name = z.string().trim().min(1).describe("Unique ignoring case");
@@ -149,12 +154,14 @@ export const updatePayee = defineBudgetEndpoint(
 		tag: "Payees",
 		access: "write",
 		params: z.object({ budgetId: id, payeeId: id }),
-		body: z.object({
-			name: name.optional(),
-			auto_category_id: autoCategoryId.optional(),
-			auto_category_mode: autoCategoryMode.optional(),
-			hidden: hidden.optional(),
-		}),
+		body: z
+			.object({
+				name: name.optional(),
+				auto_category_id: autoCategoryId.optional(),
+				auto_category_mode: autoCategoryMode.optional(),
+				hidden: hidden.optional(),
+			})
+			.refine(...changesSomething()),
 		response: dataEnvelope(apiV1PayeeSchema),
 		errors: {
 			404: "The Payee or Category doesn't exist in this Budget",

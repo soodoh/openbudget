@@ -67,7 +67,7 @@ export function computeIncomeExpense(
 	for (const line of lines) {
 		const index = monthIndex.get(monthFromDay(line.date));
 		if (index === undefined) continue;
-		const role = classifyReportLine(line, mode, categoryById);
+		const role = classifyReportLine(line, mode, categoryById, filter);
 		if (role === "income") {
 			const id = incomeSource === "payee" ? line.payeeId : line.categoryId;
 			add(income, id, index, line.amount);

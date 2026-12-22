@@ -148,6 +148,7 @@ async function renderShell(width = 1280, withRegister = false) {
 				createRoute({ getParentRoute: () => budget, path: "dashboard" }),
 				createRoute({ getParentRoute: () => budget, path: "budget" }),
 				createRoute({ getParentRoute: () => budget, path: "goals" }),
+				createRoute({ getParentRoute: () => budget, path: "loans" }),
 				createRoute({ getParentRoute: () => budget, path: "reports" }),
 				createRoute({
 					getParentRoute: () => budget,
@@ -1035,6 +1036,9 @@ it("shows the Goals navigation link only in Forecast Mode and hides it in Zero-B
 	await expect
 		.element(page.getByRole("link", { name: "Goals" }))
 		.not.toBeInTheDocument();
+	await expect
+		.element(page.getByRole("link", { name: "Loan Planner" }))
+		.toBeVisible();
 
 	await router.navigate({
 		to: "/budgets/$budgetId",
@@ -1049,6 +1053,11 @@ it("shows the Goals navigation link only in Forecast Mode and hides it in Zero-B
 	await expect
 		.element(page.getByRole("navigation", { name: "Breadcrumb" }))
 		.toMatchTextContent(/Forecast Budget\s*Goals/);
+
+	await page.getByRole("link", { name: "Loan Planner" }).click();
+	await expect
+		.element(page.getByRole("navigation", { name: "Breadcrumb" }))
+		.toMatchTextContent(/Forecast Budget\s*Loan Planner/);
 });
 
 it("groups open Investment Accounts with live totals and navigates to Investments summary and account detail", async () => {

@@ -49,6 +49,7 @@ export function ReportCommandBar({
 	savedReports,
 	saveReport,
 	filters,
+	spendFromGoal,
 	comparison,
 	exportControl,
 }: {
@@ -61,6 +62,8 @@ export function ReportCommandBar({
 	saveReport: React.ReactNode;
 	/** The filter control. */
 	filters: React.ReactNode;
+	/** The Include Spend from Goal control, on the reports it applies to. */
+	spendFromGoal: React.ReactNode;
 	/** The control for what headline figures are compared with. */
 	comparison: React.ReactNode;
 	/** The control that downloads the report. */
@@ -83,6 +86,7 @@ export function ReportCommandBar({
 			{/* Ahead of the filters: a phone has room for it beside the dates. */}
 			{exportControl}
 			{filters}
+			{spendFromGoal}
 			{comparison}
 		</section>
 	);

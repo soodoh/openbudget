@@ -522,3 +522,22 @@ describe("/api/v1 endpoint guards", () => {
 		).toThrow(/noteId/);
 	});
 });
+
+describe("/api/v1 PATCH bodies", () => {
+	const patches = API_V1_ENDPOINTS.filter(({ method }) => method === "PATCH");
+
+	// A new PATCH endpoint is covered by being registered. Its body schema takes
+	// `.refine(...changesSomething())`; one that must accept an empty body is
+	// left out here by `operationId`, with the reason.
+	it.each(patches)(
+		"$operationId refuses a body that changes nothing",
+		({ operationId, body }) => {
+			for (const sent of [{}, { unknown_key: 1 }]) {
+				expect(
+					body?.safeParse(sent).success,
+					`${operationId} accepts ${JSON.stringify(sent)}`,
+				).toBe(false);
+			}
+		},
+	);
+});

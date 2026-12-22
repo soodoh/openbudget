@@ -77,12 +77,20 @@ const TAGS = [
 ];
 export const ANA = { userId: "ana", name: "Ana" };
 export const BEN = { userId: "ben", name: "Ben" };
+const GOALS = [
+	{ id: "japan", name: "Japan Trip", isArchived: false },
+	{ id: "car", name: "Old Car", isArchived: true },
+];
 const PAYEES = [
 	{ id: "cafe", name: "Cafe", isHidden: false },
 	{ id: "store-b", name: "Store B", isHidden: true },
 ];
 
-export async function renderReports() {
+export async function renderReports({
+	mode = "zero_based",
+}: {
+	mode?: BudgetMode;
+} = {}) {
 	const client = new QueryClient({
 		defaultOptions: { queries: { retry: false } },
 	});
@@ -93,7 +101,7 @@ export async function renderReports() {
 					budgetId="report-budget"
 					currency="USD"
 					timezone="America/Los_Angeles"
-					mode="zero_based"
+					mode={mode}
 					readOnly={false}
 				/>
 			</AmountsWorkspace>
@@ -249,6 +257,7 @@ export function stubReports({
 		if (path.endsWith("/grid")) return Response.json({ groups: GROUPS });
 		if (path.endsWith("/payees")) return Response.json(PAYEES);
 		if (path.endsWith("/tags")) return Response.json(TAGS);
+		if (path.endsWith("/goals")) return Response.json({ goals: GOALS });
 		if (path.includes("/saved-reports")) return savedReports(url, init);
 		throw new Error(`Unexpected request ${url}`);
 	});

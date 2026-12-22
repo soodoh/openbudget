@@ -1,0 +1,93 @@
+import { useState } from "react";
+import { formatGoalMonth } from "@/components/goals/goal-projection-chart";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { useFormatAmount } from "@/lib/hide-amounts";
+import type { AmortizationRow } from "@/lib/planning/loan-planner";
+
+const PREVIEW_MONTHS = 12;
+const COLUMNS = [
+	["payment", "Payment"],
+	["principal", "Principal"],
+	["interest", "Interest"],
+	["escrow", "Escrow"],
+	["endingBalance", "Ending Balance"],
+] as const;
+
+/** A loan's payments month by month: the first year, or all of them. */
+export function AmortizationSchedule({
+	loanName,
+	schedule,
+	currency,
+}: {
+	loanName: string;
+	schedule: readonly AmortizationRow[];
+	currency: string;
+}) {
+	const formatAmount = useFormatAmount();
+	const [showAll, setShowAll] = useState(false);
+	const rows = showAll ? schedule : schedule.slice(0, PREVIEW_MONTHS);
+
+	return (
+		<Card>
+			<CardHeader>
+				<CardTitle className="text-sm">Amortization Schedule</CardTitle>
+			</CardHeader>
+			<CardContent className="space-y-3">
+				<div className="overflow-x-auto">
+					<table className="w-full text-xs tabular-nums">
+						<caption className="sr-only">
+							Amortization Schedule for {loanName}
+						</caption>
+						<thead>
+							<tr className="border-b text-muted-foreground">
+								<th scope="col" className="py-1.5 pr-3 text-left font-medium">
+									Month
+								</th>
+								{COLUMNS.map(([key, label]) => (
+									<th
+										key={key}
+										scope="col"
+										className="py-1.5 pl-3 text-right font-medium whitespace-nowrap"
+									>
+										{label}
+									</th>
+								))}
+							</tr>
+						</thead>
+						<tbody>
+							{rows.map((row) => (
+								<tr key={row.month} className="border-b last:border-0">
+									<th
+										scope="row"
+										className="py-1.5 pr-3 text-left font-normal whitespace-nowrap"
+									>
+										{formatGoalMonth(row.month)}
+									</th>
+									{COLUMNS.map(([key]) => (
+										<td key={key} className="py-1.5 pl-3 text-right">
+											{formatAmount(row[key], currency)}
+										</td>
+									))}
+								</tr>
+							))}
+						</tbody>
+					</table>
+				</div>
+				{schedule.length > PREVIEW_MONTHS && (
+					<Button
+						type="button"
+						size="sm"
+						variant="outline"
+						aria-expanded={showAll}
+						onClick={() => setShowAll(!showAll)}
+					>
+						{showAll
+							? `Show first ${PREVIEW_MONTHS} months`
+							: `Show full schedule (${schedule.length} months)`}
+					</Button>
+				)}
+			</CardContent>
+		</Card>
+	);
+}
