@@ -1,5 +1,11 @@
 # web
 
+## 0.51.1
+
+### Patch Changes
+
+- 67e7bcb: Load the compiled stylesheet and bundled font in production builds.
+
 ## 0.51.0
 
 ### Minor Changes
