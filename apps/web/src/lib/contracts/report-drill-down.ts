@@ -1,0 +1,105 @@
+import { z } from "zod";
+import {
+	type Day,
+	isValidMonth,
+	type Minor,
+	type ReviewStatus,
+} from "./common";
+import type { TagReference } from "./ledger";
+import { reportFiltersInput } from "./report-filters";
+import type { ReportDateRange } from "./report-period";
+
+/**
+ * Which side of a report a figure counts. `expense` nets refunds against
+ * spending. `net_spending` is `expense` for only the Categories that Total
+ * Spending counts: those that spent more than they were refunded.
+ */
+export const REPORT_DRILL_DOWN_ROLES = [
+	"income",
+	"expense",
+	"net_spending",
+] as const;
+export type ReportDrillDownRole = (typeof REPORT_DRILL_DOWN_ROLES)[number];
+
+/**
+ * The figure a drill-down explains, within a report's period and filters. Each
+ * field narrows it further. Without a `role` it is income less expenses. Its
+ * own `filters` follow the same rules as the report's, and a line must match
+ * both.
+ */
+export const reportDrillDownTargetInput = z.strictObject({
+	role: z.enum(REPORT_DRILL_DOWN_ROLES).optional(),
+	month: z.string().refine(isValidMonth).optional(),
+	filters: reportFiltersInput.prefault({}),
+});
+export type ReportDrillDownTarget = z.output<typeof reportDrillDownTargetInput>;
+/** A target as callers may write it, leaving out empty filter lists. */
+export type ReportDrillDownTargetInput = z.input<
+	typeof reportDrillDownTargetInput
+>;
+
+/** One effective ledger line: a transaction, or one line of a split one. */
+export interface ReportDrillDownRow {
+	/** The split line's ID, or the transaction's when it isn't split. */
+	id: string;
+	transactionId: string;
+	splitId: string | null;
+	date: Day;
+	accountId: string;
+	accountName: string;
+	payeeName: string | null;
+	isTransfer: boolean;
+	categoryName: string | null;
+	/** A split line without its own memo carries its parent's. */
+	memo: string | null;
+	/** Signed as in the Register: negative is an outflow. */
+	amount: Minor;
+	reviewStatus: ReviewStatus;
+	/** A split line's Tags are its own and its parent's. */
+	tags: TagReference[];
+}
+
+export interface ReportDrillDown extends ReportDateRange {
+	/** The whole target's total, signed as the report shows it. */
+	total: Minor;
+	/** How many rows the whole target has. */
+	count: number;
+	/** How many of them match the search. */
+	matchCount: number;
+	rows: ReportDrillDownRow[];
+	nextCursor: string | null;
+}
+
+/** Adds the target, and which of its rows to list, to a request's parameters. */
+export function setReportDrillDownParams(
+	params: URLSearchParams,
+	{
+		target,
+		search,
+		cursor,
+	}: {
+		target: ReportDrillDownTargetInput;
+		search: string;
+		cursor: string | undefined;
+	},
+): void {
+	params.set("target", JSON.stringify(target));
+	if (search) params.set("search", search);
+	if (cursor) params.set("cursor", cursor);
+}
+
+/** Reads `setReportDrillDownParams` back, or `null` when the target is malformed. */
+export function parseReportDrillDownParams(params: URLSearchParams) {
+	try {
+		const target = reportDrillDownTargetInput.parse(
+			JSON.parse(params.get("target") ?? ""),
+		);
+		return {
+			target,
+			search: params.get("search") ?? "",
+			cursor: params.get("cursor"),
+		};
+	} catch {
+		return null;
+	}
+}

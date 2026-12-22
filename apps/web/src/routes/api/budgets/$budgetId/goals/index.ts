@@ -5,6 +5,7 @@ import {
 	type CreateSaveUpGoalInput,
 	listGoalsQuery,
 } from "@/lib/contracts/goals";
+import { BudgetLoadService } from "@/lib/services/budget-load-service";
 import { GoalService } from "@/lib/services/goal-service";
 import {
 	ledgerInput,
@@ -13,6 +14,7 @@ import {
 } from "@/lib/services/payee-service";
 
 const service = new GoalService(db);
+const loadService = new BudgetLoadService(db);
 
 export const Route = createFileRoute("/api/budgets/$budgetId/goals/")({
 	server: {
@@ -25,7 +27,7 @@ export const Route = createFileRoute("/api/budgets/$budgetId/goals/")({
 						includeArchived:
 							url.searchParams.get("includeArchived") ?? undefined,
 					});
-					return service.list(budgetId, {
+					return loadService.loadGoals(budgetId, {
 						includeArchived: query.includeArchived !== "false",
 					});
 				}),

@@ -1,10 +1,15 @@
-import { useQuery } from "@tanstack/react-query";
+import { hashKey, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import type {
 	IncomeExpenseReport,
 	NetWorthReport,
 	SpendingBreakdownReport,
 } from "@/lib/contracts/planning";
 import { queryKeys } from "@/lib/contracts/query-keys";
+import {
+	type ReportDrillDown,
+	type ReportDrillDownTargetInput,
+	setReportDrillDownParams,
+} from "@/lib/contracts/report-drill-down";
 import {
 	type ReportFilters,
 	setReportFiltersParam,
@@ -84,6 +89,46 @@ export function useNetWorth(
 				`/api/budgets/${budgetId}/reports/net-worth?${reportParams(period, filters)}`,
 				"Failed to fetch net worth report",
 			),
+		enabled: Boolean(budgetId),
+	});
+}
+
+/**
+ * The ledger lines behind one figure, a page at a time. A new search keeps the
+ * figure's previous rows until its own arrive; a new figure doesn't.
+ */
+export function useReportDrillDown(
+	budgetId: string,
+	period: ReportPeriod,
+	filters: ReportFilters,
+	target: ReportDrillDownTargetInput,
+	search: string,
+) {
+	const queryKey = queryKeys.reportDrillDown(
+		budgetId,
+		period,
+		filters,
+		target,
+		search,
+	);
+	const figureKey = hashKey(queryKey.slice(0, -1));
+	return useInfiniteQuery({
+		queryKey,
+		initialPageParam: undefined as string | undefined,
+		queryFn: ({ pageParam }) => {
+			const params = reportParams(period, filters);
+			setReportDrillDownParams(params, { target, search, cursor: pageParam });
+			return fetchReport<ReportDrillDown>(
+				`/api/budgets/${budgetId}/reports/drill-down?${params}`,
+				"Failed to fetch the transactions behind this figure",
+			);
+		},
+		getNextPageParam: ({ nextCursor }) => nextCursor ?? undefined,
+		placeholderData: (previous, previousQuery) =>
+			previousQuery &&
+			hashKey(previousQuery.queryKey.slice(0, -1)) === figureKey
+				? previous
+				: undefined,
 		enabled: Boolean(budgetId),
 	});
 }

@@ -1,3 +1,4 @@
+import { ReportFigure } from "@/components/reports/report-figure";
 import {
 	formatReportPercent,
 	ReportBody,
@@ -35,12 +36,29 @@ export function SpendingBreakdown({
 		);
 
 	const items = [...data.items].sort((a, b) => b.amount - a.amount);
-	const rows = items.map((item) => ({
-		key: item.categoryId,
-		name: item.categoryName ?? "Uncategorized",
-		amount: formatAmount(item.amount),
-		share: item.amount / data.total,
-	}));
+	const rows = items.map((item) => {
+		const name = item.categoryName ?? "Uncategorized";
+		const amount = formatAmount(item.amount);
+		return {
+			key: item.categoryId,
+			name,
+			amount,
+			figure: (place: "chart" | "table") => (
+				<ReportFigure
+					id={`spending-${place}-${item.categoryId ?? "uncategorized"}`}
+					title={name}
+					target={{
+						role: "expense",
+						filters: { include: { categoryIds: [item.categoryId] } },
+					}}
+					amount={item.amount}
+				>
+					{amount}
+				</ReportFigure>
+			),
+			share: item.amount / data.total,
+		};
+	});
 
 	return (
 		<ReportBody range={data}>
@@ -48,13 +66,22 @@ export function SpendingBreakdown({
 				stats={[
 					{
 						label: "Total Spending",
-						value: formatAmount(data.total),
+						value: (
+							<ReportFigure
+								id="spending-total"
+								title="Total Spending"
+								target={{ role: "net_spending" }}
+								amount={data.total}
+							>
+								{formatAmount(data.total)}
+							</ReportFigure>
+						),
 					},
 				]}
 			/>
 			<ReportChart title="Spending by category">
 				<ul className="space-y-3" aria-label="Category shares of spending">
-					{rows.map(({ key, name, share, amount }) => (
+					{rows.map(({ key, name, share, amount, figure }) => (
 						<li key={key ?? ""} className="space-y-1.5">
 							<div className="flex justify-between gap-3 text-sm">
 								<span>{name}</span>
@@ -62,7 +89,7 @@ export function SpendingBreakdown({
 									<span className="text-muted-foreground">
 										{formatReportPercent(share)}
 									</span>
-									<span>{amount}</span>
+									{figure("chart")}
 								</div>
 							</div>
 							<div
@@ -84,9 +111,9 @@ export function SpendingBreakdown({
 			<ReportTable
 				title="Ranked spending categories"
 				columns={["Category", "Share", "Amount"]}
-				rows={rows.map(({ key, name, share, amount }) => ({
+				rows={rows.map(({ key, name, share, figure }) => ({
 					key,
-					cells: [name, formatReportPercent(share), amount],
+					cells: [name, formatReportPercent(share), figure("table")],
 				}))}
 			/>
 		</ReportBody>

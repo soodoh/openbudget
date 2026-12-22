@@ -1,8 +1,11 @@
 import { z } from "zod";
 import {
+	type AccountType,
 	type Day,
+	type GoalAllocationMode,
 	type GoalKind,
 	type GoalStatus,
+	isInvestmentAccountType,
 	isValidDay,
 	type Minor,
 	type Month,
@@ -74,6 +77,85 @@ export const reorderGoalsInput = z.object({
 });
 export type ReorderGoalsInput = z.infer<typeof reorderGoalsInput>;
 
+/** The **Budget Account** types that hold money a **Save Up** **Goal** can claim. */
+const FUNDING_BUDGET_ACCOUNT_TYPES: readonly AccountType[] = [
+	"checking",
+	"savings",
+	"cash",
+];
+
+/**
+ * Why an account can't hold a **Fund Allocation**, or null when it can: only
+ * open checking, savings, cash and **Investment Accounts** fund Goals.
+ */
+export function fundingAccountRefusal(account: {
+	type: AccountType;
+	closed: boolean;
+}): string | null {
+	if (account.closed) return "Closed accounts can't fund Goals";
+	return FUNDING_BUDGET_ACCOUNT_TYPES.includes(account.type) ||
+		isInvestmentAccountType(account.type)
+		? null
+		: "Only checking, savings, cash and investment accounts can fund Goals";
+}
+
+/** Why a Goal can't draw from accounts, or null when it can (**Save Up** only). */
+export function fundedGoalRefusal(kind: GoalKind): string | null {
+	return kind === "save_up"
+		? null
+		: "Only Save Up Goals can have Fund Allocations";
+}
+
+/**
+ * Sets one Goal's **Fund Allocation** on one account. A `fixed_amount` of 0
+ * removes the allocation; `full_balance` follows the live working balance.
+ */
+export const setFundAllocationInput = z.discriminatedUnion("allocationMode", [
+	z.object({
+		allocationMode: z.literal("fixed_amount"),
+		allocatedAmount: z
+			.int("Allocated amount must be an integer minor unit")
+			.nonnegative("Allocated amount must be nonnegative"),
+	}),
+	z.object({ allocationMode: z.literal("full_balance") }),
+]);
+export type SetFundAllocationInput = z.infer<typeof setFundAllocationInput>;
+
+/** One Goal's claim on one eligible account. */
+export interface GoalFundAllocationDto {
+	accountId: string;
+	allocationMode: GoalAllocationMode;
+	/** What the allocation claims now: the live balance for `full_balance`. */
+	amount: Minor;
+}
+
+/** One Goal's share of an account in the **Account Allocation Guard**. */
+export interface GoalAllocationSlice {
+	goalId: string;
+	goalName: string;
+	allocationMode: GoalAllocationMode;
+	amount: Minor;
+}
+
+/**
+ * How non-archived **Save Up** **Goals** claim one eligible account. An
+ * overdrawn account has nothing to allocate, so capacity is never below 0.
+ */
+export interface AccountAllocationSummary {
+	accountId: string;
+	accountName: string;
+	accountType: AccountType;
+	/** Live working balance, which can be negative. */
+	accountBalance: Minor;
+	allocatedTotal: Minor;
+	/** Capacity no Goal claims yet; 0 when over-allocated. */
+	unallocated: Minor;
+	/** Overflow of `allocatedTotal` past capacity; 0 when it fits. */
+	overAllocated: Minor;
+	/** Claims in Goal sort order. */
+	slices: GoalAllocationSlice[];
+}
+
 /** One point on a 7-point compounding projection curve. */
 export interface GoalProjectionPoint {
 	monthOffset: number;
@@ -83,7 +165,7 @@ export interface GoalProjectionPoint {
 
 /** Compounding projection and status summary for a **Save Up** **Goal**. */
 export interface SaveUpGoalProjection {
-	/** Net funded balance in minor units (`0` until Fund Allocations & linked entries land). */
+	/** Net funded balance in minor units: the total of the Goal's Fund Allocations. */
 	netFunded: Minor;
 	/** Outflows linked as **Spend from Goal** in minor units. */
 	spendFromGoal: Minor;
@@ -121,6 +203,10 @@ export interface GoalDto {
 	sortOrder: number;
 	isCompleted: boolean;
 	isArchived: boolean;
+	/** Claims on currently eligible accounts, in account order. */
+	allocations: GoalFundAllocationDto[];
+	/** Whether the Goal draws from any over-allocated account. */
+	hasOverAllocatedAccount: boolean;
 	projection: SaveUpGoalProjection;
 	createdAt: string;
 	updatedAt: string;
@@ -130,4 +216,6 @@ export interface GoalListResponse {
 	goals: GoalDto[];
 	/** Sum of `monthlyPlanned` across active (non-archived, non-completed) **Goals**. */
 	totalPlannedGoals: Minor;
+	/** Every eligible funding account, in account order. */
+	accountAllocations: AccountAllocationSummary[];
 }
