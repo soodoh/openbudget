@@ -1,5 +1,11 @@
 # web
 
+## 0.63.0
+
+### Minor Changes
+
+- 228e818: Add Goals Progress (Forecast Mode, shown once a Goal is active) and Investments Summary (shown once an Investment Account is open) bands to the Dashboard.
+
 ## 0.62.0
 
 ### Minor Changes
