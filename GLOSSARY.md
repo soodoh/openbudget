@@ -164,6 +164,10 @@ _Avoid_: Goal expense, goal withdrawal
 A transaction or split line linked to a **Goal** in **Forecast Mode** that adds its amount to the goal's funded balance without changing monthly **Actual**.
 _Avoid_: Goal deposit, goal credit
 
+**Double-Count Guard**:
+The check in **Forecast Mode** that a liability's payments are planned in one place: it flags a liability tracked by an active **Pay Down** **Goal** while an expense **Category** that also pays it has a **Planned** amount this month, and resolves the conflict by keeping either one. Each linked liability is tracked as `Pay Down Goal`, `Expense Category` or `Unplanned`.
+_Avoid_: Duplicate check, conflict warning
+
 ### Debt & Wealth
 
 **Loan Account**:

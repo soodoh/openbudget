@@ -12,26 +12,18 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
-	type CreateSaveUpGoalInput,
+	type CreateGoalInput,
 	createSaveUpGoalInput,
-	type GoalDto,
 	MAX_GOAL_GROWTH_BPS,
+	type SaveUpGoalDto,
 	type UpdateGoalInput,
-	updateGoalInput,
+	updateSaveUpGoalInput,
 } from "@/lib/contracts/goals";
+import { parsePercentToBps } from "./parse-percent";
 
 export type GoalFormSubmitPayload =
-	| { mode: "create"; input: CreateSaveUpGoalInput }
+	| { mode: "create"; input: CreateGoalInput }
 	| { mode: "edit"; goalId: string; input: UpdateGoalInput };
-
-/** Percent text to basis points; range rules live in the contract schemas. */
-function parseGrowthPercentToBps(text: string): number | null | "invalid" {
-	const trimmed = text.trim();
-	if (trimmed === "") return null;
-	const parsed = Number(trimmed);
-	if (!Number.isFinite(parsed)) return "invalid";
-	return Math.round(parsed * 100);
-}
 
 export function GoalFormDialog({
 	open,
@@ -44,7 +36,7 @@ export function GoalFormDialog({
 }: {
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
-	editingGoal: GoalDto | null;
+	editingGoal: SaveUpGoalDto | null;
 	currency: string;
 	saving: boolean;
 	error: string | null;
@@ -68,7 +60,7 @@ export function GoalFormDialog({
 
 	function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
 		event.preventDefault();
-		const growthBps = parseGrowthPercentToBps(growthPctText);
+		const growthBps = parsePercentToBps(growthPctText);
 		if (growthBps === "invalid") {
 			setValidationError("Expected annual growth must be a number.");
 			return;
@@ -83,7 +75,7 @@ export function GoalFormDialog({
 		};
 
 		if (editingGoal) {
-			const parsed = updateGoalInput.safeParse(fields);
+			const parsed = updateSaveUpGoalInput.safeParse(fields);
 			if (!parsed.success) {
 				setValidationError(parsed.error.issues[0].message);
 				return;

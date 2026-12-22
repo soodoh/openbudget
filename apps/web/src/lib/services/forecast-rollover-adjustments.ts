@@ -14,12 +14,12 @@ import {
 	requireForecastPlanning,
 	requireForecastTargetInStructure,
 } from "./forecast-guards";
-import { loadForecastStructure } from "./forecast-planning-service";
 import { loadRolloverSettings } from "./forecast-rollover-settings";
 import {
 	writeRolloverMove,
 	writeRolloverReset,
 } from "./forecast-rollover-store";
+import { loadForecastStructure } from "./forecast-structure";
 import type { LedgerQueryDb } from "./ledger-line-items";
 import { type DbExecutor, ServiceError } from "./payee-service";
 

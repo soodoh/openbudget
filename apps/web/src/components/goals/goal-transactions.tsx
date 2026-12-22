@@ -9,7 +9,11 @@ import {
 	GOAL_LINK_KIND_LABELS,
 	type Minor,
 } from "@/lib/contracts/common";
-import { type GoalDto, type GoalLink, goalLinkOf } from "@/lib/contracts/goals";
+import {
+	type GoalLink,
+	goalLinkOf,
+	type SaveUpGoalDto,
+} from "@/lib/contracts/goals";
 import type { AccountSummary, TransactionDto } from "@/lib/contracts/ledger";
 import { useFormatAmount } from "@/lib/hide-amounts";
 import { useAccounts } from "@/lib/hooks/use-accounts";
@@ -78,7 +82,7 @@ export function GoalTransactions({
 	currency,
 	readOnly,
 }: {
-	goal: GoalDto;
+	goal: SaveUpGoalDto;
 	currency: string;
 	readOnly: boolean;
 }) {

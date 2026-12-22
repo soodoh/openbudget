@@ -2,9 +2,11 @@ import { z } from "zod";
 import {
 	type AccountType,
 	type Day,
+	GOAL_LIABILITY_TRACKING_PATHS,
 	GOAL_LINK_KIND_LABELS,
 	type GoalAllocationMode,
 	type GoalKind,
+	type GoalLiabilityTrackingPath,
 	type GoalLinkKind,
 	type GoalStatus,
 	isInvestmentAccountType,
@@ -15,6 +17,9 @@ import {
 
 /** Maximum allowed expected annual growth rate in basis points (100.00%). */
 export const MAX_GOAL_GROWTH_BPS = 10_000;
+
+/** Maximum allowed liability APR in basis points (100.00%). */
+export const MAX_LIABILITY_APR_BPS = 10_000;
 
 const goalName = z
 	.string()
@@ -53,7 +58,11 @@ export const createSaveUpGoalInput = z.object({
 });
 export type CreateSaveUpGoalInput = z.input<typeof createSaveUpGoalInput>;
 
-export const updateGoalInput = z
+const PROVIDE_A_FIELD = {
+	message: "Provide at least one field to update",
+};
+
+export const updateSaveUpGoalInput = z
 	.object({
 		name: goalName.optional(),
 		targetAmount: z
@@ -69,10 +78,94 @@ export const updateGoalInput = z
 		isCompleted: z.boolean().optional(),
 		isArchived: z.boolean().optional(),
 	})
-	.refine((data) => Object.values(data).some((value) => value !== undefined), {
-		message: "Provide at least one field to update",
-	});
-export type UpdateGoalInput = z.infer<typeof updateGoalInput>;
+	.refine(hasAnyField, PROVIDE_A_FIELD);
+export type UpdateSaveUpGoalInput = z.infer<typeof updateSaveUpGoalInput>;
+
+function hasAnyField(data: object): boolean {
+	return Object.values(data).some((value) => value !== undefined);
+}
+
+const paymentAmount = z
+	.int("Payments must be integer minor units")
+	.nonnegative("Payments must be nonnegative");
+
+/**
+ * One liability a **Pay Down** **Goal** links to. The terms are used only while
+ * the account has no **Loan Account** profile. Leaving a field out keeps what
+ * an existing link has.
+ */
+const liabilityLinkInput = z.object({
+	accountId: z.string().min(1),
+	/** The expense **Category** that also pays this liability, if any. */
+	expenseCategoryId: z.string().min(1).nullable().optional(),
+	aprBasisPoints: z
+		.int("APR must be an integer in basis points")
+		.min(0, "APR must be nonnegative")
+		.max(MAX_LIABILITY_APR_BPS, "APR cannot exceed 100%")
+		.nullable()
+		.optional(),
+	minimumPayment: paymentAmount.nullable().optional(),
+	/** Escrow and fees included in `minimumPayment`. */
+	monthlyEscrowFees: paymentAmount.nullable().optional(),
+});
+export type LiabilityLinkInput = z.infer<typeof liabilityLinkInput>;
+
+const liabilityLinks = z
+	.array(liabilityLinkInput)
+	.min(1, "Link at least one liability account")
+	.refine(
+		(links) =>
+			new Set(links.map(({ accountId }) => accountId)).size === links.length,
+		{ message: "Each liability account can be linked once" },
+	);
+
+const payDownMonthlyPlanned = z
+	.int("Monthly Planned must be an integer minor unit")
+	.nonnegative("Monthly Planned must be nonnegative");
+
+export const createPayDownGoalInput = z.strictObject({
+	kind: z.literal("pay_down"),
+	name: goalName,
+	/** Defaults to the linked liabilities' combined minimum payments. */
+	monthlyPlanned: payDownMonthlyPlanned.optional(),
+	liabilities: liabilityLinks,
+});
+export type CreatePayDownGoalInput = z.input<typeof createPayDownGoalInput>;
+
+/** `liabilities`, when given, replaces the Goal's linked accounts. */
+export const updatePayDownGoalInput = z
+	.strictObject({
+		name: goalName.optional(),
+		monthlyPlanned: payDownMonthlyPlanned.optional(),
+		liabilities: liabilityLinks.optional(),
+		isCompleted: z.boolean().optional(),
+		isArchived: z.boolean().optional(),
+	})
+	.refine(hasAnyField, PROVIDE_A_FIELD);
+export type UpdatePayDownGoalInput = z.infer<typeof updatePayDownGoalInput>;
+
+export type CreateGoalInput = CreateSaveUpGoalInput | CreatePayDownGoalInput;
+export type UpdateGoalInput = UpdateSaveUpGoalInput | UpdatePayDownGoalInput;
+
+/** Moves one liability between the three ways its payments can be planned. */
+export const setLiabilityTrackingInput = z.object({
+	trackingPath: z.enum(GOAL_LIABILITY_TRACKING_PATHS),
+	/** Left out, the link keeps the expense **Category** it has. */
+	expenseCategoryId: z.string().min(1).nullable().optional(),
+});
+export type SetLiabilityTrackingInput = z.infer<
+	typeof setLiabilityTrackingInput
+>;
+
+/** The two **Double-Count Guard** resolutions (ADR-0005). */
+export const DOUBLE_COUNT_RESOLUTIONS = [
+	"use_pay_down_goal",
+	"keep_expense_category",
+] as const;
+export const resolveDoubleCountInput = z.object({
+	resolution: z.enum(DOUBLE_COUNT_RESOLUTIONS),
+});
+export type ResolveDoubleCountInput = z.infer<typeof resolveDoubleCountInput>;
 
 export const reorderGoalsInput = z.object({
 	goalIds: z.array(z.string().min(1)),
@@ -106,6 +199,44 @@ export function fundedGoalRefusal(kind: GoalKind): string | null {
 	return kind === "save_up"
 		? null
 		: "Only Save Up Goals can have Fund Allocations";
+}
+
+/**
+ * Whether `type` is a **Loan Account** subtype. Takes any string, because the
+ * `loan_*` types only join `ACCOUNT_TYPES` with Loan Accounts (#51).
+ */
+function isLoanAccountType(type: string): boolean {
+	return type.startsWith("loan_");
+}
+
+/**
+ * Why a **Pay Down** **Goal** can't track an account, or null when it can: only
+ * open credit card **Budget Accounts**, `other_liability` **Tracking Accounts**
+ * and **Loan Accounts** are liabilities it pays down.
+ */
+export function liabilityAccountRefusal(account: {
+	type: string;
+	onBudget: boolean;
+	closed: boolean;
+}): string | null {
+	if (account.closed) return "Closed accounts can't be paid down";
+	return (account.type === "credit_card" && account.onBudget) ||
+		account.type === "other_liability" ||
+		isLoanAccountType(account.type)
+		? null
+		: "Only credit cards, other liabilities and Loan Accounts can be paid down";
+}
+
+/** Why a Goal can't track liabilities, or null when it can (**Pay Down** only). */
+export function liabilityGoalRefusal(kind: GoalKind): string | null {
+	return kind === "pay_down" ? null : "Only Pay Down Goals track liabilities";
+}
+
+/** Why these terms can't describe a liability, or null when they can. */
+export function liabilityTermsRefusal(terms: LiabilityTerms): string | null {
+	return terms.monthlyEscrowFees > terms.minimumPayment
+		? "Escrow and fees are part of the minimum payment, so they can't exceed it"
+		: null;
 }
 
 /** A transaction or split line's link to a **Goal**. */
@@ -260,26 +391,119 @@ export interface SaveUpGoalProjection {
 	projectionCurve: GoalProjectionPoint[];
 }
 
-export interface GoalDto {
+/** What a liability costs each month, however those terms are stored. */
+export interface LiabilityTerms {
+	aprBasisPoints: number;
+	/** Everything due each month, `monthlyEscrowFees` included. */
+	minimumPayment: Minor;
+	/** The part of the payment that never reduces the debt. */
+	monthlyEscrowFees: Minor;
+}
+
+/** Payoff estimate for the liabilities a **Pay Down** **Goal** tracks. */
+export interface PayDownProjection {
+	combinedDebtBalance: Minor;
+	/** The least `monthlyPlanned` can be while the Goal is active. */
+	combinedMinimumPayment: Minor;
+	/** 0 when nothing is owed, or null when the debt isn't paid off in 50 years. */
+	payoffMonths: number | null;
+	/** Null when nothing is owed, or the debt isn't paid off in 50 years. */
+	payoffMonth: Month | null;
+	/** Null when the debt isn't paid off in 50 years. */
+	totalInterest: Minor | null;
+	/** Whether the payment never gets the debt below what is owed today. */
+	negativeAmortization: boolean;
+}
+
+/** One liability account linked to a **Pay Down** **Goal**. */
+export interface GoalLiabilityDto extends LiabilityTerms {
+	accountId: string;
+	accountName: string;
+	accountType: AccountType;
+	/** What is owed now; 0 when the account is in credit. */
+	debtBalance: Minor;
+	trackingPath: GoalLiabilityTrackingPath;
+	expenseCategoryId: string | null;
+	expenseCategoryName: string | null;
+	/** Whether the terms come from a **Loan Account** profile, not this Goal. */
+	hasLoanProfile: boolean;
+	/** Why the account stopped counting (such as being closed), or null. */
+	ineligibleReason: string | null;
+}
+
+/** Whether a liability's payments count in its **Pay Down** **Goal**. */
+export function isTrackedByGoal(
+	liability: Pick<GoalLiabilityDto, "trackingPath" | "ineligibleReason">,
+): boolean {
+	return (
+		liability.trackingPath === "pay_down_goal" &&
+		liability.ineligibleReason === null
+	);
+}
+
+/** An open account a **Pay Down** **Goal** can link to. */
+export interface LiabilityAccountDto {
+	accountId: string;
+	accountName: string;
+	accountType: AccountType;
+	debtBalance: Minor;
+	/** The **Loan Account** profile's terms, or null when the Goal supplies them. */
+	loanTerms: LiabilityTerms | null;
+}
+
+/**
+ * A liability counted twice in **Left to Budget** this month: through an active
+ * **Pay Down** **Goal**, and through expense **Categories** that pay it too.
+ */
+export interface DoubleCountConflict {
+	goalId: string;
+	goalName: string;
+	accountId: string;
+	accountName: string;
+	/** The current budget month, which the **Planned** amounts are for. */
+	month: Month;
+	/** The linked expense **Category** first, then by **Planned**, largest first. */
+	categories: {
+		categoryId: string;
+		categoryName: string;
+		planned: Minor;
+	}[];
+}
+
+interface GoalDtoBase {
 	id: string;
 	budgetId: string;
-	kind: GoalKind;
 	name: string;
-	targetAmount: Minor;
-	targetDate: Day | null;
 	monthlyPlanned: Minor;
-	expectedAnnualGrowthBps: number | null;
 	sortOrder: number;
 	isCompleted: boolean;
 	isArchived: boolean;
+	createdAt: string;
+	updatedAt: string;
+}
+
+export interface SaveUpGoalDto extends GoalDtoBase {
+	kind: "save_up";
+	targetAmount: Minor;
+	targetDate: Day | null;
+	expectedAnnualGrowthBps: number | null;
 	/** Claims on currently eligible accounts, in account order. */
 	allocations: GoalFundAllocationDto[];
 	/** Whether the Goal draws from any over-allocated account. */
 	hasOverAllocatedAccount: boolean;
 	projection: SaveUpGoalProjection;
-	createdAt: string;
-	updatedAt: string;
 }
+
+export interface PayDownGoalDto extends GoalDtoBase {
+	kind: "pay_down";
+	/** Every linked account, in account order, whichever way it is tracked. */
+	liabilities: GoalLiabilityDto[];
+	/** Whether the **Double-Count Guard** flags any of its liabilities. */
+	hasDoubleCountConflict: boolean;
+	projection: PayDownProjection;
+}
+
+export type GoalDto = SaveUpGoalDto | PayDownGoalDto;
 
 export interface GoalListResponse {
 	goals: GoalDto[];
@@ -287,4 +511,8 @@ export interface GoalListResponse {
 	totalPlannedGoals: Minor;
 	/** Every eligible funding account, in account order. */
 	accountAllocations: AccountAllocationSummary[];
+	/** Every account a **Pay Down** **Goal** can link to, in account order. */
+	liabilityAccounts: LiabilityAccountDto[];
+	/** What the **Double-Count Guard** flags, in Goal then account order. */
+	doubleCountConflicts: DoubleCountConflict[];
 }

@@ -1,5 +1,3 @@
-import { asc, eq } from "drizzle-orm";
-import { category, categoryGroup } from "@/db/schema";
 import {
 	addMonths,
 	type BudgetRole,
@@ -26,8 +24,6 @@ import { buildForecastCalendar } from "@/lib/planning/forecast-calendar";
 import {
 	buildForecastRows,
 	computeForecastMonths,
-	type ForecastEngineCategory,
-	type ForecastEngineGroup,
 	type ForecastMonthsInput,
 } from "@/lib/planning/forecast-month-engine";
 import type { ForecastPlannedChange } from "@/lib/planning/forecast-plan-series";
@@ -56,6 +52,7 @@ import {
 } from "./forecast-plan-store";
 import { loadRolloverSettings } from "./forecast-rollover-settings";
 import { loadRolloverAdjustments } from "./forecast-rollover-store";
+import { loadForecastStructure } from "./forecast-structure";
 import { sumActiveGoalMonthlyPlanned } from "./goal-service";
 import type { LedgerQueryDb } from "./ledger-line-items";
 import { type DbExecutor, ServiceError } from "./payee-service";
@@ -63,40 +60,6 @@ import {
 	loadScheduledCategoryLines,
 	scheduledCategoryNetInMonth,
 } from "./scheduled-outflow-projections";
-
-/** Category Groups and Categories of a budget in display order. */
-export function loadForecastStructure(
-	db: DbExecutor,
-	budgetId: string,
-): { groups: ForecastEngineGroup[]; categories: ForecastEngineCategory[] } {
-	const groups = db
-		.select({
-			id: categoryGroup.id,
-			name: categoryGroup.name,
-			kind: categoryGroup.kind,
-			isHidden: categoryGroup.isHidden,
-			budgetingScope: categoryGroup.budgetingScope,
-			flexBucket: categoryGroup.flexBucket,
-		})
-		.from(categoryGroup)
-		.where(eq(categoryGroup.budgetId, budgetId))
-		.orderBy(asc(categoryGroup.sortOrder), asc(categoryGroup.id))
-		.all();
-	const categories = db
-		.select({
-			id: category.id,
-			groupId: category.groupId,
-			name: category.name,
-			isHidden: category.isHidden,
-			flexBucket: category.flexBucket,
-		})
-		.from(category)
-		.innerJoin(categoryGroup, eq(category.groupId, categoryGroup.id))
-		.where(eq(categoryGroup.budgetId, budgetId))
-		.orderBy(asc(category.sortOrder), asc(category.id))
-		.all();
-	return { groups, categories };
-}
 
 /**
  * The month engine's input for contiguous months of the Forecast in `layout`,
