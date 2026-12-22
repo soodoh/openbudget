@@ -1481,6 +1481,7 @@ export function mapYnabPlanToNormalizedImport(
 		scheduledTransactions,
 		balanceSnapshots: [],
 		investmentHoldings: [],
+		investmentTransactions: [],
 		transactionRules: [],
 		focusedViews: [],
 		importMappings: [],

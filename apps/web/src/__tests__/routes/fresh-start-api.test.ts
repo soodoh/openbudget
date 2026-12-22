@@ -472,6 +472,80 @@ describe("/api/budgets/$budgetId/fresh-start route", () => {
 		expect((await getBalances(sourceId, "2026-12")).status).toBe(403);
 	});
 
+	async function loadInvestmentAccountsHandler() {
+		vi.doMock("@/db", () => ({ db }));
+		vi.doMock("@/lib/auth", () => ({
+			auth: {
+				api: {
+					getSession: vi.fn(async () => ({ user: { id: activeUserId } })),
+				},
+			},
+		}));
+		const route = await import(
+			"@/routes/api/budgets/$budgetId/fresh-start.investment-accounts"
+		);
+		const handlers = route.Route.options.server?.handlers;
+		if (!handlers || typeof handlers === "function") {
+			throw new Error("Missing route handlers");
+		}
+		const get = handlers.GET;
+		if (typeof get !== "function") throw new Error("Missing GET handler");
+		return async (budgetId: string): Promise<Response> => {
+			try {
+				const res = await get({
+					request: new Request(
+						`http://localhost/api/budgets/${budgetId}/fresh-start/investment-accounts`,
+					),
+					params: { budgetId },
+				} as Parameters<typeof get>[0]);
+				if (!(res instanceof Response)) throw new Error("Expected Response");
+				return res;
+			} catch (thrown) {
+				if (thrown instanceof Response) return thrown;
+				throw thrown;
+			}
+		};
+	}
+
+	it("lists the open Investment Accounts a Fresh Start carries over, for Owners only", async () => {
+		const sourceId = seedZeroBasedSource();
+		const investment = {
+			budgetId: sourceId,
+			type: "inv_brokerage",
+			onBudget: false,
+		} as const;
+		db.insert(schema.financialAccount)
+			.values([
+				{
+					...investment,
+					id: "api-brokerage",
+					name: "Brokerage",
+					cashSettlementBalance: 25_000,
+				},
+				{ ...investment, id: "api-old", name: "Old", closed: true },
+			])
+			.run();
+		const getAccounts = await loadInvestmentAccountsHandler();
+
+		const ok = await getAccounts(sourceId);
+		expect(ok.status).toBe(200);
+		expect(await ok.json()).toEqual([
+			{
+				accountId: "api-brokerage",
+				name: "Brokerage",
+				valuationMode: "holdings",
+				holdingsCount: 0,
+				cashSettlementBalance: 25_000,
+				openingBalance: 0,
+			},
+		]);
+
+		for (const memberId of [editorId, viewerId]) {
+			activeUserId = memberId;
+			expect((await getAccounts(sourceId)).status).toBe(403);
+		}
+	});
+
 	it("starts the Forecast budget's Rollover from the submitted balances and rejects non-integer balances with 400", async () => {
 		const sourceId = seedForecastSource();
 		const post = await loadFreshStartHandler();

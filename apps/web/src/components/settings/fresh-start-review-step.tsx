@@ -1,14 +1,14 @@
 import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 
-/** One reviewed item: what it is, and the control that changes its value. */
+/** One reviewed item: what it is, and any control that changes its value. */
 export interface FreshStartReviewRow {
 	id: string;
 	label: string;
 	/** Secondary context, such as the Category Group. */
 	detail?: string;
-	/** The row's control; it carries its own accessible name. */
-	editor: ReactNode;
+	/** The row's control, with its own accessible name; none on a summary row. */
+	editor?: ReactNode;
 }
 
 /**
