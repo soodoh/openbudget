@@ -15,6 +15,7 @@ import { AppShell } from "@/components/app-shell";
 import { Reports } from "@/components/reports/reports";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import type { BudgetRole } from "@/lib/contracts/common";
+import type { IncomeExpenseReport } from "@/lib/contracts/planning";
 import type { ReportDrillDown } from "@/lib/contracts/report-drill-down";
 import { ThemeProvider } from "@/lib/theme";
 import { Route as ReportsRoute } from "@/routes/_authenticated/budgets/$budgetId/reports";
@@ -217,6 +218,40 @@ export const DRILL_DOWN: ReportDrillDown = {
 	nextCursor: null,
 };
 
+/** Income from Acme and spending on Dining Out, each in May 2026 alone. */
+export function mayIncomeExpense(
+	income: number,
+	expenses: number,
+): IncomeExpenseReport {
+	const row = (amount: number) => ({ amounts: [amount], total: amount });
+	const net = income - expenses;
+	return {
+		...MAY,
+		rows: [{ month: "2026-05", income, expenses, net }],
+		total: { income, expenses, net },
+		incomeRows: income
+			? [{ source: "payee", id: "acme", name: "Acme", ...row(income) }]
+			: [],
+		expenseGroups: expenses
+			? [
+					{
+						groupId: "food",
+						groupName: "Food",
+						...row(expenses),
+						categories: [
+							{
+								categoryId: "dining",
+								categoryName: "Dining Out",
+								...row(expenses),
+							},
+						],
+					},
+				]
+			: [],
+		uncategorizedExpenses: null,
+	};
+}
+
 export const requestUrl = (report: string, query: string) =>
 	`/api/budgets/report-budget/reports/${report}?${query}`;
 
@@ -230,11 +265,13 @@ export function stubReports({
 	members = [ANA],
 	showAttributionOnSolo = false,
 	drillDown = () => DRILL_DOWN,
+	incomeExpense = mayIncomeExpense(25000, 12050),
 }: {
 	role?: BudgetRole;
 	members?: { userId: string; name: string }[];
 	showAttributionOnSolo?: boolean;
 	drillDown?: (params: URLSearchParams) => ReportDrillDown;
+	incomeExpense?: IncomeExpenseReport;
 } = {}) {
 	const requests = vi.fn(async (url: string) => {
 		const [path, query] = url.split("?");
@@ -266,12 +303,7 @@ export function stubReports({
 				],
 			});
 		if (path.endsWith("/income-expense"))
-			return Response.json({
-				...range,
-				rows: [
-					{ month: "2026-05", income: 25000, expenses: 12050, net: 12950 },
-				],
-			});
+			return Response.json({ ...incomeExpense, ...range });
 		if (path.endsWith("/net-worth"))
 			return Response.json({
 				...range,

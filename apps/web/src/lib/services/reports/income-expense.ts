@@ -1,6 +1,10 @@
-import { type Month, monthFromDay, monthRange } from "@/lib/contracts/common";
+import { eq } from "drizzle-orm";
+import { payee } from "@/db/schema";
+import { type Minor, monthFromDay, monthRange } from "@/lib/contracts/common";
 import type {
-	IncomeExpenseMonthRow,
+	IncomeExpenseAmounts,
+	IncomeExpenseGroupRow,
+	IncomeExpenseIncomeRow,
 	IncomeExpenseReport,
 } from "@/lib/contracts/planning";
 import type { ReportDateRange } from "@/lib/contracts/report-period";
@@ -13,9 +17,9 @@ import { classifyReportLine } from "./classify-report-line";
 import type { ReportFilter } from "./report-filter";
 
 /**
- * Monthly income, expenses and net over an already-resolved range. A month only
- * partly in range counts only its days in range. Filters apply to each line
- * before anything is netted.
+ * Income, expenses and net by month over an already-resolved range, with the
+ * matrix rows they add up from. A month only partly in range counts only its
+ * days in range. Filters apply to each line before anything is netted.
  */
 export function computeIncomeExpense(
 	db: LedgerReadDb,
@@ -23,15 +27,26 @@ export function computeIncomeExpense(
 	{ startDate, endDate }: ReportDateRange,
 	filter: ReportFilter,
 ): IncomeExpenseReport {
-	const { mode, categoryById } = loadBudgetLedgerContext(db, budgetId);
+	const { mode, categories, categoryById } = loadBudgetLedgerContext(
+		db,
+		budgetId,
+	);
 	const months = monthRange(monthFromDay(startDate), monthFromDay(endDate));
-	const totalsByMonth = new Map<
-		Month,
-		{ income: number; expenseNet: number }
-	>();
-	for (const m of months) {
-		totalsByMonth.set(m, { income: 0, expenseNet: 0 });
-	}
+	const monthIndex = new Map(months.map((month, index) => [month, index]));
+	const incomeSource = mode === "zero_based" ? "payee" : "category";
+	/** Each row's amounts by month, under its Payee or Category ID. */
+	const income = new Map<string | null, Minor[]>();
+	const expenses = new Map<string | null, Minor[]>();
+	const add = (
+		rows: typeof income,
+		id: string | null,
+		index: number,
+		amount: Minor,
+	) => {
+		const amounts = rows.get(id) ?? months.map(() => 0);
+		amounts[index] += amount;
+		rows.set(id, amounts);
+	};
 
 	const lines = loadOnBudgetVisibleNormalLineItems(
 		db,
@@ -39,34 +54,117 @@ export function computeIncomeExpense(
 		startDate,
 		endDate,
 	).filter(filter.matchesLine);
-
 	for (const line of lines) {
-		const month = monthFromDay(line.date);
-		const bucket = totalsByMonth.get(month);
-		if (!bucket) continue;
+		const index = monthIndex.get(monthFromDay(line.date));
+		if (index === undefined) continue;
 		const role = classifyReportLine(line, mode, categoryById);
 		if (role === "income") {
-			bucket.income += line.amount;
+			const id = incomeSource === "payee" ? line.payeeId : line.categoryId;
+			add(income, id, index, line.amount);
 		} else if (role === "expense") {
-			bucket.expenseNet += line.amount;
+			add(expenses, line.categoryId, index, -line.amount);
 		}
 	}
 
-	const rows: IncomeExpenseMonthRow[] = months.map((month) => {
-		const bucket = totalsByMonth.get(month) ?? { income: 0, expenseNet: 0 };
-		const income = bucket.income;
-		const expenses = bucket.expenseNet === 0 ? 0 : -bucket.expenseNet;
-		return {
-			month,
-			income,
-			expenses,
-			net: income - expenses,
-		};
-	});
-
+	const incomeTotals = sumRows([...income.values()], months.length);
+	const expenseTotals = sumRows([...expenses.values()], months.length);
 	return {
 		startDate,
 		endDate,
-		rows,
+		rows: months.map((month, index) => ({
+			month,
+			income: incomeTotals.amounts[index],
+			expenses: expenseTotals.amounts[index],
+			net: incomeTotals.amounts[index] - expenseTotals.amounts[index],
+		})),
+		total: {
+			income: incomeTotals.total,
+			expenses: expenseTotals.total,
+			net: incomeTotals.total - expenseTotals.total,
+		},
+		incomeRows:
+			incomeSource === "payee"
+				? payeeIncomeRows(db, budgetId, income)
+				: [...categories, { id: null, name: null }].flatMap(({ id, name }) => {
+						const amounts = shownAmounts(income.get(id));
+						return amounts
+							? { source: incomeSource, id, name, ...amounts }
+							: [];
+					}),
+		expenseGroups: expenseGroupRows(categories, expenses, months.length),
+		uncategorizedExpenses: shownAmounts(expenses.get(null)),
+	};
+}
+
+/** Each Payee's income, largest first, with No Payee last. */
+function payeeIncomeRows(
+	db: LedgerReadDb,
+	budgetId: string,
+	income: Map<string | null, Minor[]>,
+): IncomeExpenseIncomeRow[] {
+	const names = new Map(
+		db
+			.select({ id: payee.id, name: payee.name })
+			.from(payee)
+			.where(eq(payee.budgetId, budgetId))
+			.all()
+			.map(({ id, name }) => [id, name]),
+	);
+	return [...income]
+		.flatMap(([id, byMonth]): IncomeExpenseIncomeRow[] => {
+			const amounts = shownAmounts(byMonth);
+			const name = id === null ? null : (names.get(id) ?? null);
+			return amounts ? [{ source: "payee", id, name, ...amounts }] : [];
+		})
+		.sort(
+			(a, b) =>
+				Number(a.id === null) - Number(b.id === null) ||
+				b.total - a.total ||
+				(a.name ?? "").localeCompare(b.name ?? ""),
+		);
+}
+
+/** The Category Groups with a Category to show; `categories` sets the order. */
+function expenseGroupRows(
+	categories: ReturnType<typeof loadBudgetLedgerContext>["categories"],
+	expenses: Map<string | null, Minor[]>,
+	monthCount: number,
+): IncomeExpenseGroupRow[] {
+	const groups = new Map<
+		string,
+		Omit<IncomeExpenseGroupRow, keyof IncomeExpenseAmounts>
+	>();
+	for (const { id, name, groupId, groupName } of categories) {
+		const amounts = shownAmounts(expenses.get(id));
+		if (!amounts) continue;
+		const group = groups.get(groupId) ?? { groupId, groupName, categories: [] };
+		group.categories.push({ categoryId: id, categoryName: name, ...amounts });
+		groups.set(groupId, group);
+	}
+	return [...groups.values()].map((group) => ({
+		...group,
+		...sumRows(
+			group.categories.map(({ amounts }) => amounts),
+			monthCount,
+		),
+	}));
+}
+
+/** A row's amounts with their total, or `null` when every month is zero. */
+function shownAmounts(
+	amounts: Minor[] | undefined,
+): IncomeExpenseAmounts | null {
+	return amounts?.some((amount) => amount !== 0)
+		? sumRows([amounts], amounts.length)
+		: null;
+}
+
+function sumRows(rows: Minor[][], monthCount: number): IncomeExpenseAmounts {
+	const amounts = Array.from({ length: monthCount }, (_, index) =>
+		rows.reduce((sum, row) => sum + row[index], 0),
+	);
+	return {
+		amounts,
+		total: amounts.reduce((sum, amount) => sum + amount, 0),
 	};
 }

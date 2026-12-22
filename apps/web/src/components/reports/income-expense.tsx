@@ -1,3 +1,8 @@
+import { useState } from "react";
+import {
+	INCOME_EXPENSE_FIGURES,
+	IncomeExpenseMatrix,
+} from "@/components/reports/income-expense-matrix";
 import { ReportFigure } from "@/components/reports/report-figure";
 import {
 	formatReportMonth,
@@ -9,28 +14,9 @@ import {
 	ReportLoading,
 	type ReportProps,
 	ReportStats,
-	ReportTable,
 	useReportAmount,
 } from "@/components/reports/report-layout";
-import type { Month } from "@/lib/contracts/common";
 import { useIncomeExpense } from "@/lib/hooks/use-reports";
-
-/** The amounts each month and the headline show, with what they drill down to. */
-const FIGURES = {
-	income: { label: "Income", total: "Total Income", role: "income" },
-	expenses: { label: "Expenses", total: "Total Expenses", role: "expense" },
-	net: { label: "Net", total: "Net Savings", role: undefined },
-} as const;
-type FigureKey = keyof typeof FIGURES;
-
-function monthFigure(key: FigureKey, month: Month, place: "chart" | "table") {
-	const { label, role } = FIGURES[key];
-	return {
-		id: `income-expense-${place}-${month}-${key}`,
-		title: `${label}, ${formatReportMonth(month)}`,
-		target: { role, month },
-	};
-}
 
 export function IncomeExpense({
 	budgetId,
@@ -41,12 +27,17 @@ export function IncomeExpense({
 }: ReportProps) {
 	const { data, error } = useIncomeExpense(budgetId, period, filters);
 	const money = useReportAmount(currency);
+	const [collapsedGroupIds, setCollapsedGroupIds] = useState<
+		ReadonlySet<string>
+	>(new Set());
 	if (error) return <ReportError error={error} />;
 	if (!data) return <ReportLoading />;
 
-	const hasActivity = data.rows.some(
-		(row) => row.income !== 0 || row.expenses !== 0,
-	);
+	// Rows can cancel out, so zero totals don't mean there is nothing to show.
+	const hasActivity =
+		data.incomeRows.length > 0 ||
+		data.expenseGroups.length > 0 ||
+		data.uncategorizedExpenses !== null;
 	if (!hasActivity)
 		return (
 			<ReportBody range={data}>
@@ -58,34 +49,36 @@ export function IncomeExpense({
 			</ReportBody>
 		);
 
-	const totals = data.rows.reduce(
-		(sum, row) => ({
-			income: sum.income + row.income,
-			expenses: sum.expenses + row.expenses,
-			net: sum.net + row.net,
-			maxBar: Math.max(
-				sum.maxBar,
-				Math.max(0, row.income),
-				Math.max(0, row.expenses),
-			),
-		}),
-		{ income: 0, expenses: 0, net: 0, maxBar: 0 },
+	const { total: totals } = data;
+	const maxBar = Math.max(
+		0,
+		...data.rows.flatMap(({ income, expenses }) => [income, expenses]),
 	);
-	const total = (key: FigureKey) => ({
-		label: FIGURES[key].total,
-		value: (
-			<ReportFigure
-				id={`income-expense-total-${key}`}
-				title={FIGURES[key].total}
-				target={{ role: FIGURES[key].role }}
-				amount={totals[key]}
-			>
-				{money(totals[key])}
-			</ReportFigure>
-		),
-	});
+	const total = (key: keyof typeof INCOME_EXPENSE_FIGURES) => {
+		const { total: label, role } = INCOME_EXPENSE_FIGURES[key];
+		return {
+			label,
+			value: (
+				<ReportFigure
+					id={`income-expense-total-${key}`}
+					title={label}
+					target={{ role }}
+					amount={totals[key]}
+				>
+					{money(totals[key])}
+				</ReportFigure>
+			),
+		};
+	};
 	const barHeight = (value: number) =>
-		totals.maxBar > 0 ? `${(Math.max(0, value) / totals.maxBar) * 100}%` : "0%";
+		maxBar > 0 ? `${(Math.max(0, value) / maxBar) * 100}%` : "0%";
+	function toggleGroup(groupId: string) {
+		setCollapsedGroupIds((current) => {
+			const next = new Set(current);
+			if (!next.delete(groupId)) next.add(groupId);
+			return next;
+		});
+	}
 
 	return (
 		<ReportBody range={data}>
@@ -127,7 +120,8 @@ export function IncomeExpense({
 								>
 									<div className="flex h-36 items-end justify-center gap-1 border-b">
 										{(["income", "expenses"] as const).map((key) => {
-											const figure = monthFigure(key, row.month, "chart");
+											const { label, role } = INCOME_EXPENSE_FIGURES[key];
+											const title = `${label}, ${formatReportMonth(row.month)}`;
 											return (
 												<div
 													key={key}
@@ -135,9 +129,11 @@ export function IncomeExpense({
 												>
 													{/* A net refund has no bar; the table shows it. */}
 													<ReportFigure
-														{...figure}
+														id={`income-expense-chart-${row.month}-${key}`}
+														title={title}
+														target={{ role, month: row.month }}
 														amount={Math.max(0, row[key])}
-														aria-label={`${figure.title}: ${money(row[key])}`}
+														aria-label={`${title}: ${money(row[key])}`}
 														className={`w-full rounded-b-none ${key === "income" ? "bg-primary" : "bg-chart-3"}`}
 														style={{ height: barHeight(row[key]) }}
 													/>
@@ -154,24 +150,11 @@ export function IncomeExpense({
 					</div>
 				</div>
 			</ReportChart>
-			<ReportTable
-				title="Monthly income and expense details"
-				columns={["Month", "Income", "Expenses", "Net"]}
-				rows={data.rows.map((row) => ({
-					key: row.month,
-					cells: [
-						formatReportMonth(row.month),
-						...(["income", "expenses", "net"] as const).map((key) => (
-							<ReportFigure
-								key={key}
-								{...monthFigure(key, row.month, "table")}
-								amount={row[key]}
-							>
-								{money(row[key])}
-							</ReportFigure>
-						)),
-					],
-				}))}
+			<IncomeExpenseMatrix
+				report={data}
+				money={money}
+				collapsedGroupIds={collapsedGroupIds}
+				onToggleGroup={toggleGroup}
 			/>
 		</ReportBody>
 	);

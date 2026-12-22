@@ -397,8 +397,46 @@ export interface IncomeExpenseMonthRow {
 	net: Minor;
 }
 
+/** What one matrix row shows: an amount for each of the report's months, in order. */
+export interface IncomeExpenseAmounts {
+	amounts: Minor[];
+	total: Minor;
+}
+
+/**
+ * Income from one source: a Payee in Zero-Based Mode, an income Category in
+ * Forecast Mode. A `null` ID is No Payee or Uncategorized Income.
+ */
+export interface IncomeExpenseIncomeRow extends IncomeExpenseAmounts {
+	source: "payee" | "category";
+	id: string | null;
+	name: string | null;
+}
+
+/** Spending less refunds, so it is negative when refunds are larger. */
+export interface IncomeExpenseCategoryRow extends IncomeExpenseAmounts {
+	categoryId: string;
+	categoryName: string;
+}
+
+export interface IncomeExpenseGroupRow extends IncomeExpenseAmounts {
+	groupId: string;
+	groupName: string;
+	categories: IncomeExpenseCategoryRow[];
+}
+
+/**
+ * The matrix's income rows add up to `income`, and its groups and uncategorized
+ * expenses to `expenses`, in each month and in `total`. Rows with nothing but
+ * zeros are left out.
+ */
 export interface IncomeExpenseReport extends ReportDateRange {
 	rows: IncomeExpenseMonthRow[];
+	total: Omit<IncomeExpenseMonthRow, "month">;
+	incomeRows: IncomeExpenseIncomeRow[];
+	/** Category Groups and their Categories, in the Budget's own order. */
+	expenseGroups: IncomeExpenseGroupRow[];
+	uncategorizedExpenses: IncomeExpenseAmounts | null;
 }
 
 export interface NetWorthPoint {

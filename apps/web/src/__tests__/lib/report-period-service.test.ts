@@ -107,7 +107,7 @@ describe("ReportService periods", () => {
 			...range,
 			total: 6000,
 		});
-		expect(reports().getIncomeExpense("budget", period)).toEqual({
+		expect(reports().getIncomeExpense("budget", period)).toMatchObject({
 			...range,
 			rows: [{ month: "2026-05", income: 0, expenses: 6000, net: -6000 }],
 		});
