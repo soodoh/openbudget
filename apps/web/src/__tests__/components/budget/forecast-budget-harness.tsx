@@ -77,9 +77,11 @@ export interface ForecastHarnessOptions {
 	onBeforeCalendarResponse?: (year: number) => Promise<void>;
 }
 
-export async function renderForecastBudget(
-	options: ForecastHarnessOptions = {},
-) {
+/**
+ * Stubs `fetch` with the Forecast API for budget `budget`, without rendering,
+ * so visual specs can mount the same data in their own wrapper.
+ */
+export function stubForecastBudgetApi(options: ForecastHarnessOptions = {}) {
 	const currency = options.currency ?? "USD";
 	const timezone = options.timezone ?? "America/Los_Angeles";
 	const today: Day = options.today ?? "2026-05-18";
@@ -765,6 +767,23 @@ export async function renderForecastBudget(
 		throw new Error(`Unexpected Forecast test request: ${method} ${path}`);
 	});
 
+	return {
+		currentMonth,
+		requests,
+		setBucket: (categoryId: string, bucket: FlexBucket) => {
+			for (const g of groups) {
+				const c = g.categories.find((cat) => cat.id === categoryId);
+				if (c) c.flexBucket = bucket;
+			}
+		},
+	};
+}
+
+export async function renderForecastBudget(
+	options: ForecastHarnessOptions = {},
+) {
+	const { currentMonth, requests, setBucket } = stubForecastBudgetApi(options);
+
 	async function mount({
 		readOnly = options.readOnly ?? false,
 		mode = options.mode ?? "forecast",
@@ -797,12 +816,7 @@ export async function renderForecastBudget(
 	let mounted = await mount();
 	return {
 		requests,
-		setBucket: (categoryId: string, bucket: FlexBucket) => {
-			for (const g of groups) {
-				const c = g.categories.find((cat) => cat.id === categoryId);
-				if (c) c.flexBucket = bucket;
-			}
-		},
+		setBucket,
 		async reload(reloadOptions?: {
 			readOnly?: boolean;
 			mode?: BudgetMode;
