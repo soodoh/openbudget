@@ -4,6 +4,7 @@ import type { Month } from "./common";
 import type { TransactionListFilter } from "./ledger";
 import type { ReportDrillDownTargetInput } from "./report-drill-down";
 import type { ReportFilters } from "./report-filters";
+import type { ReportGroupingMode } from "./report-grouping";
 import type { ReportPeriod } from "./report-period";
 
 const budgetGrids = (budgetId: string) => ["budget-grid", budgetId] as const;
@@ -121,11 +122,20 @@ export const queryKeys = {
 		period: ReportPeriod,
 		filters: ReportFilters,
 	) => [...reports(budgetId), "spending-trends", period, filters] as const,
+	/** `grouping` comes last, so the keys of one report differ only there. */
 	incomeExpense: (
 		budgetId: string,
 		period: ReportPeriod,
 		filters: ReportFilters,
-	) => [...reports(budgetId), "income-expense", period, filters] as const,
+		grouping: ReportGroupingMode,
+	) =>
+		[
+			...reports(budgetId),
+			"income-expense",
+			period,
+			filters,
+			grouping,
+		] as const,
 	netWorth: (budgetId: string, period: ReportPeriod, filters: ReportFilters) =>
 		[...reports(budgetId), "net-worth", period, filters] as const,
 	/** `search` comes last, so the keys of one figure differ only there. */

@@ -1,6 +1,7 @@
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as schema from "@/db/schema";
+import type { IncomeExpenseReport } from "@/lib/contracts/planning";
 import { generateId } from "@/lib/id";
 import { BudgetService } from "@/lib/services/budget-service";
 import { createTestDb } from "../test-utils";
@@ -223,6 +224,33 @@ describe("in-app report routes", () => {
 			});
 		},
 	);
+
+	it("income-expense reads the income grouping, and refuses an unknown one", async () => {
+		db.insert(schema.financialAccount)
+			.values({ id: "checking", budgetId, name: "Checking", type: "checking" })
+			.run();
+		db.insert(schema.transaction)
+			.values({
+				id: "pay",
+				accountId: "checking",
+				date: "2026-03-01",
+				amount: 5_000,
+			})
+			.run();
+		const handler = await loadHandler("income-expense");
+		const march = "startDate=2026-03-01&endDate=2026-03-31";
+		const sources = async (query: string) => {
+			const response = await get(handler, query);
+			const { incomeRows } = (await response.json()) as IncomeExpenseReport;
+			return incomeRows.map(({ source }) => source);
+		};
+
+		expect(await sources(march)).toEqual(["category"]);
+		expect(await sources(`${march}&grouping=payee`)).toEqual(["payee"]);
+		const refused = await get(handler, `${march}&grouping=account`);
+		expect(refused.status).toBe(400);
+		expect(await refused.json()).toEqual({ error: "Invalid report grouping" });
+	});
 
 	it("drill-down reads its target, search and cursor, and refuses malformed ones", async () => {
 		db.insert(schema.financialAccount)

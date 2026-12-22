@@ -1,7 +1,8 @@
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
-import type { Day, Month } from "@/lib/contracts/common";
+import type { BudgetMode, Day, Month } from "@/lib/contracts/common";
 import type { ReportFilters } from "@/lib/contracts/report-filters";
+import type { ReportGroupingMode } from "@/lib/contracts/report-grouping";
 import type {
 	ReportDateRange,
 	ReportPeriod,
@@ -15,6 +16,10 @@ export type ReportProps = {
 	filters: ReportFilters;
 	/** Whether any of the filters applies to this report. */
 	filtered: boolean;
+	mode: BudgetMode;
+	/** The chosen grouping, for the reports that offer one. */
+	grouping: ReportGroupingMode;
+	onGroupingChange: (grouping: ReportGroupingMode) => void;
 };
 
 const monthFormatter = new Intl.DateTimeFormat("en-US", {

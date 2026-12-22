@@ -6,6 +6,7 @@ import type {
 	IncomeExpenseAmounts,
 	IncomeExpenseReport,
 } from "@/lib/contracts/planning";
+import { reportAverage } from "@/lib/contracts/report-average";
 import type { ReportDrillDownTargetInput } from "@/lib/contracts/report-drill-down";
 import { cn } from "@/lib/utils";
 
@@ -27,21 +28,24 @@ const labelCell =
 
 /**
  * Income by source and expenses by Category Group and Category, with a column
- * for each month and their Total. Every nonzero cell opens its drill-down.
+ * for each month, their Total, and the Average of the first `averagedMonths`.
+ * Every nonzero month and Total cell opens its drill-down.
  */
 export function IncomeExpenseMatrix({
 	report,
+	averagedMonths,
 	money,
 	collapsedGroupIds,
 	onToggleGroup,
 }: {
 	report: IncomeExpenseReport;
+	averagedMonths: number;
 	money: (amount: number) => string;
 	collapsedGroupIds: ReadonlySet<string>;
 	onToggleGroup: (groupId: string) => void;
 }) {
 	const months = report.rows.map(({ month }) => month);
-	const columnCount = months.length + 2;
+	const columnCount = months.length + 3;
 
 	const cells = (
 		id: string,
@@ -49,8 +53,8 @@ export function IncomeExpenseMatrix({
 		{ amounts, total }: IncomeExpenseAmounts,
 		target: ReportDrillDownTargetInput,
 		totalTitle = title,
-	) =>
-		[...months, null].map((month, index) => {
+	) => [
+		...[...months, null].map((month, index) => {
 			const amount = month === null ? total : amounts[index];
 			return (
 				<td
@@ -74,7 +78,12 @@ export function IncomeExpenseMatrix({
 					</ReportFigure>
 				</td>
 			);
-		});
+		}),
+		// An average has no set of transactions to open.
+		<td key="average" className="px-3 py-2 text-right whitespace-nowrap">
+			{money(reportAverage(amounts, averagedMonths))}
+		</td>,
+	];
 	const sectionHeader = (label: string) => (
 		<tr className="border-t bg-muted">
 			<th
@@ -131,6 +140,9 @@ export function IncomeExpenseMatrix({
 						>
 							Total
 						</th>
+						<th scope="col" className="px-3 py-2 text-right font-medium">
+							Average
+						</th>
 					</tr>
 				</thead>
 				<tbody>
@@ -147,7 +159,7 @@ export function IncomeExpenseMatrix({
 								>
 									{name}
 								</th>
-								{cells(`source-${row.id ?? "none"}`, name, row, {
+								{cells(`${row.source}-${row.id ?? "none"}`, name, row, {
 									role: "income",
 									filters: {
 										include: byPayee

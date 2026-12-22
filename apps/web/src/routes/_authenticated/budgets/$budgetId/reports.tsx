@@ -23,6 +23,7 @@ function BudgetReportsPage(): React.ReactElement {
 			budgetId={budget.id}
 			currency={budget.currency}
 			timezone={budget.timezone}
+			mode={budget.mode}
 		/>
 	);
 }

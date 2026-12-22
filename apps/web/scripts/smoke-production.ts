@@ -561,6 +561,8 @@ async function checkStandardBudget(
 	assert.deepEqual(await owner(reportPaths.income), {
 		...reportRange,
 		rows: [{ month, income: 12500, expenses, net }],
+		// The fixed smoke month is in the past.
+		completedMonths: 1,
 		total: { income: 12500, expenses, net },
 		incomeRows: [
 			{

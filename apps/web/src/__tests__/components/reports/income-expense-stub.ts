@@ -14,6 +14,7 @@ export function mayIncomeExpense(
 	return {
 		...MAY,
 		rows: [{ month: "2026-05", income, expenses, net }],
+		completedMonths: 1,
 		total: { income, expenses, net },
 		incomeRows: income
 			? [{ source: "payee", id: "acme", name: "Acme", ...row(income) }]
@@ -38,8 +39,17 @@ export function mayIncomeExpense(
 	};
 }
 
+/** A function answers by the request's query, such as its `grouping`. */
 export function incomeExpenseStub(
-	report: IncomeExpenseReport = mayIncomeExpense(25000, 12050),
+	report:
+		| IncomeExpenseReport
+		| ((params: URLSearchParams) => IncomeExpenseReport) = mayIncomeExpense(
+		25000,
+		12050,
+	),
 ): ReportHandler {
-	return (_params, range) => ({ ...report, ...range });
+	return (params, range) => ({
+		...(typeof report === "function" ? report(params) : report),
+		...range,
+	});
 }

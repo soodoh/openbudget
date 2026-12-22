@@ -1,11 +1,15 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { DRILL_DOWN } from "@/__tests__/components/reports/drill-down-stub";
-import { mayIncomeExpense } from "@/__tests__/components/reports/income-expense-stub";
+import {
+	type incomeExpenseStub,
+	mayIncomeExpense,
+} from "@/__tests__/components/reports/income-expense-stub";
 import {
 	renderReportsPage,
 	stubReports,
 } from "@/__tests__/components/reports/reports-harness";
+import type { BudgetMode } from "@/lib/contracts/common";
 import type {
 	IncomeExpenseIncomeRow,
 	IncomeExpenseReport,
@@ -40,6 +44,7 @@ const UNCATEGORIZED_INCOME: IncomeExpenseIncomeRow = {
 const REPORT: IncomeExpenseReport = {
 	startDate: "2026-01-01",
 	endDate: "2026-02-28",
+	completedMonths: 2,
 	rows: [
 		{ month: "2026-01", income: 420_000, expenses: 56_000, net: 364_000 },
 		{ month: "2026-02", income: 0, expenses: 101_250, net: -101_250 },
@@ -85,8 +90,12 @@ const REPORT: IncomeExpenseReport = {
 	uncategorizedExpenses: { amounts: [0, 1_250], total: 1_250 },
 };
 
-async function renderMatrix(incomeExpense = REPORT) {
+async function renderMatrix(
+	incomeExpense: Parameters<typeof incomeExpenseStub>[0] = REPORT,
+	mode: BudgetMode = "forecast",
+) {
 	const stub = stubReports({
+		mode,
 		"income-expense": incomeExpense,
 		"drill-down": () => DRILL_DOWN,
 	});
@@ -105,24 +114,24 @@ const rows = () =>
 			[...element.children].map((cell) => cell.textContent?.trim()).join(" | "),
 		);
 
-it("shows each month and the Total, with income by Category in Forecast Mode", async () => {
+it("shows each month, the Total and the Average, with income by Category in Forecast Mode", async () => {
 	await renderMatrix();
 
 	expect(rows()).toEqual([
-		"Income or expense | Jan 2026 | Feb 2026 | Total",
+		"Income or expense | Jan 2026 | Feb 2026 | Total | Average",
 		"Income",
-		"Salary | $4,000.00 | $0.00 | $4,000.00",
-		"Uncategorized Income | $200.00 | $0.00 | $200.00",
-		"Total Income | $4,200.00 | $0.00 | $4,200.00",
+		"Salary | $4,000.00 | $0.00 | $4,000.00 | $2,000.00",
+		"Uncategorized Income | $200.00 | $0.00 | $200.00 | $100.00",
+		"Total Income | $4,200.00 | $0.00 | $4,200.00 | $2,100.00",
 		"Expenses",
-		"Food | $560.00 | $0.00 | $560.00",
-		"Groceries | $600.00 | $0.00 | $600.00",
-		"Dining | -$40.00 | $0.00 | -$40.00",
-		"Home | $0.00 | $1,000.00 | $1,000.00",
-		"Rent | $0.00 | $1,000.00 | $1,000.00",
-		"Uncategorized | $0.00 | $12.50 | $12.50",
-		"Total Expenses | $560.00 | $1,012.50 | $1,572.50",
-		"Net | $3,640.00 | -$1,012.50 | $2,627.50",
+		"Food | $560.00 | $0.00 | $560.00 | $280.00",
+		"Groceries | $600.00 | $0.00 | $600.00 | $300.00",
+		"Dining | -$40.00 | $0.00 | -$40.00 | -$20.00",
+		"Home | $0.00 | $1,000.00 | $1,000.00 | $500.00",
+		"Rent | $0.00 | $1,000.00 | $1,000.00 | $500.00",
+		"Uncategorized | $0.00 | $12.50 | $12.50 | $6.25",
+		"Total Expenses | $560.00 | $1,012.50 | $1,572.50 | $786.25",
+		"Net | $3,640.00 | -$1,012.50 | $2,627.50 | $1,313.75",
 	]);
 	// The headline and chart show the same data.
 	await expect
@@ -134,19 +143,25 @@ it("shows each month and the Total, with income by Category in Forecast Mode", a
 });
 
 it("shows income by Payee in Zero-Based Mode", async () => {
-	const { urls } = await renderMatrix({
-		...REPORT,
-		incomeRows: [
-			{ ...SALARY, source: "payee", id: "acme", name: "Acme" },
-			{ ...UNCATEGORIZED_INCOME, source: "payee" },
-		],
-	});
+	const { urls } = await renderMatrix(
+		{
+			...REPORT,
+			incomeRows: [
+				{ ...SALARY, source: "payee", id: "acme", name: "Acme" },
+				{ ...UNCATEGORIZED_INCOME, source: "payee" },
+			],
+		},
+		"zero_based",
+	);
 	expect(rows().slice(1, 5)).toEqual([
 		"Income",
-		"Acme | $4,000.00 | $0.00 | $4,000.00",
-		"No Payee | $200.00 | $0.00 | $200.00",
-		"Total Income | $4,200.00 | $0.00 | $4,200.00",
+		"Acme | $4,000.00 | $0.00 | $4,000.00 | $2,000.00",
+		"No Payee | $200.00 | $0.00 | $200.00 | $100.00",
+		"Total Income | $4,200.00 | $0.00 | $4,200.00 | $2,100.00",
 	]);
+	await expect
+		.element(page.getByRole("group", { name: "Group income by" }))
+		.not.toBeInTheDocument();
 
 	await matrix.getByTitle("Show transactions for No Payee, Jan 2026").click();
 	await expect
@@ -175,10 +190,12 @@ it("collapses and expands one Category Group, keeping its totals", async () => {
 	await group("Food").click();
 	await expect.element(group("Food")).toHaveAttribute("aria-expanded", "false");
 	await expect
-		.element(row("Groceries $600.00 $0.00 $600.00"))
+		.element(row("Groceries $600.00 $0.00 $600.00 $300.00"))
 		.not.toBeInTheDocument();
-	await expect.element(row("Food $560.00 $0.00 $560.00")).toBeVisible();
-	await expect.element(row("Rent $0.00 $1,000.00 $1,000.00")).toBeVisible();
+	await expect.element(row("Food $560.00 $0.00 $560.00 $280.00")).toBeVisible();
+	await expect
+		.element(row("Rent $0.00 $1,000.00 $1,000.00 $500.00"))
+		.toBeVisible();
 
 	// It stays collapsed when a filter reloads the report.
 	await page.getByRole("button", { name: "Filters", exact: true }).click();
@@ -192,7 +209,133 @@ it("collapses and expands one Category Group, keeping its totals", async () => {
 
 	(group("Food").element() as HTMLElement).focus();
 	await userEvent.keyboard("{Enter}");
-	await expect.element(row("Groceries $600.00 $0.00 $600.00")).toBeVisible();
+	await expect
+		.element(row("Groceries $600.00 $0.00 $600.00 $300.00"))
+		.toBeVisible();
+});
+
+const includeCurrentMonth = page.getByRole("checkbox", {
+	name: "Include current month",
+});
+const average = (name: string) =>
+	matrix.getByRole("rowheader", { name, exact: true }).element().parentElement
+		?.lastElementChild?.textContent;
+const totalAndAverage = (name: string) => {
+	const cells =
+		matrix.getByRole("rowheader", { name, exact: true }).element().parentElement
+			?.children ?? [];
+	return [...cells].slice(-2).map((cell) => cell.textContent);
+};
+
+it("averages the ended months until the current month is included", async () => {
+	const food = (amounts: number[], total: number) => ({ amounts, total });
+	const groceries = food([60_000, 50_000, 70_000, 10_000], 190_000);
+	const dining = food([0, 9_000, 0, 0], 9_000);
+	const all = food([60_000, 59_000, 70_000, 10_000], 199_000);
+	await renderMatrix({
+		startDate: "2026-01-01",
+		endDate: "2026-04-30",
+		completedMonths: 3,
+		rows: ["2026-01", "2026-02", "2026-03", "2026-04"].map((month, index) => ({
+			month,
+			income: 0,
+			expenses: all.amounts[index],
+			net: -all.amounts[index],
+		})),
+		total: { income: 0, expenses: all.total, net: -all.total },
+		incomeRows: [],
+		expenseGroups: [
+			{
+				groupId: "food",
+				groupName: "Food",
+				...all,
+				categories: [
+					{ categoryId: "groceries", categoryName: "Groceries", ...groceries },
+					{ categoryId: "dining", categoryName: "Dining", ...dining },
+				],
+			},
+		],
+		uncategorizedExpenses: null,
+	});
+
+	await expect.element(includeCurrentMonth).not.toBeChecked();
+	await expect.element(includeCurrentMonth).toBeEnabled();
+	expect(totalAndAverage("Groceries")).toEqual(["$1,900.00", "$600.00"]);
+	expect(totalAndAverage("Dining")).toEqual(["$90.00", "$30.00"]);
+	expect(totalAndAverage("Food")).toEqual(["$1,990.00", "$630.00"]);
+
+	await includeCurrentMonth.click();
+	await expect.poll(() => average("Groceries")).toBe("$475.00");
+	expect(totalAndAverage("Groceries")).toEqual(["$1,900.00", "$475.00"]);
+	expect(totalAndAverage("Dining")).toEqual(["$90.00", "$22.50"]);
+	expect(totalAndAverage("Food")).toEqual(["$1,990.00", "$497.50"]);
+});
+
+it("averages the months in range, with the control disabled, when none has ended", async () => {
+	await renderMatrix({
+		...mayIncomeExpense(25_000, 12_050),
+		completedMonths: 0,
+	});
+
+	expect(totalAndAverage("Dining Out")).toEqual(["$120.50", "$120.50"]);
+	await expect.element(includeCurrentMonth).toBeDisabled();
+	await expect.element(includeCurrentMonth).toBeChecked();
+	await expect
+		.element(includeCurrentMonth)
+		.toHaveAccessibleDescription(
+			"No month in this range has ended yet, so averages cover every month in it.",
+		);
+});
+
+it("groups Forecast income by Payee, keeping the total and drilling down by Payee", async () => {
+	const { urls } = await renderMatrix((params) =>
+		params.get("grouping") === "payee"
+			? {
+					...REPORT,
+					incomeRows: [
+						{ ...SALARY, source: "payee", id: "acme", name: "Acme" },
+						{ ...UNCATEGORIZED_INCOME, source: "payee" },
+					],
+				}
+			: REPORT,
+	);
+	const grouping = page.getByRole("group", { name: "Group income by" });
+	const byCategory = grouping.getByRole("button", { name: "Category" });
+	const byPayee = grouping.getByRole("button", { name: "Payee" });
+	await expect.element(byCategory).toHaveAttribute("aria-pressed", "true");
+	await group("Food").click();
+
+	await byPayee.click();
+	await expect
+		.element(row("Acme $4,000.00 $0.00 $4,000.00 $2,000.00"))
+		.toBeVisible();
+	await expect
+		.element(row("Total Income $4,200.00 $0.00 $4,200.00 $2,100.00"))
+		.toBeVisible();
+	await expect.element(byPayee).toHaveAttribute("aria-pressed", "true");
+	// The report stays in place while the new rows load.
+	await expect.element(byPayee).toHaveFocus();
+	await expect.element(group("Food")).toHaveAttribute("aria-expanded", "false");
+
+	await matrix.getByTitle("Show transactions for No Payee, Jan 2026").click();
+	await expect
+		.poll(() => targets(urls()))
+		.toEqual([
+			{
+				role: "income",
+				month: "2026-01",
+				filters: { include: { payeeIds: [null] } },
+			},
+		]);
+
+	// The choice outlasts a visit to another report.
+	await page.getByRole("tab", { name: "Spending Trends" }).click();
+	await page.getByRole("tab", { name: "Income vs. Expense" }).click();
+	await expect.element(byPayee).toHaveAttribute("aria-pressed", "true");
+	await byCategory.click();
+	await expect
+		.element(row("Salary $4,000.00 $0.00 $4,000.00 $2,000.00"))
+		.toBeVisible();
 });
 
 /** The target of every drill-down request, oldest first. */
@@ -251,9 +394,14 @@ it("opens the drawer for exactly the clicked cell, and never for a zero", async 
 
 	const cells = [...matrix.element().querySelectorAll("td")];
 	const clickable = cells.filter((cell) => cell.querySelector("button"));
-	expect(cells).toHaveLength(33);
+	expect(cells).toHaveLength(44);
+	// Averages, last in each row, don't map to a set of transactions.
 	expect(clickable).toEqual(
-		cells.filter((cell) => cell.textContent !== "$0.00"),
+		cells.filter(
+			(cell) =>
+				cell.textContent !== "$0.00" &&
+				cell !== cell.parentElement?.lastElementChild,
+		),
 	);
 });
 
@@ -278,21 +426,21 @@ it("lists rows whose amounts cancel out instead of saying there is nothing", asy
 			},
 		],
 	});
-	await expect.element(row("Food $0.00 $0.00")).toBeVisible();
-	await expect.element(row("Groceries -$5.00 -$5.00")).toBeVisible();
+	await expect.element(row("Food $0.00 $0.00 $0.00")).toBeVisible();
+	await expect.element(row("Groceries -$5.00 -$5.00 -$5.00")).toBeVisible();
 });
 
 it("masks every cell, chart value and accessible label with Hide Amounts", async () => {
 	await renderMatrix();
 	await page.getByRole("button", { name: "Hide Amounts" }).click();
-	await expect.element(row("Food •••••• •••••• ••••••")).toBeVisible();
+	await expect.element(row("Food •••••• •••••• •••••• ••••••")).toBeVisible();
 
 	expect(
 		rows()
 			.slice(1)
 			.filter((text) => text.includes(" | "))
 			.map((text) => text.split(" | ").slice(1)),
-	).toEqual(Array(11).fill(Array(3).fill("••••••")));
+	).toEqual(Array(11).fill(Array(4).fill("••••••")));
 	await expect
 		.element(page.getByRole("button", { name: "Expenses, Feb 2026: ••••••" }))
 		.toBeVisible();
@@ -307,7 +455,7 @@ it("masks every cell, chart value and accessible label with Hide Amounts", async
 	// Collapsing and drilling down still work.
 	await group("Food").click();
 	await expect
-		.element(row("Groceries •••••• •••••• ••••••"))
+		.element(row("Groceries •••••• •••••• •••••• ••••••"))
 		.not.toBeInTheDocument();
 	await matrix.getByTitle("Show transactions for Food, Jan 2026").click();
 	await expect

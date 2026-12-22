@@ -19,6 +19,10 @@ import {
 	type ReportFilters,
 } from "@/lib/contracts/report-filters";
 import {
+	DEFAULT_REPORT_GROUPING,
+	type ReportGroupingMode,
+} from "@/lib/contracts/report-grouping";
+import {
 	monthsReportPeriod,
 	type ReportDateRange,
 	type ReportPeriod,
@@ -98,10 +102,18 @@ export class ReportService {
 		budgetId: string,
 		period: ReportPeriod,
 		filters: ReportFilters = NO_REPORT_FILTERS,
+		grouping: ReportGroupingMode = DEFAULT_REPORT_GROUPING,
 	): IncomeExpenseReport {
 		const range = this.resolveRange(budgetId, period);
 		const filter = loadReportFilter(this.db, budgetId, filters);
-		return computeIncomeExpense(this.db, budgetId, range, filter);
+		return computeIncomeExpense(
+			this.db,
+			budgetId,
+			range,
+			filter,
+			grouping,
+			this.today(budgetId),
+		);
 	}
 
 	/** The ledger lines behind one figure of a report with this period and filters. */

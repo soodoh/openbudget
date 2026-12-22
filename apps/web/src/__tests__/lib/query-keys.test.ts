@@ -47,7 +47,7 @@ describe("budget query keys", () => {
 			),
 			queryKeys.spendingBreakdown(budgetId, YTD, NO_REPORT_FILTERS),
 			queryKeys.spendingTrends(budgetId, YTD, NO_REPORT_FILTERS),
-			queryKeys.incomeExpense(budgetId, YTD, NO_REPORT_FILTERS),
+			queryKeys.incomeExpense(budgetId, YTD, NO_REPORT_FILTERS, "payee"),
 			queryKeys.netWorth(budgetId, YTD, NO_REPORT_FILTERS),
 			queryKeys.transactionRuleMatches(budgetId),
 			queryKeys.transactionRulePreview(budgetId, { position: 0 }),
