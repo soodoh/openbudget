@@ -50,6 +50,14 @@ export function validateMonthRange(
 }
 
 export interface EffectiveLedgerLineItem {
+	transactionId: string;
+	/** `null` for an unsplit transaction. */
+	splitId: string | null;
+	accountId: string;
+	/** A split line without its own Payee carries its parent's. */
+	payeeId: string | null;
+	/** Member Attribution: `null` is Shared. */
+	attributedUserId: string | null;
 	date: string;
 	categoryId: string | null;
 	amount: number;
@@ -156,6 +164,9 @@ export function loadOnBudgetVisibleNormalLineItems(
 	const rawParents = db
 		.select({
 			id: transaction.id,
+			accountId: transaction.accountId,
+			payeeId: transaction.payeeId,
+			attributedUserId: transaction.attributedUserId,
 			date: transaction.date,
 			categoryId: transaction.categoryId,
 			amount: transaction.amount,
@@ -187,6 +198,11 @@ export function loadOnBudgetVisibleNormalLineItems(
 	const splitRows = db
 		.select({
 			transactionId: transactionSplit.transactionId,
+			splitId: transactionSplit.id,
+			accountId: transaction.accountId,
+			payeeId: transactionSplit.payeeId,
+			parentPayeeId: transaction.payeeId,
+			attributedUserId: transactionSplit.attributedUserId,
 			date: transaction.date,
 			categoryId: transactionSplit.categoryId,
 			amount: transactionSplit.amount,
@@ -211,6 +227,11 @@ export function loadOnBudgetVisibleNormalLineItems(
 	for (const tx of parentRows) {
 		if (!splitParentIds.has(tx.id)) {
 			lines.push({
+				transactionId: tx.id,
+				splitId: null,
+				accountId: tx.accountId,
+				payeeId: tx.payeeId,
+				attributedUserId: tx.attributedUserId,
 				date: tx.date,
 				categoryId: tx.categoryId,
 				amount: tx.amount,
@@ -221,6 +242,11 @@ export function loadOnBudgetVisibleNormalLineItems(
 	for (const split of splitRows) {
 		if (!split.effective) continue;
 		lines.push({
+			transactionId: split.transactionId,
+			splitId: split.splitId,
+			accountId: split.accountId,
+			payeeId: split.payeeId ?? split.parentPayeeId,
+			attributedUserId: split.attributedUserId,
 			date: split.date,
 			categoryId: split.categoryId,
 			amount: split.amount,

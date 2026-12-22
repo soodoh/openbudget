@@ -16,7 +16,7 @@ const reportTabs = [
 	{ id: "net-worth", label: "Net Worth", View: NetWorth },
 ] as const;
 
-export function ReflectReports({
+export function Reports({
 	budgetId,
 	currency,
 }: {

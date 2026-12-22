@@ -199,7 +199,7 @@ describe("dashboard preference contracts and pure helpers", () => {
 		).toBe(true);
 		expect(
 			updateDashboardPreferencesInput.safeParse({
-				defaultLandingTab: "reflect",
+				defaultLandingTab: "overview",
 			}).success,
 		).toBe(false);
 		expect(

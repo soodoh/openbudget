@@ -6,8 +6,8 @@ import {
 	AmountsWorkspace,
 	stubAmountsWorkspaceFetch,
 } from "@/__tests__/components/amounts-workspace";
-import { ReflectReports } from "@/components/reports/reflect-reports";
 import { currentReportMonth } from "@/components/reports/report-date-range";
+import { Reports } from "@/components/reports/reports";
 import { addMonths } from "@/lib/contracts/common";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -23,7 +23,7 @@ async function renderReports() {
 	await render(
 		<QueryClientProvider client={client}>
 			<AmountsWorkspace>
-				<ReflectReports budgetId="report-budget" currency="USD" />
+				<Reports budgetId="report-budget" currency="USD" />
 			</AmountsWorkspace>
 		</QueryClientProvider>,
 	);
