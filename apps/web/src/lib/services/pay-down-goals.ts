@@ -37,7 +37,7 @@ import {
 import type { AccountSummary } from "@/lib/contracts/ledger";
 import { generateId } from "@/lib/id";
 import { buildForecastRows } from "@/lib/planning/forecast-month-engine";
-import { combinedMinimumPayment } from "@/lib/planning/pay-down-projection";
+import { combinedMinimumPayment } from "@/lib/planning/loan-planner";
 import { requireAccount } from "./account-service";
 import {
 	requireForecastCategory,
