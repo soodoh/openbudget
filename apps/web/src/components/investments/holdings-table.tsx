@@ -1,4 +1,4 @@
-import { DollarSign, Pencil, Plus, Trash2, Upload } from "lucide-react";
+import { DollarSign, Link2, Pencil, Plus, Trash2, Upload } from "lucide-react";
 import { useState } from "react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -29,6 +29,8 @@ interface HoldingsTableProps {
 	accountName: string;
 	budgetCurrency: string;
 	holdings: HoldingDto[];
+	/** Whether a Bank Connection keeps the account's synced Holdings up to date. */
+	linked: boolean;
 	closed: boolean;
 	readOnly: boolean;
 }
@@ -39,6 +41,7 @@ export function HoldingsTable({
 	accountName,
 	budgetCurrency,
 	holdings,
+	linked,
 	closed,
 	readOnly,
 }: HoldingsTableProps) {
@@ -173,6 +176,17 @@ export function HoldingsTable({
 												{isForeign && (
 													<Badge variant="outline" className="text-[10px]">
 														{holding.quoteCurrency}
+													</Badge>
+												)}
+												{linked && holding.externalHoldingId !== null && (
+													<Badge
+														variant="outline"
+														className="gap-1 text-[10px]"
+														title="Quantity and average cost follow your Bank Connection"
+														data-testid={`holding-synced-${holding.id}`}
+													>
+														<Link2 aria-hidden="true" className="size-2.5" />
+														Synced
 													</Badge>
 												)}
 											</div>

@@ -1,5 +1,11 @@
 # web
 
+## 0.60.0
+
+### Minor Changes
+
+- 467224b: Add Upcoming Recurring and Recent Transactions bands to the Dashboard, with Enter Now, Mark Reviewed and a Review Queue shortcut into All Accounts.
+
 ## 0.59.0
 
 ### Minor Changes

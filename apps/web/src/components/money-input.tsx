@@ -8,7 +8,7 @@ import {
 import { cn } from "@/lib/utils";
 
 /** The typed amount in minor units, or null until it parses. */
-function parseMoneyInput(
+export function parseMoneyInput(
 	text: string,
 	currency: string,
 	signed: boolean,
