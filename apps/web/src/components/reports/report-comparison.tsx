@@ -43,7 +43,8 @@ export function ReportComparisonSelect({
 	const id = useId();
 	return (
 		<div className="flex items-center gap-2 text-sm">
-			<label htmlFor={id} className="text-muted-foreground">
+			{/* Phones have no room for it beside the select. */}
+			<label htmlFor={id} className="text-muted-foreground max-sm:sr-only">
 				Compare with
 			</label>
 			<select

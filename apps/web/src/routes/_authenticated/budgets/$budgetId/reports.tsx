@@ -24,6 +24,7 @@ function BudgetReportsPage(): React.ReactElement {
 			currency={budget.currency}
 			timezone={budget.timezone}
 			mode={budget.mode}
+			readOnly={budget.role === "viewer"}
 		/>
 	);
 }
