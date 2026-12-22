@@ -181,6 +181,7 @@ export function buildMigrationPreview({
 			scheduledTransactions: data.scheduledTransactions.length,
 			balanceSnapshots: data.balanceSnapshots.length,
 			investmentHoldings: data.investmentHoldings.length,
+			investmentTransactions: data.investmentTransactions.length,
 			transactionRules: data.transactionRules.length,
 			focusedViews: data.focusedViews.length,
 			importMappings: data.importMappings.length,

@@ -14,6 +14,7 @@ import {
 	forecastRolloverReset,
 	importMapping,
 	investmentHolding,
+	investmentTransaction,
 	monthlyBudget,
 	payee,
 	scheduledTransaction,
@@ -139,6 +140,8 @@ export interface BudgetBackup {
 	accountBalanceSnapshots: Array<typeof accountBalanceSnapshot.$inferSelect>;
 	/** Investment Account **Holdings**: the positions behind a Holdings-mode balance. */
 	investmentHoldings: Array<typeof investmentHolding.$inferSelect>;
+	/** Off-budget **Investment Transactions**; `holdingId` is null once deleted. */
+	investmentTransactions: Array<typeof investmentTransaction.$inferSelect>;
 	groups: Array<WithoutSyncState<typeof categoryGroup.$inferSelect>>;
 	categories: Array<WithoutSyncState<typeof category.$inferSelect>>;
 	targets: Array<WithoutSyncState<ExportedTarget>>;
@@ -799,6 +802,26 @@ export class ExportService {
 			);
 		}
 
+		const investmentTransactions: Array<
+			typeof investmentTransaction.$inferSelect
+		> = [];
+		for (const chunk of chunkArray(accountIds)) {
+			appendRows(
+				investmentTransactions,
+				this.db
+					.select()
+					.from(investmentTransaction)
+					.where(inArray(investmentTransaction.accountId, chunk))
+					.orderBy(
+						asc(investmentTransaction.accountId),
+						asc(investmentTransaction.date),
+						asc(investmentTransaction.createdAt),
+						asc(investmentTransaction.id),
+					)
+					.all(),
+			);
+		}
+
 		const scheduledTransactionSplitTags: Array<
 			typeof scheduledTransactionSplitTag.$inferSelect
 		> = [];
@@ -906,6 +929,7 @@ export class ExportService {
 			),
 			accountBalanceSnapshots,
 			investmentHoldings,
+			investmentTransactions,
 			groups: groups.map(withoutSyncState),
 			categories: categories.map(withoutSyncState),
 			targets: targets.map(withoutSyncState),

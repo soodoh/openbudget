@@ -14,6 +14,7 @@ import {
 	FORECAST_LAYOUTS,
 	FORECAST_PLAN_ENTRY_KINDS,
 	FORECAST_PLAN_TARGET_KINDS,
+	INVESTMENT_TRANSACTION_KINDS,
 	INVESTMENT_VALUATION_MODES,
 	PAYEE_AUTO_CATEGORY_MODES,
 	REVIEW_STATUSES,
@@ -68,6 +69,7 @@ const SECTION_TABLES: Record<
 	accounts: schema.financialAccount,
 	accountBalanceSnapshots: schema.accountBalanceSnapshot,
 	investmentHoldings: schema.investmentHolding,
+	investmentTransactions: schema.investmentTransaction,
 	groups: schema.categoryGroup,
 	categories: schema.category,
 	targets: schema.target,
@@ -141,7 +143,6 @@ const EXCLUDED_TABLES = new Map<SQLiteTable, string>([
 		"A backup has no Goals (see export-service.ts). No ticket covers it.",
 	],
 	[schema.goalFundAllocation, "Part of a Goal, which a backup doesn't have."],
-	[schema.investmentTransaction, "Not backed up yet: tracked in #373."],
 	[
 		schema.transactionAttachment,
 		"A Budget Backup leaves out Attachments; the files live in AttachmentStorage (ADR-0003).",
@@ -320,6 +321,16 @@ function exportFullBackup(): BudgetBackup {
 			quantity: "10",
 			pricingSource: "manual",
 			manualPrice: 100,
+		})
+		.run();
+	db.insert(schema.investmentTransaction)
+		.values({
+			id: generateId(),
+			accountId: investmentAccountId,
+			date: "2026-03-01",
+			kind: "contribution",
+			totalAmount: 100,
+			currency: "USD",
 		})
 		.run();
 	db.insert(schema.scheduledTransactionTag)
@@ -668,6 +679,7 @@ describe("backup format contract", () => {
 			FORECAST_LAYOUTS,
 			FORECAST_PLAN_ENTRY_KINDS,
 			FORECAST_PLAN_TARGET_KINDS,
+			INVESTMENT_TRANSACTION_KINDS,
 			INVESTMENT_VALUATION_MODES,
 			PAYEE_AUTO_CATEGORY_MODES,
 			REVIEW_STATUSES,

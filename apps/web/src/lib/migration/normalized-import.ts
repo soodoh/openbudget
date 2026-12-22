@@ -14,6 +14,7 @@ import type {
 	ForecastPlanEntryKind,
 	HoldingPricingSource,
 	InvestmentAssetClass,
+	InvestmentTransactionKind,
 	InvestmentValuationMode,
 	Minor,
 	Month,
@@ -41,8 +42,8 @@ import type {
  * `commitNormalizedImport` writes it into a brand-new **Budget**.
  *
  * Rows point at each other by `ref`: an opaque string the adapter picks,
- * unique within its entity kind (accounts, groups, categories, payees, tags,
- * transactions, splits). Refs never reach the database. The commit gives every
+ * unique within its entity kind (accounts, Holdings, groups, categories,
+ * payees, tags, transactions, splits). Refs never reach the database. The commit gives every
  * row a fresh id and resolves refs through its own maps, so nothing in the new
  * Budget carries a source id. `validateNormalizedImport` rejects refs that
  * don't resolve.
@@ -76,6 +77,8 @@ export interface NormalizedBudgetImport {
 	balanceSnapshots: NormalizedBalanceSnapshot[];
 	/** Investment Account **Holdings**: the positions behind a Holdings-mode balance. */
 	investmentHoldings: NormalizedInvestmentHolding[];
+	/** Off-budget **Investment Transactions**. They never change a Holding on import. */
+	investmentTransactions: NormalizedInvestmentTransaction[];
 	/** Bank Sync's "never import this provider id again" markers. */
 	syncedTransactionTombstones: NormalizedSyncedTransactionTombstone[];
 	/** **Transaction Rules** in cascade order: the first runs first. */
@@ -120,6 +123,7 @@ export interface NormalizedAccount {
 }
 
 export interface NormalizedInvestmentHolding {
+	ref: string;
 	/** The Investment Account the Holding belongs to. */
 	accountRef: string;
 	symbol: string | null;
@@ -134,6 +138,25 @@ export interface NormalizedInvestmentHolding {
 	/** Per-unit manual price in `quoteCurrency` minor units. */
 	manualPrice: Minor | null;
 	externalHoldingId: string | null;
+}
+
+export interface NormalizedInvestmentTransaction {
+	accountRef: string;
+	/** Null for a cash-only entry, or once its Holding was deleted. */
+	holdingRef: string | null;
+	date: Day;
+	kind: InvestmentTransactionKind;
+	/** Exact decimal string: shares, a split factor, or `"0"`. */
+	quantity: string;
+	/** Per-unit price in `currency` minor units. */
+	unitPrice: Minor;
+	/** Gross amount in `currency` minor units, before fees. */
+	totalAmount: Minor;
+	fees: Minor;
+	currency: string;
+	memo: string | null;
+	/** Keeps the same-day order; omitted means "now". */
+	createdAt: Date | null;
 }
 
 export interface NormalizedCategoryGroup {
