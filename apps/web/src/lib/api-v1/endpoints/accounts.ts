@@ -111,7 +111,7 @@ export const listAccounts = defineBudgetEndpoint(
 		operationId: "listAccounts",
 		summary: "List accounts",
 		description:
-			"Supports Delta Sync with `since_revision`. Balances are computed, not stored, so a transaction that only moves a balance doesn't make its account reappear; read transactions for those changes. Changing an Investment Account's Holdings, cash settlement or valuation mode does, since its balance is the Holdings valuation.",
+			"Supports Delta Sync with `since_revision`. Balances are computed, not stored, so a transaction that only moves a balance doesn't make its account reappear; read transactions for those changes. Changing an Investment Account's Holdings, cash settlement or valuation mode does, since its balance is the Holdings valuation; a new market price or FX rate doesn't.",
 		tag: "Accounts",
 		access: "read",
 		query: z.object(deltaSyncQuery),

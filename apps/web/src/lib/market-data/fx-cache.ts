@@ -4,17 +4,17 @@
  * `FxRateService` fills the cache from the network beforehand.
  */
 import { and, desc, eq, lte } from "drizzle-orm";
-import { budget, fxRateCache } from "@/db/schema";
+import { fxRateCache } from "@/db/schema";
 import {
-	defaultPriceResolver,
 	type FxRateResolver,
 	fxPairKey,
 	type InvestmentValuationResolvers,
 	type ResolvedFxRate,
 } from "@/lib/investments/resolvers";
-import { getTodayInTimezone } from "@/lib/planning/occurrences";
 import type { DbExecutor } from "@/lib/services/payee-service";
+import { budgetValuationDate } from "./budget-valuation-date";
 import { readBudgetFrankfurterBaseUrl } from "./market-data-settings";
+import { createCachedPriceResolver } from "./price-cache";
 
 export interface CachedFxRate {
 	rate: string;
@@ -50,24 +50,6 @@ function readSharedFallback(
 		{ onOrBefore: true },
 	);
 	return shared && { ...shared, fromShared: true };
-}
-
-/** The valuation date for a budget: today in its timezone. */
-export function budgetValuationDate(
-	db: DbExecutor,
-	budgetId: string,
-	now: Date,
-): string {
-	const row = db
-		.select({ timezone: budget.timezone })
-		.from(budget)
-		.where(eq(budget.id, budgetId))
-		.get();
-	try {
-		return getTodayInTimezone(row?.timezone ?? "UTC", now);
-	} catch {
-		return getTodayInTimezone("UTC", now);
-	}
 }
 
 /**
@@ -165,13 +147,13 @@ export function createCachedFxRateResolver(
 	};
 }
 
-/** The resolvers services value Holdings with: manual prices and cached FX rates. */
+/** The resolvers services value Holdings with: manual or cached market prices, and cached FX rates. */
 export function createInvestmentValuationResolvers(
 	db: DbExecutor,
 	options: { now?: () => Date } = {},
 ): InvestmentValuationResolvers {
 	return {
-		priceResolver: defaultPriceResolver,
+		priceResolver: createCachedPriceResolver(db, options),
 		fxRateResolver: createCachedFxRateResolver(db, options),
 	};
 }

@@ -5,6 +5,7 @@ import {
 	investmentHolding,
 	user,
 } from "@/db/schema";
+import { createVault } from "@/lib/crypto/vault";
 import { createInvestmentValuationResolvers } from "@/lib/market-data/fx-cache";
 import {
 	FX_RETRY_BACKOFF_MS,
@@ -681,6 +682,7 @@ describe("FxRateService and the cached FxRateResolver", () => {
 		const { fx, accounts, investments } = services(server.fetch);
 		const settings = new MarketDataSettingsService(db, {
 			instanceFrankfurterBaseUrl: () => "https://api.frankfurter.dev",
+			vault: () => createVault({}),
 			lookup: publicLookup,
 		});
 		const ira = accounts.create(

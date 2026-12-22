@@ -20,6 +20,7 @@ import {
 import {
 	ACCOUNT_BALANCE_SNAPSHOT_SOURCES,
 	ACCOUNT_TYPES,
+	ASSET_KINDS,
 	ATTACHMENT_MIME_TYPES,
 	BANK_CONNECTION_STATUSES,
 	BANK_SYNC_PROVIDERS,
@@ -40,6 +41,7 @@ import {
 	INVESTMENT_VALUATION_MODES,
 	INVITE_ROLES,
 	LEGACY_DATED_TARGET_TYPES,
+	MARKET_DATA_PROVIDERS,
 	PAYEE_AUTO_CATEGORY_MODES,
 	PERSONAL_ACCESS_TOKEN_CAPABILITIES,
 	PERSONAL_ACCESS_TOKEN_SCOPE_MODES,
@@ -746,8 +748,75 @@ export const fxRateCache = sqliteTable(
 );
 
 /**
- * A budget's Market Data settings. `frankfurterBaseUrl` points the budget at a
- * self-hosted Frankfurter instance; null uses the instance default.
+ * End-of-day prices fetched from Market Data providers. Every Budget on the
+ * instance reads the same rows, so a symbol two Budgets hold is fetched once a
+ * day. `priceDate` is the valuation date the price was fetched for;
+ * `providerDate` is the trading day the provider says it is from.
+ */
+export const marketPriceCache = sqliteTable(
+	"market_price_cache",
+	{
+		id: text("id").primaryKey(),
+		symbol: text("symbol").notNull(),
+		assetKind: text("asset_kind", { enum: ASSET_KINDS }).notNull(),
+		provider: text("provider", { enum: MARKET_DATA_PROVIDERS }).notNull(),
+		priceDate: text("price_date").notNull(),
+		providerDate: text("provider_date"),
+		/** Exact decimal price of one unit, in major units of `currency`. */
+		closePrice: text("close_price").notNull(),
+		currency: text("currency").notNull(),
+		fetchedAt: integer("fetched_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+	},
+	(table) => [
+		uniqueIndex("market_price_cache_symbol_provider_date_idx").on(
+			table.symbol,
+			table.assetKind,
+			table.provider,
+			table.priceDate,
+		),
+	],
+);
+
+/**
+ * A Budget's own API key for one Market Data provider, sealed by the
+ * credential vault (ADR-0004). Never part of a **Budget Backup**.
+ */
+export const marketDataProviderConfig = sqliteTable(
+	"market_data_provider_config",
+	{
+		id: text("id").primaryKey(),
+		budgetId: text("budget_id")
+			.notNull()
+			.references(() => budget.id, { onDelete: "cascade" }),
+		provider: text("provider", { enum: MARKET_DATA_PROVIDERS }).notNull(),
+		encryptedApiKey: text("encrypted_api_key").notNull(),
+		enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+		/** When the provider last answered every request of a refresh. */
+		lastRefreshAt: integer("last_refresh_at", { mode: "timestamp_ms" }),
+		/** Why the latest refresh failed; one of our own messages, never the provider's. */
+		lastError: text("last_error"),
+		createdAt: integer("created_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+		updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.$onUpdate(() => new Date())
+			.notNull(),
+	},
+	(table) => [
+		uniqueIndex("market_data_provider_config_budget_provider_idx").on(
+			table.budgetId,
+			table.provider,
+		),
+	],
+);
+
+/**
+ * A budget's Market Data settings and price refresh state.
+ * `frankfurterBaseUrl` points the budget at a self-hosted Frankfurter
+ * instance; null uses the instance default.
  */
 export const budgetMarketDataSetting = sqliteTable(
 	"budget_market_data_setting",
@@ -756,6 +825,22 @@ export const budgetMarketDataSetting = sqliteTable(
 			.primaryKey()
 			.references(() => budget.id, { onDelete: "cascade" }),
 		frankfurterBaseUrl: text("frankfurter_base_url"),
+		/** When a refresh last updated the budget's prices. */
+		pricesRefreshedAt: integer("prices_refreshed_at", { mode: "timestamp_ms" }),
+		/** The valuation date the daily refresh last completed for. */
+		pricesRefreshedFor: text("prices_refreshed_for"),
+		/** Start of the latest Refresh Prices, for its cooldown. */
+		lastManualRefreshAt: integer("last_manual_refresh_at", {
+			mode: "timestamp_ms",
+		}),
+		/** When the scheduler may retry after a failed refresh. */
+		nextRefreshAt: integer("next_refresh_at", { mode: "timestamp_ms" }),
+		/** Failed refreshes since prices last arrived; drives the retry backoff. */
+		refreshFailures: integer("refresh_failures").notNull().default(0),
+		/** Lease held by the run refreshing now; expired leases are free. */
+		refreshLockedUntil: integer("refresh_locked_until", {
+			mode: "timestamp_ms",
+		}),
 		createdAt: integer("created_at", { mode: "timestamp_ms" })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
 			.notNull(),

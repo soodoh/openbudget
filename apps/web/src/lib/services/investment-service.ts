@@ -138,7 +138,7 @@ function sortHoldings(rows: HoldingRow[]): HoldingRow[] {
 }
 
 export interface InvestmentServiceDeps {
-	/** How Holdings are priced and converted; by default, manual prices and cached FX rates. */
+	/** How Holdings are priced and converted; by default, manual or cached market prices and cached FX rates. */
 	resolvers?: InvestmentValuationResolvers;
 	/** Caches today's FX rates before Holdings are valued; by default, from the network. */
 	fxRates?: FxRateRefresher;

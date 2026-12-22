@@ -16,18 +16,16 @@ import { generateId } from "@/lib/id";
 import { type FxRateRequest, fxPairKey } from "@/lib/investments/resolvers";
 import type { SafeFetchDeps } from "@/lib/net/ssrf";
 import type { DbExecutor } from "@/lib/services/payee-service";
+import { budgetValuationDate } from "./budget-valuation-date";
 import {
 	createExchangeRateApiFxRateProvider,
 	createFrankfurterFxRateProvider,
 	type FxRateProvider,
 	type FxRateQuote,
 } from "./fx";
-import {
-	budgetValuationDate,
-	fxCacheScope,
-	readCachedFxRate,
-} from "./fx-cache";
+import { fxCacheScope, readCachedFxRate } from "./fx-cache";
 import { readBudgetFrankfurterBaseUrl } from "./market-data-settings";
+import { marketPriceCurrencies } from "./price-cache";
 
 export interface FxRateServiceOptions {
 	/** The instance's Frankfurter base URL, read only when a request is needed. */
@@ -110,8 +108,9 @@ export class FxRateService {
 
 	/**
 	 * Caches today's rate (in the budget's timezone) from every foreign
-	 * currency its Holdings are quoted in to the budget's currency, and from
-	 * `extraCurrencies`: those a write is about to bring in. Provider failures
+	 * currency its Holdings and their market prices are quoted in to the
+	 * budget's currency, and from `extraCurrencies`: those a write is about to
+	 * bring in. Provider failures
 	 * are not errors: valuation then uses the last cached rate, marked stale, or
 	 * reports the FX rate unavailable.
 	 */
@@ -119,6 +118,7 @@ export class FxRateService {
 		budgetId: string,
 		extraCurrencies: readonly string[] = [],
 	): Promise<void> {
+		const rateDate = budgetValuationDate(this.db, budgetId, this.now());
 		const held = this.db
 			.selectDistinct({ currency: investmentHolding.quoteCurrency })
 			.from(investmentHolding)
@@ -130,6 +130,7 @@ export class FxRateService {
 			.all();
 		const currencies = [
 			...held.map(({ currency }) => currency),
+			...marketPriceCurrencies(this.db, budgetId, rateDate),
 			...extraCurrencies,
 		];
 		if (currencies.length === 0) return;
@@ -144,7 +145,7 @@ export class FxRateService {
 			quoteCurrency: budgetRow.currency,
 		}));
 		await this.ensureRates(requests, {
-			rateDate: budgetValuationDate(this.db, budgetId, this.now()),
+			rateDate,
 			latest: true,
 			customFrankfurterBaseUrl: readBudgetFrankfurterBaseUrl(this.db, budgetId),
 		});

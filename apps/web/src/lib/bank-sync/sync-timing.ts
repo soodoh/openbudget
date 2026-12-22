@@ -1,5 +1,6 @@
 /** Bank Sync timing rules: schedule, retry backoff, lease and cooldown. */
 import { SYNC_NOW_COOLDOWN_SECONDS } from "@/lib/contracts/bank-sync";
+import { cooldownSecondsLeft } from "@/lib/cooldown";
 
 /** How long a run may hold a connection before another run may take over. */
 export const SYNC_LEASE_MINUTES = 15;
@@ -36,10 +37,5 @@ export function syncNowRetryAfterSeconds(
 	lastManualSyncAt: Date | null,
 	now: Date,
 ): number {
-	if (!lastManualSyncAt) return 0;
-	const elapsedMs = now.getTime() - lastManualSyncAt.getTime();
-	return Math.max(
-		0,
-		Math.ceil((SYNC_NOW_COOLDOWN_SECONDS * 1000 - elapsedMs) / 1000),
-	);
+	return cooldownSecondsLeft(lastManualSyncAt, now, SYNC_NOW_COOLDOWN_SECONDS);
 }

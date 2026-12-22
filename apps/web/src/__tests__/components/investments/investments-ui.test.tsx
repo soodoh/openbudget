@@ -17,6 +17,7 @@ import type {
 	InvestmentPortfolioSummary,
 } from "@/lib/contracts/investments";
 import { AMOUNT_MASK, HideAmountsProvider } from "@/lib/hide-amounts";
+import { MARKET_DATA_URL, marketDataSettings } from "../market-data-fixtures";
 
 function buildWorkedExampleDetail(
 	overrides: Partial<InvestmentAccountDetail> = {},
@@ -158,6 +159,7 @@ function stubDetailWith(holdings: HoldingDto[]) {
 			if (url === "/api/budgets/b1/investments/inv-crypto") {
 				return Response.json(buildWorkedExampleDetail({ holdings }));
 			}
+			if (url === MARKET_DATA_URL) return Response.json(marketDataSettings());
 			throw new Error(`Unexpected request ${url}`);
 		}),
 	);
@@ -278,6 +280,7 @@ describe("Investments Portfolio & Account Detail UI", () => {
 				if (url === "/api/budgets/b1/investments") {
 					return Response.json(buildPortfolio());
 				}
+				if (url === MARKET_DATA_URL) return Response.json(marketDataSettings());
 				throw new Error(`Unexpected request ${url}`);
 			}),
 		);
@@ -384,6 +387,7 @@ describe("Investments Portfolio & Account Detail UI", () => {
 						},
 					]);
 				}
+				if (url === MARKET_DATA_URL) return Response.json(marketDataSettings());
 				throw new Error(`Unexpected request ${method} ${url}`);
 			}),
 		);
@@ -491,6 +495,7 @@ describe("Investments Portfolio & Account Detail UI", () => {
 				if (url === "/api/budgets/b1/investments/inv-crypto") {
 					return Response.json(buildWorkedExampleDetail());
 				}
+				if (url === MARKET_DATA_URL) return Response.json(marketDataSettings());
 				throw new Error(`Unexpected request ${url}`);
 			}),
 		);
@@ -545,6 +550,7 @@ describe("Investments Portfolio & Account Detail UI", () => {
 				if (url === "/api/budgets/b1/investments/inv-crypto") {
 					return Response.json(buildWorkedExampleDetail());
 				}
+				if (url === MARKET_DATA_URL) return Response.json(marketDataSettings());
 				throw new Error(`Unexpected request ${url}`);
 			}),
 		);
@@ -717,4 +723,56 @@ describe("Investments Portfolio & Account Detail UI", () => {
 			.element(page.getByTestId("holding-value-h-sap"))
 			.toHaveTextContent(AMOUNT_MASK);
 	});
+
+	it.each([
+		["Investments summary", false],
+		["Investments summary", true],
+		["account detail", false],
+		["account detail", true],
+	])(
+		"offers Refresh Prices in the %s, except to a Viewer (read-only: %s)",
+		async (view, readOnly) => {
+			vi.stubGlobal(
+				"fetch",
+				vi.fn(async (url: string) => {
+					if (url === MARKET_DATA_URL)
+						return Response.json(
+							marketDataSettings(readOnly ? "viewer" : "editor", {
+								refresh: {
+									lastRefreshedAt: "2026-06-15T12:00:00.000Z",
+									retryAfterSeconds: 0,
+								},
+							}),
+						);
+					if (url === "/api/budgets/b1/investments")
+						return Response.json(buildPortfolio());
+					if (url === "/api/budgets/b1/investments/inv-crypto")
+						return Response.json(buildWorkedExampleDetail());
+					throw new Error(`Unexpected request ${url}`);
+				}),
+			);
+			await renderWithRouter(
+				view === "account detail" ? (
+					<InvestmentAccountDetailView
+						budgetId="b1"
+						accountId="inv-crypto"
+						readOnly={readOnly}
+					/>
+				) : (
+					<InvestmentsPortfolio
+						budgetId="b1"
+						currency="USD"
+						readOnly={readOnly}
+					/>
+				),
+			);
+
+			await expect
+				.element(page.getByText(/Prices last updated Jun 15, 2026/))
+				.toBeVisible();
+			const button = page.getByRole("button", { name: "Refresh Prices" });
+			if (readOnly) await expect.element(button).not.toBeInTheDocument();
+			else await expect.element(button).toBeEnabled();
+		},
+	);
 });

@@ -17,6 +17,8 @@ import {
 	useMarketDataSettings,
 	useUpdateFrankfurterSettings,
 } from "@/lib/hooks/use-market-data";
+import { MarketDataProviderCard } from "./market-data-provider-card";
+import { VaultSetupNotice } from "./vault-setup-notice";
 
 /** `Settings > Market Data`: where FX rates and market prices come from. */
 export function MarketDataSettings({ budgetId }: { budgetId: string }) {
@@ -39,7 +41,7 @@ export function MarketDataSettings({ budgetId }: { budgetId: string }) {
 				</Link>
 				<h1 className="text-2xl font-semibold">Market Data</h1>
 				<p className="text-sm text-muted-foreground">
-					Choose where exchange rates for foreign-currency Holdings come from.
+					Choose where market prices and exchange rates for Holdings come from.
 				</p>
 			</div>
 			{isPending ? (
@@ -49,7 +51,33 @@ export function MarketDataSettings({ budgetId }: { budgetId: string }) {
 					Unable to load Market Data settings.
 				</p>
 			) : (
-				<FrankfurterSettingsCard budgetId={budgetId} settings={settings} />
+				<>
+					{settings.vault.enabled ? (
+						<>
+							{!settings.permissions.canConfigure && (
+								<p className="text-sm text-muted-foreground">
+									Only the budget Owner can add or change API keys.
+								</p>
+							)}
+							{settings.providers.map((provider) => (
+								<MarketDataProviderCard
+									key={provider.provider}
+									budgetId={budgetId}
+									provider={provider}
+									canConfigure={settings.permissions.canConfigure}
+								/>
+							))}
+						</>
+					) : (
+						<VaultSetupNotice
+							title="Market prices are not set up"
+							message={`${settings.vault.message} Exchange rates work without it.`}
+							purpose="Price providers need your own API keys, which are encrypted with a dedicated key that only the server administrator can set:"
+							secrets="Saved API keys"
+						/>
+					)}
+					<FrankfurterSettingsCard budgetId={budgetId} settings={settings} />
+				</>
 			)}
 		</div>
 	);
