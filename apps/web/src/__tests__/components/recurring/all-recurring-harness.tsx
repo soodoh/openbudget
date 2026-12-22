@@ -66,6 +66,7 @@ export function historyEntry(
 		payeeName: "Apple",
 		categoryName: "Subscriptions",
 		cannotPost: false,
+		needsCategory: false,
 		expectedAmount: -299,
 		status: "paid_as_expected",
 		override: null,

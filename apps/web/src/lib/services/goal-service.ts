@@ -1,9 +1,8 @@
-import { and, asc, desc, eq, sql } from "drizzle-orm";
+import { and, asc, desc, eq } from "drizzle-orm";
 import { goal, goalFundAllocation } from "@/db/schema";
 import {
 	type BudgetRole,
 	goalModeRefusal,
-	type Minor,
 	type Month,
 } from "@/lib/contracts/common";
 import {
@@ -56,6 +55,7 @@ import {
 import { type LoanTermsProvider, loadLoanTerms } from "./liability-terms";
 import {
 	findDoubleCountConflicts,
+	goalMonthlyPlanned,
 	isActiveGoal,
 	type LiabilityContext,
 	liabilityAccounts,
@@ -75,6 +75,14 @@ import {
 import { transitionRulesNamingDeletedRows } from "./transaction-rule-warnings";
 
 type GoalRow = typeof goal.$inferSelect;
+
+/** Which Goals a list returns; its totals and conflicts always cover all. */
+export interface GoalListOptions {
+	/** Defaults to true. */
+	includeArchived?: boolean;
+	/** Only Goals changed after this **Budget Revision** (Delta Sync). */
+	changedSince?: number;
+}
 
 interface GoalFunding {
 	accountAllocations: AccountAllocationSummary[];
@@ -101,31 +109,6 @@ export function requireForecastGoals(
 		createError: (message, status) => new ServiceError(status, message),
 	});
 	return requireBudget(db, budgetId);
-}
-
-/**
- * Sum of `monthlyPlanned` across active (non-archived, non-completed) Goals
- * for a Forecast Mode Budget, feeding `totals.plannedGoals` and
- * `totals.leftToBudget` in the Forecast planning engine.
- */
-export function sumActiveGoalMonthlyPlanned(
-	db: DbExecutor,
-	budgetId: string,
-): Minor {
-	const row = db
-		.select({
-			total: sql<number>`coalesce(sum(${goal.monthlyPlanned}), 0)`,
-		})
-		.from(goal)
-		.where(
-			and(
-				eq(goal.budgetId, budgetId),
-				eq(goal.isArchived, false),
-				eq(goal.isCompleted, false),
-			),
-		)
-		.get();
-	return row?.total ?? 0;
 }
 
 /**
@@ -210,14 +193,16 @@ function toGoalDto(
 	};
 	if (row.kind === "pay_down") {
 		const liabilities = liabilitiesByGoal.get(row.id) ?? [];
+		const monthlyPlanned = goalMonthlyPlanned(row, liabilities);
 		return {
 			...base,
+			monthlyPlanned,
 			kind: row.kind,
 			liabilities,
 			hasDoubleCountConflict: conflicts.some(({ goalId }) => goalId === row.id),
 			projection: computePayDownProjection({
 				debts: liabilities.filter(isTrackedByGoal),
-				monthlyPlanned: row.monthlyPlanned,
+				monthlyPlanned,
 				currentMonth,
 			}),
 		};
@@ -347,7 +332,7 @@ export class GoalService {
 		db: DbExecutor,
 		budgetId: string,
 		currentMonth: Month,
-		includeArchived = true,
+		{ includeArchived = true, changedSince }: GoalListOptions = {},
 	): GoalListResponse {
 		const rows = db
 			.select()
@@ -366,7 +351,11 @@ export class GoalService {
 		);
 		const linkTotals = loadGoalLinkTotals(db, budgetId);
 		const goals = rows
-			.filter((row) => includeArchived || !row.isArchived)
+			.filter(
+				(row) =>
+					(includeArchived || !row.isArchived) &&
+					(changedSince === undefined || row.updatedRevision > changedSince),
+			)
 			.map((row) =>
 				toGoalDto(
 					row,
@@ -377,7 +366,10 @@ export class GoalService {
 				),
 			);
 		const totalPlannedGoals = rows.reduce(
-			(sum, row) => (isActiveGoal(row) ? sum + row.monthlyPlanned : sum),
+			(sum, row) =>
+				isActiveGoal(row)
+					? sum + goalMonthlyPlanned(row, liabilitiesByGoal.get(row.id) ?? [])
+					: sum,
 			0,
 		);
 		return {
@@ -405,7 +397,7 @@ export class GoalService {
 	/** `list`, after caching today's FX rates for the budget. */
 	async loadAll(
 		budgetId: string,
-		options: { includeArchived?: boolean } = {},
+		options: GoalListOptions = {},
 	): Promise<GoalListResponse> {
 		requireForecastGoals(this.db, budgetId, { read: true });
 		await this.fxRates.refreshBudgetRates(budgetId);
@@ -421,18 +413,13 @@ export class GoalService {
 
 	list(
 		budgetId: string,
-		options: { includeArchived?: boolean; now?: Date } = {},
+		options: GoalListOptions & { now?: Date } = {},
 	): GoalListResponse {
 		const { timezone } = requireForecastGoals(this.db, budgetId, {
 			read: true,
 		});
 		const currentMonth = currentBudgetMonth(timezone, options.now);
-		return this.loadGoalList(
-			this.db,
-			budgetId,
-			currentMonth,
-			options.includeArchived ?? true,
-		);
+		return this.loadGoalList(this.db, budgetId, currentMonth, options);
 	}
 
 	get(budgetId: string, goalId: string, now = new Date()): GoalDto {

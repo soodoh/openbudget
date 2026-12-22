@@ -15,6 +15,9 @@ import {
 	exists,
 	gt,
 	inArray,
+	isNotNull,
+	isNull,
+	ne,
 	or,
 	sql,
 } from "drizzle-orm";
@@ -31,6 +34,7 @@ import {
 import {
 	addDays,
 	addMonths,
+	crossBoundaryTransferRequiresCategory,
 	type Day,
 	dayDistance,
 	lastDayOfMonth,
@@ -47,7 +51,7 @@ import {
 	isStaleOverride,
 	isUpcomingOccurrence,
 } from "../planning/occurrences";
-import type { DbExecutor } from "./payee-service";
+import { type DbExecutor, requireBudget } from "./payee-service";
 
 const linkedTransaction = alias(transaction, "linked_transaction");
 
@@ -443,6 +447,47 @@ function postsToClosedAccount(db: DbExecutor) {
 	)}`.mapWith(Boolean);
 }
 
+const splitAccount = alias(financialAccount, "recurring_split_account");
+
+/**
+ * Whether a schedule, or any split line, transfers between a Budget Account and
+ * a Tracking Account without a Category, so that posting it is refused where
+ * the Budget Mode requires one. Reads the outer query's `financialAccount` and
+ * `transferAccount` joins.
+ */
+function lacksCrossBoundaryCategory(db: DbExecutor, budgetId: string) {
+	if (
+		!crossBoundaryTransferRequiresCategory(requireBudget(db, budgetId).mode)
+	) {
+		return sql<boolean>`0`.mapWith(Boolean);
+	}
+	const splitWithoutCategory = db
+		.select({ id: scheduledTransactionSplit.id })
+		.from(scheduledTransactionSplit)
+		.innerJoin(
+			splitAccount,
+			eq(splitAccount.id, scheduledTransactionSplit.transferAccountId),
+		)
+		.where(
+			and(
+				eq(
+					scheduledTransactionSplit.scheduledTransactionId,
+					scheduledTransaction.id,
+				),
+				isNull(scheduledTransactionSplit.categoryId),
+				ne(splitAccount.onBudget, financialAccount.onBudget),
+			),
+		);
+	return sql<boolean>`${or(
+		and(
+			isNotNull(scheduledTransaction.transferAccountId),
+			isNull(scheduledTransaction.categoryId),
+			ne(transferAccount.onBudget, financialAccount.onBudget),
+		),
+		exists(splitWithoutCategory),
+	)}`.mapWith(Boolean);
+}
+
 /**
  * Every Scheduled Transaction of the budget with its display joins, in id
  * order: the one budget-schedule query the Recurring read model and the
@@ -466,6 +511,7 @@ export function loadBudgetSchedules(db: DbExecutor, budgetId: string) {
 			payeeName: payee.name,
 			categoryName: category.name,
 			cannotPost: postsToClosedAccount(db),
+			needsCategory: lacksCrossBoundaryCategory(db, budgetId),
 		})
 		.from(scheduledTransaction)
 		.innerJoin(

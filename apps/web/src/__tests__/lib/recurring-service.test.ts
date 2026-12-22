@@ -4,6 +4,7 @@ import * as schema from "@/db/schema";
 import type { CreateScheduledInput } from "@/lib/contracts/planning";
 import { canEnterOccurrence } from "@/lib/contracts/recurring";
 import { generateId } from "@/lib/id";
+import { CategoryService } from "@/lib/services/category-service";
 import { RecurringService } from "@/lib/services/recurring-service";
 import { ScheduledTransactionService } from "@/lib/services/scheduled-transaction-service";
 import { TransactionService } from "@/lib/services/transaction-service";
@@ -71,6 +72,26 @@ describe("RecurringService", () => {
 			autoPost: false,
 			...input,
 		}).id;
+	}
+
+	/** A Tracking Account, across the boundary from Checking. */
+	function trackingAccount() {
+		db.insert(schema.financialAccount)
+			.values({
+				id: "brokerage",
+				budgetId: "budget",
+				name: "Brokerage",
+				type: "other_asset",
+				onBudget: false,
+			})
+			.run();
+	}
+
+	function spendingCategory(): string {
+		const categories = new CategoryService(db);
+		const group = categories.createGroup("budget", { name: "Bills" });
+		return categories.createCategory("budget", group.id, { name: "Investing" })
+			.id;
 	}
 
 	function ledgerRow(
@@ -1960,6 +1981,81 @@ describe("RecurringService", () => {
 			expect(() =>
 				schedules.postOccurrence("budget", id, "2026-03-03"),
 			).toThrow(/account is closed/i);
+		});
+
+		it.each([
+			["the schedule", { transferAccountId: "brokerage", payeeId: null }],
+			[
+				"a split line",
+				{
+					payeeId: null,
+					splits: [
+						{ amount: -199 },
+						{ amount: -100, transferAccountId: "brokerage" },
+					],
+				},
+			],
+		])(
+			"cannot post a cross-boundary transfer once %s loses its Category",
+			(_, input) => {
+				trackingAccount();
+				const categoryId = spendingCategory();
+				const id = schedule(
+					"splits" in input
+						? {
+								...input,
+								splits: input.splits.map((split) => ({ ...split, categoryId })),
+							}
+						: { ...input, categoryId },
+				);
+				const offered = () => month().occurrences.map(canEnterOccurrence);
+				expect(offered()).toEqual([true]);
+
+				new CategoryService(db).deleteCategory("budget", categoryId);
+
+				expect(offered()).toEqual([false]);
+				expect(month().occurrences).toMatchObject([
+					{ scheduleId: id, status: "missed", needsCategory: true },
+				]);
+				expect(() =>
+					schedules.postOccurrence("budget", id, "2026-03-03"),
+				).toThrow(/require a category/i);
+			},
+		);
+
+		it("still offers a cross-boundary transfer without a Category in Forecast Mode", () => {
+			trackingAccount();
+			db.update(schema.budget)
+				.set({ mode: "forecast" })
+				.where(eq(schema.budget.id, "budget"))
+				.run();
+			schedule({ transferAccountId: "brokerage", payeeId: null });
+			schedule({
+				payeeId: null,
+				splits: [{ amount: -299, transferAccountId: "brokerage" }],
+			});
+
+			expect(month().occurrences.map(canEnterOccurrence)).toEqual([true, true]);
+		});
+
+		it("still offers occurrences that need no Category", () => {
+			trackingAccount();
+			// Between two Budget Accounts, and not a transfer at all.
+			schedule({ transferAccountId: "savings", payeeId: null });
+			schedule({
+				payeeId: null,
+				splits: [
+					{ amount: -199 },
+					{ amount: -100, transferAccountId: "savings" },
+				],
+			});
+			schedule({});
+
+			expect(month().occurrences.map(canEnterOccurrence)).toEqual([
+				true,
+				true,
+				true,
+			]);
 		});
 
 		it("rejects a second Enter Now on the same occurrence and creates no duplicate", () => {

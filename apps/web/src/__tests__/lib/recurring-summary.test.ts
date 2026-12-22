@@ -18,6 +18,7 @@ function occurrence(
 		payeeName: "Payee",
 		categoryName: null,
 		cannotPost: false,
+		needsCategory: false,
 		expectedAmount: -100,
 		status: "upcoming",
 		override: null,

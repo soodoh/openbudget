@@ -394,6 +394,7 @@ function monthWithSchedules(
 				payeeName: "Apple",
 				categoryName: "Subscriptions",
 				cannotPost: false,
+				needsCategory: false,
 				expectedAmount: -299,
 				status: "upcoming",
 				override: null,
