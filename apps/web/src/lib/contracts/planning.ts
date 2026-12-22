@@ -27,6 +27,7 @@ import {
 	TARGET_TYPES,
 } from "./common";
 import type { TagReference } from "./ledger";
+import type { ReportComparison } from "./report-comparison";
 import type { ReportDateRange } from "./report-period";
 
 export interface TargetDto extends TargetSpec {
@@ -396,6 +397,8 @@ export interface PositiveInflowCategory {
 }
 
 export interface SpendingBreakdownReport extends ReportDateRange {
+	/** Only when the request asked for one. */
+	comparison?: ReportComparison<"total">;
 	total: Minor;
 	items: SpendingBreakdownItem[];
 	/** Largest first. None of them counts towards `items` or `total`. */
@@ -421,9 +424,20 @@ export interface SpendingTrendsGroup extends SpendingTrendsSeries {
 }
 
 export interface SpendingTrendsReport extends ReportDateRange {
+	/** Only when the request asked for one. */
+	comparison?: ReportComparison<"total">;
 	months: Month[];
 	/** In the Budget's order, Uncategorized last. */
 	groups: SpendingTrendsGroup[];
+}
+
+/** Total Spending in Spending Trends: every group's months added up. */
+export function spendingTrendsTotal({
+	groups,
+}: Pick<SpendingTrendsReport, "groups">): Minor {
+	return groups
+		.flatMap(({ amounts }) => amounts)
+		.reduce((total, amount) => total + amount, 0);
 }
 
 export interface IncomeExpenseMonthRow {
@@ -467,6 +481,8 @@ export interface IncomeExpenseGroupRow extends IncomeExpenseAmounts {
  * zeros are left out.
  */
 export interface IncomeExpenseReport extends ReportDateRange {
+	/** Only when the request asked for one. */
+	comparison?: ReportComparison<"income" | "expenses" | "net">;
 	rows: IncomeExpenseMonthRow[];
 	/** How many of `rows`, from the first, are months that have ended. */
 	completedMonths: number;
@@ -497,6 +513,8 @@ export interface NetWorthPoint {
 }
 
 export interface NetWorthReport extends ReportDateRange {
+	/** Only when the request asked for one. */
+	comparison?: ReportComparison<"netWorth" | "assets" | "liabilities">;
 	points: NetWorthPoint[];
 }
 

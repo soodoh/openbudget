@@ -1,5 +1,17 @@
 # web
 
+## 0.49.1
+
+### Patch Changes
+
+- d9f149f: Transactions created through the API with `apply_rules: true` now follow Member Attribution in Transaction Rules, as imports do: conditions match the member inherited from the account, Set Member Attribution is saved, and Auto-Split lines keep their own member or Shared.
+
+## 0.49.0
+
+### Minor Changes
+
+- 6f68d6c: Report headline figures now show how they changed against the prior period, the same period last year or a trailing average of the three periods before. A range that has not ended compares only its elapsed days, and Spending Trends gains a Total Spending headline.
+
 ## 0.48.0
 
 ### Minor Changes
