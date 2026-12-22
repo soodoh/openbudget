@@ -16,6 +16,8 @@ import { BudgetGridService } from "@/lib/services/budget-grid-service";
 import { BudgetService } from "@/lib/services/budget-service";
 import { CategoryService } from "@/lib/services/category-service";
 import { ExportService } from "@/lib/services/export-service";
+import { InvestmentService } from "@/lib/services/investment-service";
+import { InvestmentTransactionService } from "@/lib/services/investment-transaction-service";
 import { ScheduledTransactionService } from "@/lib/services/scheduled-transaction-service";
 import { TargetService } from "@/lib/services/target-service";
 import { TransactionService } from "@/lib/services/transaction-service";
@@ -3092,6 +3094,187 @@ describe("Migration Import: Scheduled Transactions and Account Balance Snapshots
 			});
 			expect(orphanPreview.canCommit).toBe(false);
 			expect(orphanPreview.errors.join(" ")).toContain("missing account");
+		});
+	});
+
+	describe("Investment Transactions", () => {
+		/** These tests value from manual prices only. */
+		const noFx = { refreshBudgetRates: async () => {} };
+
+		/**
+		 * A Holdings-mode brokerage with one entry of every kind, one of them on
+		 * a Holding that was deleted afterwards.
+		 */
+		async function seedTrades(budgetId: string) {
+			const accountId = new AccountService(db).create(
+				budgetId,
+				{
+					name: "Brokerage",
+					type: "inv_brokerage",
+					cashSettlementBalance: 1_000_000,
+				},
+				"owner",
+			).id;
+			const investments = new InvestmentService(db, { fxRates: noFx });
+			const trades = new InvestmentTransactionService(db, { fxRates: noFx });
+			const hold = (symbol: string, quoteCurrency = "USD") =>
+				investments.createHolding(
+					budgetId,
+					accountId,
+					{
+						symbol,
+						name: symbol,
+						assetClass: "us_equity",
+						quantity: "0",
+						quoteCurrency,
+						pricingSource: "manual",
+						manualPrice: 12_000,
+					},
+					"owner",
+				);
+			const { id: acme } = await hold("ACME");
+			const { id: sold } = await hold("SOLD");
+			for (const entry of [
+				{ kind: "contribution", totalAmount: 50_000 },
+				{ kind: "buy", holdingId: sold, quantity: "1", unitPrice: 500 },
+				{
+					kind: "buy",
+					holdingId: acme,
+					quantity: "10.123456789",
+					unitPrice: 10_000,
+					fees: 500,
+					memo: "First lot",
+				},
+				{ kind: "split", holdingId: acme, quantity: "2" },
+				{ kind: "sell", holdingId: acme, quantity: "5", unitPrice: 6_000 },
+				{ kind: "dividend", holdingId: acme, totalAmount: 1_250 },
+				{ kind: "interest", totalAmount: 75 },
+				{ kind: "withdrawal", totalAmount: 20_000 },
+			] as const)
+				await trades.create(
+					budgetId,
+					accountId,
+					{ date: "2026-03-02", ...entry },
+					"owner",
+				);
+			await investments.deleteHolding(budgetId, accountId, sold, "owner");
+			return { accountId, trades };
+		}
+
+		const listed = (trades: InvestmentTransactionService, budgetId: string) => {
+			const account = new AccountService(db)
+				.list(budgetId)
+				.find(({ name }) => name === "Brokerage");
+			if (!account) throw new Error("Brokerage missing");
+			return {
+				workingBalance: account.workingBalance,
+				rows: trades.list(budgetId, account.id),
+			};
+		};
+
+		it("round-trips every kind on its Holding without changing the account's value", async () => {
+			const source = seedWorkedExample(db, ownerId);
+			const { trades } = await seedTrades(source.budget.id);
+			const contents = backupOf(source.budget.id);
+
+			const preview = await service.preview({ source: SOURCE, contents });
+			expect(preview.errors).toEqual([]);
+			expect(preview.counts?.investmentTransactions).toBe(8);
+
+			const restored = await service.commit(restorerId, {
+				source: SOURCE,
+				contents,
+				name: "Restored",
+			});
+			const before = listed(trades, source.budget.id);
+			const after = listed(trades, restored.id);
+			expect(after.workingBalance).toBe(before.workingBalance);
+			const portable = (rows: typeof before.rows) =>
+				rows
+					.map(
+						({
+							id: _id,
+							accountId: _accountId,
+							holdingId,
+							updatedAt: _updatedAt,
+							...row
+						}) => ({ ...row, onHolding: holdingId !== null }),
+					)
+					.sort(
+						(a, b) =>
+							a.kind.localeCompare(b.kind) || a.totalAmount - b.totalAmount,
+					);
+			expect(portable(after.rows)).toEqual(portable(before.rows));
+			expect(after.rows.find(({ memo }) => memo === "First lot")).toMatchObject(
+				{
+					kind: "buy",
+					holdingSymbol: "ACME",
+					quantity: "10.123456789",
+					unitPrice: 10_000,
+					totalAmount: 101_235,
+					fees: 500,
+					currency: "USD",
+				},
+			);
+			// The entry on the deleted Holding keeps its amounts.
+			expect(
+				after.rows.find(({ totalAmount }) => totalAmount === 500),
+			).toMatchObject({ kind: "buy", holdingId: null });
+			const sourceRowIds = new Set(
+				before.rows.flatMap(({ id, holdingId }) => [id, holdingId]),
+			);
+			sourceRowIds.delete(null);
+			for (const { id, holdingId } of after.rows) {
+				expect(sourceRowIds).not.toContain(id);
+				if (holdingId) expect(sourceRowIds).not.toContain(holdingId);
+			}
+		});
+
+		it("reads a formatVersion 10 backup as one with no Investment Transactions, and rejects a v10 file that has the section", async () => {
+			const source = seedWorkedExample(db, ownerId);
+			await seedTrades(source.budget.id);
+			const v10 = backupAtVersion(JSON.parse(backupOf(source.budget.id)), 10);
+			expect(v10.investmentTransactions).toBeUndefined();
+			const preview = await service.preview({
+				source: SOURCE,
+				contents: JSON.stringify(v10),
+			});
+			expect(preview.canCommit).toBe(true);
+			expect(preview.counts).toMatchObject({
+				investmentHoldings: 1,
+				investmentTransactions: 0,
+			});
+
+			const smuggled = await service.preview({
+				source: SOURCE,
+				contents: JSON.stringify({ ...v10, investmentTransactions: [] }),
+			});
+			expect(smuggled.canCommit).toBe(false);
+			expect(smuggled.errors[0]).toContain(
+				"formatVersion 10 backups can't have Investment Transactions",
+			);
+		});
+
+		it("restores Investment Accounts from every earlier format version that has them", async () => {
+			const source = seedWorkedExample(db, ownerId);
+			await seedTrades(source.budget.id);
+			const current = JSON.parse(backupOf(source.budget.id));
+			for (const version of [8, 9, 10]) {
+				const restored = await service.commit(restorerId, {
+					source: SOURCE,
+					contents: JSON.stringify(backupAtVersion(current, version)),
+					name: `From v${version}`,
+				});
+				const account = new AccountService(db)
+					.list(restored.id)
+					.find(({ name }) => name === "Brokerage");
+				expect(account?.workingBalance).toBe(
+					listed(
+						new InvestmentTransactionService(db, { fxRates: noFx }),
+						source.budget.id,
+					).workingBalance,
+				);
+			}
 		});
 	});
 });

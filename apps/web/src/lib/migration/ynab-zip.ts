@@ -1778,6 +1778,7 @@ export function parseYnabExportZip(
 		scheduledTransactions: [],
 		balanceSnapshots: [],
 		investmentHoldings: [],
+		investmentTransactions: [],
 		transactionRules: [],
 		focusedViews: [],
 		importMappings: [],

@@ -64,6 +64,7 @@ const COUNT_LABELS: Array<[keyof MigrationPreviewCounts, string]> = [
 	["targets", "Targets"],
 	["targetSnoozes", "Target Snoozes"],
 	["investmentHoldings", "Investment Holdings"],
+	["investmentTransactions", "Investment Transactions"],
 	["scheduledTransactions", "Scheduled Transactions"],
 	["balanceSnapshots", "Account Balance Snapshots"],
 	["transactionRules", "Transaction Rules"],
