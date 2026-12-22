@@ -733,12 +733,19 @@ describe("PriceRefreshService", () => {
 					"editor",
 				);
 			await setMode("balance_only");
-			accounts().update("b1", a, { closed: true }, "editor");
+			const setClosed = (closed: boolean) =>
+				accounts().update("b1", a, { closed }, "editor");
+			setClosed(true);
 			expect(snapshots(a)).toHaveLength(1);
-			// June carries the value recorded while it was valued from Holdings.
+			// It closed before June ended, so June leaves it out until it reopens,
+			// and then carries the value recorded while it was valued from Holdings.
+			expect(await netWorth("2026-06")).toEqual([0]);
+			setClosed(false);
 			expect(await netWorth("2026-06")).toEqual([1_000_000]);
 
+			setClosed(true);
 			await setMode("holdings");
+			setClosed(false);
 			expect(await netWorth("2026-06")).toEqual([0]);
 		});
 
