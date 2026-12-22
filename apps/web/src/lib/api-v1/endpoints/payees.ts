@@ -3,7 +3,10 @@ import {
 	isSystemPayeeName,
 	PAYEE_AUTO_CATEGORY_MODES,
 } from "@/lib/contracts/common";
-import { PAYEE_NAME_COLLISION } from "@/lib/contracts/ledger";
+import {
+	PAYEE_NAME_COLLISION,
+	type PayeeNameCollisionBody,
+} from "@/lib/contracts/ledger";
 import { PayeeService, ServiceError } from "@/lib/services/payee-service";
 import { apiV1Component } from "../components";
 import {
@@ -70,7 +73,10 @@ function toApiCollision(error: unknown): unknown {
 	) {
 		return error;
 	}
-	const { existingPayee } = error.details as { existingPayee: { id: string } };
+	const { existingPayee } = error.details as Pick<
+		PayeeNameCollisionBody,
+		"existingPayee"
+	>;
 	return new ApiV1Error(409, "conflict", error.message, undefined, {
 		existing_payee_id: existingPayee.id,
 	});

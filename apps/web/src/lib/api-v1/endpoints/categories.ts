@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { CATEGORY_GROUP_KINDS, FLEX_BUCKETS } from "@/lib/contracts/common";
+import { takesFlexBucket } from "@/lib/contracts/forecast";
 import { CategoryService } from "@/lib/services/category-service";
 import { type LedgerDb, requireBudget } from "@/lib/services/payee-service";
 import { apiV1Component } from "../components";
@@ -15,6 +16,12 @@ const id = z.string().min(1);
 const name = z.string().trim().min(1).describe("Display name");
 const hidden = z.boolean().describe("Hidden from the budget in the web app");
 const sortOrder = z.int().describe("Position, ascending");
+
+/** A PATCH body changing nothing is a client mistake; unknown keys don't count. */
+const changesSomething = [
+	(body: object) => Object.keys(body).length > 0,
+	{ message: "send at least one field to change" },
+] as const;
 
 export const apiV1CategoryGroupSchema = apiV1Component(
 	"CategoryGroup",
@@ -84,10 +91,7 @@ function toApiCategories(
 		notes: row.notes,
 		hidden: row.isHidden,
 		sort_order: row.sortOrder,
-		flex_bucket:
-			mode === "forecast" && row.groupKind === "expense"
-				? row.flexBucket
-				: null,
+		flex_bucket: takesFlexBucket(mode, row.groupKind) ? row.flexBucket : null,
 		linked_account_id: row.linkedAccountId,
 	}));
 }
@@ -158,7 +162,9 @@ export const updateCategoryGroup = defineBudgetEndpoint(
 		tag: "Categories",
 		access: "write",
 		params: z.object({ budgetId: id, groupId: id }),
-		body: z.object({ name: name.optional(), hidden: hidden.optional() }),
+		body: z
+			.object({ name: name.optional(), hidden: hidden.optional() })
+			.refine(...changesSomething),
 		response: dataEnvelope(apiV1CategoryGroupSchema),
 		errors: { 404: "The Category Group doesn't exist in this Budget" },
 	},
@@ -252,11 +258,13 @@ export const updateCategory = defineBudgetEndpoint(
 		tag: "Categories",
 		access: "write",
 		params: z.object({ budgetId: id, categoryId: id }),
-		body: z.object({
-			name: name.optional(),
-			notes: z.string().nullable().optional(),
-			hidden: hidden.optional(),
-		}),
+		body: z
+			.object({
+				name: name.optional(),
+				notes: z.string().nullable().optional(),
+				hidden: hidden.optional(),
+			})
+			.refine(...changesSomething),
 		response: dataEnvelope(apiV1CategorySchema),
 		errors: { 404: "The Category doesn't exist in this Budget" },
 	},

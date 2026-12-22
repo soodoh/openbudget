@@ -20,6 +20,7 @@ import {
 	isValidCategoryGroupKind,
 	linkedAccountModeRefusal,
 } from "../contracts/common";
+import { takesFlexBucket } from "../contracts/forecast";
 import { generateId } from "../id";
 import { currentBudgetMonth } from "../planning/budget-month";
 import { mapRuleReferences } from "../transaction-rule-references";
@@ -122,11 +123,22 @@ export function requireCategoryInBudget(
 	return row.category;
 }
 
-function groupsInBudget(db: Reader, budgetId: string) {
+function groupsInBudget(
+	db: Reader,
+	budgetId: string,
+	changedAfterRevision?: number,
+) {
 	return db
 		.select()
 		.from(categoryGroup)
-		.where(eq(categoryGroup.budgetId, budgetId))
+		.where(
+			and(
+				eq(categoryGroup.budgetId, budgetId),
+				changedAfterRevision === undefined
+					? undefined
+					: gt(categoryGroup.updatedRevision, changedAfterRevision),
+			),
+		)
 		.orderBy(asc(categoryGroup.sortOrder), asc(categoryGroup.id))
 		.all();
 }
@@ -201,19 +213,7 @@ export class CategoryService {
 		budgetId: string,
 		changedAfterRevision?: number,
 	): (typeof categoryGroup.$inferSelect)[] {
-		return this.db
-			.select()
-			.from(categoryGroup)
-			.where(
-				and(
-					eq(categoryGroup.budgetId, budgetId),
-					changedAfterRevision === undefined
-						? undefined
-						: gt(categoryGroup.updatedRevision, changedAfterRevision),
-				),
-			)
-			.orderBy(asc(categoryGroup.sortOrder), asc(categoryGroup.id))
-			.all();
+		return groupsInBudget(this.db, budgetId, changedAfterRevision);
 	}
 
 	/**
@@ -308,7 +308,7 @@ export class CategoryService {
 			const { mode, timezone } = requireBudget(tx, budgetId);
 			const group = requireGroup(tx, budgetId, groupId);
 			assertGroupKindAllowedForMode(mode, group.kind);
-			const hasFlexBucket = mode === "forecast" && group.kind === "expense";
+			const hasFlexBucket = takesFlexBucket(mode, group.kind);
 			if (input.flexBucket !== undefined && !hasFlexBucket) {
 				throw new CategoryServiceError(
 					"Only Forecast Mode expense Categories have a Flex Bucket",

@@ -282,6 +282,28 @@ describe("/api/v1 category groups and categories", () => {
 			).toBe(400);
 		});
 
+		it("answers 400 for a PATCH with no field it can change", async () => {
+			const before = await revision();
+
+			for (const [path, body] of [
+				[`/category-groups/${billsId}`, {}],
+				[`/category-groups/${billsId}`, { sort_order: 3 }],
+				[`/categories/${diningId}`, {}],
+				[`/categories/${diningId}`, { group_id: billsId }],
+			] as const) {
+				const response = await call("PATCH", path, body);
+				const label = `${path} ${JSON.stringify(body)}`;
+				expect(response.status, label).toBe(400);
+				expect(await response.json(), label).toMatchObject({
+					error: {
+						code: "invalid_request",
+						message: "body: send at least one field to change",
+					},
+				});
+			}
+			expect(await revision()).toBe(before);
+		});
+
 		it("answers 422 for an income group or a Flex Bucket in a Zero-Based Budget", async () => {
 			const before = await revision();
 
