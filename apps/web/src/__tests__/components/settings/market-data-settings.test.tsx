@@ -11,6 +11,7 @@ import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { MarketDataSettings } from "@/components/settings/market-data-settings";
 import type { MarketDataSettings as MarketDataSettingsDto } from "@/lib/contracts/market-data";
+import { queryKeys } from "@/lib/contracts/query-keys";
 
 const url = "/api/budgets/b1/market-data";
 const INSTANCE = "https://api.frankfurter.dev";
@@ -81,6 +82,7 @@ async function renderPage() {
 		}),
 	});
 	await render(<RouterProvider router={router} />);
+	return client;
 }
 
 afterEach(() => vi.unstubAllGlobals());
@@ -124,6 +126,36 @@ describe("Settings > Market Data", () => {
 				body: JSON.stringify({ baseUrl: null }),
 			}),
 		);
+	});
+
+	it("refreshes every balance valued with FX rates after saving or resetting the server", async () => {
+		stubApi(settings(null, true));
+		const client = await renderPage();
+		const valued = [
+			queryKeys.accounts("b1"),
+			queryKeys.investments("b1"),
+			queryKeys.dashboards("b1"),
+			queryKeys.reports("b1"),
+		];
+		const cacheValuations = () => {
+			for (const key of valued) client.setQueryData(key, {});
+		};
+		const expectAllInvalidated = () =>
+			vi.waitFor(() => {
+				for (const key of valued)
+					expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+			});
+
+		cacheValuations();
+		await page
+			.getByLabelText("Custom Frankfurter base URL")
+			.fill("https://fx.example.com");
+		await page.getByRole("button", { name: "Save" }).click();
+		await expectAllInvalidated();
+
+		cacheValuations();
+		await page.getByRole("button", { name: "Reset to default" }).click();
+		await expectAllInvalidated();
 	});
 
 	it("shows why a private-network server was refused", async () => {

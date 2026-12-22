@@ -3,7 +3,10 @@ import type {
 	MarketDataSettings,
 	UpdateFrankfurterSettingsInput,
 } from "@/lib/contracts/market-data";
-import { queryKeys } from "@/lib/contracts/query-keys";
+import {
+	invalidateBudgetFinancialQueries,
+	queryKeys,
+} from "@/lib/contracts/query-keys";
 import { ledgerRequest } from "@/lib/hooks/use-accounts";
 
 const marketDataUrl = (budgetId: string) =>
@@ -17,7 +20,7 @@ export function useMarketDataSettings(budgetId: string) {
 	});
 }
 
-/** Sets or resets the budget's Frankfurter server; FX valuations refresh after. */
+/** Sets or resets the budget's Frankfurter server; every balance valued with FX rates refreshes after. */
 export function useUpdateFrankfurterSettings(budgetId: string) {
 	const client = useQueryClient();
 	return useMutation({
@@ -25,9 +28,7 @@ export function useUpdateFrankfurterSettings(budgetId: string) {
 			ledgerRequest<MarketDataSettings>(marketDataUrl(budgetId), "PUT", input),
 		onSuccess: (settings) => {
 			client.setQueryData(queryKeys.marketData(budgetId), settings);
-			void client.invalidateQueries({
-				queryKey: queryKeys.investments(budgetId),
-			});
+			void invalidateBudgetFinancialQueries(client, budgetId);
 		},
 	});
 }
