@@ -1,5 +1,11 @@
 # web
 
+## 0.56.0
+
+### Minor Changes
+
+- 60d4092: Add Net Worth Trend and Cash Flow / Spending Trend bands to the Dashboard.
+
 ## 0.55.0
 
 ### Minor Changes
