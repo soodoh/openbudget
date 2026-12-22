@@ -199,6 +199,30 @@ describe("loadRecordedOccurrences", () => {
 			expect(rowIds.sort()).toEqual([first, second].sort());
 		});
 
+		it("resolves each occurrence once when a row is re-dated onto another's date", () => {
+			const s = schedule({ anchorDay: 20, nextDate: "2026-03-20" });
+			record(s.id, "2026-01-20", "posted");
+			record(s.id, "2026-02-20", "posted");
+			// February's row moved to the 24th, and January's onto 2026-02-20.
+			const onFebruary24 = postedRow(s.id, "2026-02-24");
+			const onFebruary20 = postedRow(s.id, "2026-02-20");
+			const recorded = loadRecordedOccurrences(db, [s]);
+			// Nothing records which occurrence a row was posted for, so pairing is
+			// by date: the row now on 2026-02-20 resolves it, and the other row
+			// takes the posted date left without one.
+			const february = recorded.stateOf(s.id, "2026-02-20");
+			expect(february.kind).toBe("posted");
+			expect(rowIdOf(february)).toBe(onFebruary20);
+			expect(
+				recorded
+					.resolutions(s.id)
+					.map(({ date, state }) => [date, state.kind, state.row.id]),
+			).toEqual([
+				["2026-02-20", "posted", onFebruary20],
+				["2026-01-20", "posted", onFebruary24],
+			]);
+		});
+
 		it("keeps a stale posted record with a live row as posted (history)", () => {
 			// Cadence moved to the 15th, so the posted 2026-03-01 is off cadence.
 			const s = schedule({ anchorDay: 15, nextDate: "2026-02-15" });
