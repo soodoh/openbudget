@@ -31,13 +31,21 @@ git add apps/web/src/web.ts
 git commit -qm 'change web file'
 cd "$tmp"
 
-# run_from <dir> runs the script from <dir> and checks that prod.diff lists
-# both the root file and the apps/web file.
+# run_from <dir> [script] runs the script from <dir> and checks that prod.diff
+# lists both the root file and the apps/web file, with nothing on stderr.
 run_from() {
-	local dir=$1 out out_dir
-	out=$(cd "$dir" && bash "$repo/scripts/review-diff.sh" main feature)
+	local dir=$1 script=${2:-$repo/scripts/review-diff.sh} out out_dir
+	out=$(cd "$dir" && bash "$script" main feature 2> "$tmp/stderr") || {
+		cat "$tmp/stderr" >&2
+		exit 1
+	}
 	out_dir=$(sed -n 's/^OUT_DIR=//p' <<< "$out")
 	out_dirs+=("$out_dir")
+	if [[ -s "$tmp/stderr" ]]; then
+		printf '%s run from %s wrote to stderr:\n' "$script" "$dir" >&2
+		cat "$tmp/stderr" >&2
+		exit 1
+	fi
 	for file in root.ts apps/web/src/web.ts; do
 		grep -Fq "diff --git a/$file b/$file" "$out_dir/prod.diff" || {
 			printf 'prod.diff run from %s is missing %s\n' "$dir" "$file" >&2
@@ -55,5 +63,17 @@ run_from "$repo"
 run_from "$repo/apps/web"
 run_from "$tmp"
 run_from /tmp
+
+# PR reviewers run a copy that sits outside any repo. It uses the caller's repo,
+# and fails when the caller is not in one either.
+copy="$tmp/outside/review-diff.sh"
+mkdir "$tmp/outside"
+cp "$review_diff" "$copy"
+run_from "$repo" "$copy"
+run_from "$repo/apps/web" "$copy"
+if (cd "$tmp" && bash "$copy" main feature) > /dev/null 2>&1; then
+	printf 'copy run outside any repo should have failed\n' >&2
+	exit 1
+fi
 
 printf 'review-diff test passed.\n'
