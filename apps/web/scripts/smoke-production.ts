@@ -555,7 +555,19 @@ async function checkStandardBudget(
 	});
 	assert.deepEqual(await owner(reportPaths.netWorth), {
 		...reportRange,
-		points: [{ month, assets, liabilities: 0, netWorth: assets }],
+		points: [
+			{
+				month,
+				isToday: false,
+				assets,
+				liabilities: 0,
+				netWorth: assets,
+				families: [
+					{ family: "cash", assets, liabilities: 0 },
+					{ family: "credit_cards", assets: 0, liabilities: 0 },
+				],
+			},
+		],
 	});
 
 	const transactionsCsvPath = `${path}/exports?format=csv`;

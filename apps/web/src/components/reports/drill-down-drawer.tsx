@@ -29,6 +29,7 @@ const TOTAL_LABELS: Record<ReportDrillDownRole, string> = {
 	expense: "Net spending",
 	net_spending: "Net spending",
 	net_inflow: "Net inflow",
+	net_worth: "Net",
 };
 
 /**
@@ -135,6 +136,12 @@ export function DrillDownDrawer({
 					</p>
 				</div>
 			</div>
+			{figure.target.role === "net_worth" && (
+				<p className="border-b px-3 py-1.5 text-xs text-muted-foreground">
+					Valuation and snapshot changes have no transactions, so this total can
+					differ from the change in Net Worth.
+				</p>
+			)}
 			<div className="min-h-0 flex-1 overflow-auto">
 				{!summary ? (
 					error ? (

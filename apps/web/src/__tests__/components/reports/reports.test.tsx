@@ -299,7 +299,19 @@ it("masks monthly report totals and details without hiding dates or savings rate
 		if (path.endsWith("/net-worth"))
 			return Response.json({
 				...range,
-				points: [{ month, assets: 2000, liabilities: 6000, netWorth: -4000 }],
+				points: [
+					{
+						month,
+						isToday: false,
+						assets: 2000,
+						liabilities: 6000,
+						netWorth: -4000,
+						families: [
+							{ family: "cash", assets: 2000, liabilities: 0 },
+							{ family: "credit_cards", assets: 0, liabilities: 6000 },
+						],
+					},
+				],
 			});
 		throw new Error(`Unexpected request ${url}`);
 	});

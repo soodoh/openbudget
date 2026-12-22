@@ -111,12 +111,10 @@ describe("ReportService periods", () => {
 			...range,
 			rows: [{ month: "2026-05", income: 0, expenses: 6000, net: -6000 }],
 		});
-		// A balance carries everything before the range, but nothing after it.
+		// The range has no month-end, and today is after it.
 		expect(await reports().getNetWorth("budget", period)).toEqual({
 			...range,
-			points: [
-				{ month: "2026-05", assets: 0, liabilities: 7000, netWorth: -7000 },
-			],
+			points: [],
 		});
 	});
 
@@ -159,7 +157,12 @@ describe("ReportService periods", () => {
 			relative("all_time"),
 		);
 		expect(netWorth).toMatchObject(range);
-		expect(netWorth.points.at(-1)?.netWorth).toBe(-1200);
+		expect(netWorth.points).toHaveLength(124);
+		expect(netWorth.points.slice(-2)).toMatchObject([
+			{ month: "2026-04", isToday: false, netWorth: -500 },
+			// As in the sidebar, today's balance counts June's entry already.
+			{ month: "2026-05", isToday: true, netWorth: -2100 },
+		]);
 
 		expect(() =>
 			reports().getSpendingBreakdown(

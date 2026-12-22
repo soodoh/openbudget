@@ -189,16 +189,18 @@ export const getNetWorthReport = defineBudgetEndpoint(
 		path: "/budgets/{budgetId}/reports/net-worth",
 		operationId: "getNetWorthReport",
 		summary: "Net worth over time",
-		description: `Assets, liabilities and net worth at the end of each month of a range. ${reportDescription}`,
+		description:
+			"Assets, liabilities and net worth at the end of each month of a range. Balances follow the same rules as the in-app report with no filters. Every month has a month-end point, including the current one, for which the in-app report shows today's live balances instead.",
 		tag: "Reports",
 		access: "read",
 		query: monthRangeQuery,
 		response: dataEnvelope(apiV1NetWorthReportSchema),
 	},
 	async ({ db, budget, query }) => {
-		const report = await new ReportService(db).getNetWorth(
+		const report = await new ReportService(db).getMonthEndNetWorth(
 			budget.id,
-			monthsReportPeriod(query.start_month, query.end_month),
+			query.start_month,
+			query.end_month,
 		);
 		return {
 			data: {

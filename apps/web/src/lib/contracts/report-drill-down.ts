@@ -9,32 +9,38 @@ import type { TagReference } from "./ledger";
 import { reportFiltersInput } from "./report-filters";
 import type { ReportDateRange } from "./report-period";
 
-/**
- * Which side of a report a figure counts. `expense` nets refunds against
- * spending. `net_spending` is `expense` for only the Categories that Total
- * Spending counts: those that spent more than they were refunded. `net_inflow`
- * is `expense` signed the other way, for a Positive Inflow Category.
- */
-export const REPORT_DRILL_DOWN_ROLES = [
-	"income",
-	"expense",
-	"net_spending",
-	"net_inflow",
-] as const;
-export type ReportDrillDownRole = (typeof REPORT_DRILL_DOWN_ROLES)[number];
+const month = z.string().refine(isValidMonth);
+const filters = reportFiltersInput.prefault({});
 
 /**
  * The figure a drill-down explains, within a report's period and filters. Each
- * field narrows it further. Without a `role` it is income less expenses. Its
- * own `filters` follow the same rules as the report's, and a line must match
+ * field narrows it further. `role` is which side of a report the figure counts:
+ *
+ * - none is income less expenses.
+ * - `expense` nets refunds against spending.
+ * - `net_spending` is `expense` for only the Categories that Total Spending
+ *   counts: those that spent more than they were refunded.
+ * - `net_inflow` is `expense` signed the other way, for a Positive Inflow
+ *   Category.
+ * - `net_worth` is one Net Worth point: every ledger entry of the accounts it
+ *   includes, dated in its month and no later than today, even if the period
+ *   starts later in that month.
+ *
+ * Its own `filters` follow the same rules as the report's, and a line must match
  * both.
  */
-export const reportDrillDownTargetInput = z.strictObject({
-	role: z.enum(REPORT_DRILL_DOWN_ROLES).optional(),
-	month: z.string().refine(isValidMonth).optional(),
-	filters: reportFiltersInput.prefault({}),
-});
+export const reportDrillDownTargetInput = z.union([
+	z.strictObject({ role: z.literal("net_worth"), month, filters }),
+	z.strictObject({
+		role: z
+			.enum(["income", "expense", "net_spending", "net_inflow"])
+			.optional(),
+		month: month.optional(),
+		filters,
+	}),
+]);
 export type ReportDrillDownTarget = z.output<typeof reportDrillDownTargetInput>;
+export type ReportDrillDownRole = NonNullable<ReportDrillDownTarget["role"]>;
 /** A target as callers may write it, leaving out empty filter lists. */
 export type ReportDrillDownTargetInput = z.input<
 	typeof reportDrillDownTargetInput
@@ -61,6 +67,7 @@ export interface ReportDrillDownRow {
 	tags: TagReference[];
 }
 
+/** The dates are the report's, or for a Net Worth point those of its entries. */
 export interface ReportDrillDown extends ReportDateRange {
 	/** The whole target's total, signed as the report shows it. */
 	total: Minor;

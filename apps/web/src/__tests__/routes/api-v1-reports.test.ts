@@ -321,6 +321,46 @@ describe("/api/v1 reports", () => {
 		);
 	});
 
+	it("counts Account Balance Snapshots in net worth, with a month-end point for every month asked for", async () => {
+		const call = await loadApi();
+		const budgetId = seedBudget();
+		const tracking = db
+			.select()
+			.from(schema.financialAccount)
+			.all()
+			.find(({ name }) => name === "401k");
+		db.insert(schema.accountBalanceSnapshot)
+			.values({
+				id: generateId(),
+				accountId: tracking?.id ?? "",
+				date: "2026-03-31",
+				balance: 150_000,
+			})
+			.run();
+
+		const response = await call(
+			createToken(),
+			`/budgets/${budgetId}/reports/net-worth?start_month=2026-03&end_month=2030-12`,
+		);
+		const { data } = (await response.json()) as {
+			data: { points: Array<{ month: string }> };
+		};
+		// The current month and later ones have month-ends too, not a Today point.
+		expect(data.points).toHaveLength(58);
+		expect(data.points[0]).toEqual({
+			month: "2026-03",
+			assets: 1_485_000,
+			liabilities: 30_000,
+			net_worth: 1_455_000,
+		});
+		expect(data.points.at(-1)).toEqual({
+			month: "2030-12",
+			assets: 1_835_000,
+			liabilities: 30_000,
+			net_worth: 1_805_000,
+		});
+	});
+
 	it("labels amounts with the Budget's currency and minor-unit exponent without rescaling them", async () => {
 		const call = await loadApi();
 		const budgetId = seedBudget("JPY");
