@@ -798,6 +798,28 @@ const FORMAT_9 = {
 } satisfies BackupFormatContract;
 
 /**
+ * The contract of backup `formatVersion` 10: version 9 plus how a Transaction
+ * Rule's Link to Goal action links rows (`goalLinkKind`). Frozen: never edit
+ * this constant.
+ */
+const FORMAT_10 = {
+	...FORMAT_9,
+	transactionRules: {
+		...FORMAT_9.transactionRules,
+		nested: {
+			fields: [
+				...FORMAT_9.transactionRules.nested.fields,
+				"actions.goalLinkKind",
+			].sort(),
+			enums: {
+				...FORMAT_9.transactionRules.nested.enums,
+				"actions.goalLinkKind": ["contribution", "spend_from_goal"],
+			},
+		},
+	},
+} satisfies BackupFormatContract;
+
+/**
  * The backup contract each `formatVersion` promised, frozen. A new version adds
  * a `FORMAT_<n>` constant (spreading `FORMAT_<n-1>`, listing only what changed)
  * and one line here; it never edits an existing constant, because older files
@@ -816,6 +838,7 @@ export const BACKUP_FORMAT_CONTRACTS: Readonly<
 	7: FORMAT_7,
 	8: FORMAT_8,
 	9: FORMAT_9,
+	10: FORMAT_10,
 };
 
 /**
@@ -891,6 +914,7 @@ export const BACKUP_CONTRACT_FINGERPRINTS: Readonly<Record<number, string>> = {
 	7: "9d9faafa54f0aa7ff1f4b86da5a17926a8ddf0ad2ea93813338616ba3a61fccb",
 	8: "e36ac3e7a2d49d9747753744467534c2d659182241e2142b977bbbd03078704a",
 	9: "65df930bdef3ee8dac4662071f066a2ca2c574902b73aba186ff31d8ab796080",
+	10: "1ef43da52ebc1ce472fc2e0acd7f0ae99f140a7fa76d7f181757b35513f0b926",
 };
 
 /**

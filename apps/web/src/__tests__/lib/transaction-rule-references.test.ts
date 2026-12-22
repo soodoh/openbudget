@@ -89,6 +89,7 @@ describe("pruneLosslessRuleReferences", () => {
 				account: ["dead-account"],
 				category: ["dead-cat-1", "dead-cat-2"],
 				tag: ["dead-tag"],
+				goal: ["dead-goal"],
 				reviewer: [],
 				memberAttribution: [],
 			}),
@@ -215,6 +216,7 @@ describe("pruneLosslessRuleReferences", () => {
 				account: ["dead-account"],
 				category: ["dead-cat-1", "dead-cat-2"],
 				tag: ["dead-tag"],
+				goal: ["dead-goal"],
 				reviewer: [],
 				memberAttribution: [],
 			}),
@@ -517,6 +519,8 @@ describe("reconcileDeadRuleReferences", () => {
 				],
 				actions: {
 					setPayeeId: "dead-payee",
+					linkGoalId: "dead-goal",
+					goalLinkKind: "contribution",
 					classification: {
 						type: "autoSplit",
 						mode: "percent",
@@ -546,6 +550,7 @@ describe("reconcileDeadRuleReferences", () => {
 				account: [],
 				category: ["dead-cat"],
 				tag: ["dead-tag"],
+				goal: ["dead-goal"],
 				reviewer: [],
 				memberAttribution: [],
 			}),
@@ -556,6 +561,7 @@ describe("reconcileDeadRuleReferences", () => {
 			{ kind: "category", id: "dead-cat", site: "condition" },
 			{ kind: "tag", id: "dead-tag", site: "condition" },
 			{ kind: "payee", id: "dead-payee", site: "action" },
+			{ kind: "goal", id: "dead-goal", site: "action" },
 			{ kind: "category", id: "dead-cat", site: "splitLine" },
 			{ kind: "tag", id: "dead-tag", site: "action" },
 		]);

@@ -41,10 +41,7 @@ import {
 	scheduleSplitProblem,
 } from "@/lib/contracts/planning";
 import { occurrenceLinkProblem } from "@/lib/contracts/recurring";
-import {
-	storedTransactionRuleSchema,
-	unavailableRuleFeature,
-} from "@/lib/contracts/transaction-rules";
+import { storedTransactionRuleSchema } from "@/lib/contracts/transaction-rules";
 import { isSupportedCurrency } from "@/lib/currency";
 import { isAcceptedTargetDefinition } from "@/lib/planning/target-definition";
 import {
@@ -540,21 +537,19 @@ export function validateNormalizedImport(
 		category: [categories, "Category"],
 		tag: [tags, "Tag"],
 		account: [accounts, "account"],
+		// The IR has no Goals, so a rule can't link to one.
+		goal: [new Map(), "Goal"],
 	} as const;
 	for (const rule of data.transactionRules) {
 		const owner = `Transaction Rule "${rule.name}"`;
 		const { conditions, actions } = rule;
 		// The rules contract's stored schema: allows unresolved blank slots
-		// only when disabled and flagged, plus shipped features only and an
-		// Auto-Split that adds up.
+		// only when disabled and flagged, plus an Auto-Split that adds up.
 		const parsed = storedTransactionRuleSchema.safeParse(rule);
 		if (!parsed.success)
 			fail(
 				`${owner} isn't one OpenBudget accepts (${parsed.error.issues[0]?.message}).`,
 			);
-		const unavailable = unavailableRuleFeature(conditions, actions);
-		if (unavailable)
-			fail(`${owner} uses ${unavailable}, which isn't available yet.`);
 		const [autoSplitError] = autoSplitRuleIssues(
 			conditions,
 			actions.classification,

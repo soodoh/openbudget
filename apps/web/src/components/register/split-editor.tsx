@@ -1,8 +1,5 @@
 import { Plus, Trash2 } from "lucide-react";
-import {
-	GoalLinkSelect,
-	type LinkableGoal,
-} from "@/components/goals/goal-link-controls";
+import { GoalLinkSelect } from "@/components/goals/goal-link-controls";
 import { MemberAttributionSelect } from "@/components/member-attribution-controls";
 import { TagPicker } from "@/components/tags/tag-picker";
 import { Button } from "@/components/ui/button";
@@ -15,7 +12,11 @@ import {
 	type Minor,
 	nullCategoryLabel,
 } from "@/lib/contracts/common";
-import { type GoalLink, goalLinkAmountRefusal } from "@/lib/contracts/goals";
+import {
+	type GoalLink,
+	goalLinkAmountRefusal,
+	type LinkableGoal,
+} from "@/lib/contracts/goals";
 import type {
 	AccountSummary,
 	PayeeSummary,

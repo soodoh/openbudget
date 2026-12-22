@@ -367,19 +367,19 @@ describe("/api/budgets/$budgetId/rules routes", () => {
 		expect(foreignLineRefs.status).toBe(404);
 	});
 
-	it.each([["Link to Goal", { linkGoalId: "goal" }]])(
-		"rejects a %s action with a validation error",
-		async (_name, actions) => {
-			const api = await loadHandlers("owner");
-			const created = await api.create(ruleInput({ actions } as never));
-			expect(created.status).toBe(422);
-			expect((await created.json()).error).toMatch(/not available yet/i);
+	it("answers 422 to a Link to Goal action in a Zero-Based Mode Budget", async () => {
+		const actions = { linkGoalId: "goal", goalLinkKind: "contribution" };
+		const api = await loadHandlers("owner");
+		const created = await api.create(ruleInput({ actions } as never));
+		expect(created.status).toBe(422);
+		expect((await created.json()).error).toMatch(
+			/only available in Forecast Mode/,
+		);
 
-			const existing = await (await api.create(ruleInput())).json();
-			const updated = await api.update(existing.id, { actions });
-			expect(updated.status).toBe(422);
-		},
-	);
+		const existing = await (await api.create(ruleInput())).json();
+		const updated = await api.update(existing.id, { actions });
+		expect(updated.status).toBe(422);
+	});
 
 	describe("Convert to Transfer", () => {
 		beforeEach(() => {

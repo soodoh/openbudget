@@ -3,6 +3,7 @@ import {
 	category,
 	categoryGroup,
 	financialAccount,
+	goal,
 	payee,
 	tag,
 	transactionRule,
@@ -87,6 +88,9 @@ function carriedOverId(
 			return context.payeeIds.get(id);
 		case "tag":
 			return context.tagIds.get(id);
+		case "goal":
+			// Fresh Start doesn't copy Goals.
+			return undefined;
 		case "reviewer": {
 			// Only an Owner or Editor can review, so a carried Viewer is Anyone.
 			const role = context.carriedMembers
@@ -116,9 +120,9 @@ function carriedOverId(
  * becomes Anyone. A lost Member Attribution on an action or split line resets
  * to Shared and is named so the caller can warn without turning the rule off.
  * Lost IDs in any other slot leave it unresolved (a blank criterion list or
- * Auto-Split line Category, an Unchanged category action, no Set Payee) and
- * are named so the caller can turn the rule off and warn. No source-Budget ID
- * survives.
+ * Auto-Split line Category, an Unchanged category action, no Set Payee or
+ * Link to Goal) and are named so the caller can turn the rule off and warn.
+ * No source-Budget ID survives.
  */
 function remapRule(
 	rule: { conditions: RuleCondition[]; actions: RuleActions },
@@ -182,6 +186,11 @@ function loadReferenceNames(
 			.select({ id: tag.id, name: tag.name })
 			.from(tag)
 			.where(eq(tag.budgetId, sourceBudgetId))
+			.all(),
+		...db
+			.select({ id: goal.id, name: goal.name })
+			.from(goal)
+			.where(eq(goal.budgetId, sourceBudgetId))
 			.all(),
 	];
 	return new Map(rows.map((row) => [row.id, row.name]));

@@ -97,10 +97,10 @@ source.
   input rules, and a manually priced Holding has a manual price.
 - Transaction Rules: the stored schema (`storedTransactionRuleSchema`, which
   allows empty criterion ID arrays and Auto-Split line `categoryId: ""` only
-  when `enabled === false && hasWarning === true`), no unshipped feature
-  (`unavailableRuleFeature`), Auto-Split line totals and matching `Amount =`
-  condition (`autoSplitRuleIssues`), and every non-blank Payee, Category, Tag
-  and account ref (`listRuleReferences` / `isRowReference`).
+  when `enabled === false && hasWarning === true`), Auto-Split line totals and
+  matching `Amount =` condition (`autoSplitRuleIssues`), and every non-blank
+  Payee, Category, Tag and account ref (`listRuleReferences` /
+  `isRowReference`). The IR has no Goals, so a rule with a Goal ref is refused.
 - Focused Views: the save schema (`saveFocusedViewInput`) and every Category
   ref.
 - Import mappings: a name, a supported file type (`csv` or `ofx`), and a
@@ -196,7 +196,7 @@ same-boundary pairs; unpaired transfer rows and `Owner` labels surface in
 
 ## OpenBudget JSON backups
 
-`sources/openbudget-json.ts` reads `formatVersion` 2 to 9 files written by
+`sources/openbudget-json.ts` reads `formatVersion` 2 to 10 files written by
 `ExportService.exportBackup`, and older unversioned exports (see
 [Legacy unversioned exports](#legacy-unversioned-exports)). A `formatVersion` above `BACKUP_FORMAT_VERSION`, or a top-level section
 it doesn't know, blocks the import with the "newer version of OpenBudget"
@@ -244,6 +244,7 @@ new version and adds the next one.
 | 7               | The release that includes this change       | Explicit unresolved blank slots (`[]` criteria, Auto-Split `categoryId: ""`) on disabled+warned rules                            |
 | 8               | The release that includes this change       | Off-budget Investment Account subtypes, per-account `valuationMode` and `cashSettlementBalance` fields, and `investmentHoldings` |
 | 9               | The release that includes this change       | Member Attribution rule support: optional per-split `attributedUserId` on Auto-Split `transactionRules` (`lines[]`)              |
+| 10              | The release that includes this change       | How a rule's Link to Goal action links rows: optional `goalLinkKind` in `transactionRules` actions                               |
 
 Never name the release for a `formatVersion` that hasn't shipped yet. Write "the
 release that includes this change" in the table, and a docs follow-up fills in
@@ -287,6 +288,12 @@ price when it is manually priced); otherwise the preview refuses the file.
 `upgradeFromVersion8` then reads a version 8 file as version 9. Version 9 adds
 optional per-split `attributedUserId` on Auto-Split Transaction Rule lines;
 version 8 rules omit it, so their lines inherit the row's Member Attribution.
+
+`upgradeFromVersion9` then reads a version 9 file as version 10. Version 10 adds
+the optional `goalLinkKind` that goes with a rule's `linkGoalId`. No version 9
+rule could be saved with a Link to Goal action, so there is nothing to convert.
+Backups leave Goals out, so a rule that links to one restores without the
+action, disabled in Needs Attention.
 
 Tests build an older backup with `backupAtVersion(backup, version)`
 (`__tests__/lib/backup-format-contract.ts`), which keeps the envelope and only
@@ -363,8 +370,7 @@ no other warning text remains, unless the rule still holds unresolved blank
 slots); the adapter and the commit scrub any user references that remain in
 the same way.
 Validation applies the rules contract's stored checks
-(`storedTransactionRuleSchema`, `unavailableRuleFeature`,
-`autoSplitRuleIssues`), and the adapter reads both columns with the stored
+(`storedTransactionRuleSchema`, `autoSplitRuleIssues`), and the adapter reads both columns with the stored
 schemas, which the contract test freezes like the other JSON columns.
 Disabled+warned rules (`enabled === false && hasWarning === true`) with
 explicit unresolved blank slots (`[]` criterion ID lists or Auto-Split line
@@ -374,15 +380,16 @@ rule whose target account has since closed still restores: the API checks the
 account is open only when the rule is saved.
 Deleting a Payee, Category, Tag or account leaves rules naming it, as does a
 Fresh Start that couldn't carry one over, and the backup has no row to map
-that id to. Before validation, restore reconciles missing row references using
+that id to. The same goes for every Goal a rule links to, since backups leave
+Goals out. Before validation, restore reconciles missing row references using
 the shared lossless-vs-non-lossless helper (`reconcileDeadRuleReferences`):
 semantically lossless dead references (`is` / `has_any` criteria with at least
 one surviving ID, `removeTagIds`, and optional Auto-Split line `payeeId` /
 `tagIds`) are silently pruned so the rule keeps working with no source id
 surviving, while non-lossless dead references (widening criteria `is_not`,
 `has_none`, `has_all`, emptied `is` / `has_any` criteria, primary THEN actions
-`setPayeeId`, `setCategory`, `convertToTransfer`, `addTagIds`, and Auto-Split
-line `categoryId`) are converted into disabled+warned unresolved rules with
+`setPayeeId`, `setCategory`, `convertToTransfer`, `linkGoalId`, `addTagIds`,
+and Auto-Split line `categoryId`) are converted into disabled+warned unresolved rules with
 zero source IDs surviving instead of being dropped, and the preview emits a
 non-blocking `transaction_rules_disabled` warning listing them.
 

@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
 	type AccountType,
 	type Day,
+	GOAL_LINK_KIND_LABELS,
 	type GoalAllocationMode,
 	type GoalKind,
 	type GoalLinkKind,
@@ -117,6 +118,19 @@ export interface GoalLink {
 export interface GoalLinkFields {
 	goalId?: string | null;
 	goalLinkKind?: GoalLinkKind | null;
+}
+
+/** What showing or choosing a Goal link needs to know about a Goal. */
+export type LinkableGoal = Pick<GoalDto, "id" | "name" | "kind" | "isArchived">;
+
+/** "Spend from Goal: Japan Trip", or just the kind while the Goal is unknown. */
+export function goalLinkLabel(
+	link: GoalLink,
+	goals: readonly LinkableGoal[],
+): string {
+	const kind = GOAL_LINK_KIND_LABELS[link.goalLinkKind];
+	const name = goals.find(({ id }) => id === link.goalId)?.name;
+	return name ? `${kind}: ${name}` : kind;
 }
 
 /** The link in `fields`, or null when they don't name a Goal. */
