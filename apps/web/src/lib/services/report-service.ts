@@ -48,7 +48,7 @@ import {
 } from "./reports/drill-down";
 import { computeIncomeExpense } from "./reports/income-expense";
 import { computeBalanceTotals, computeNetWorth } from "./reports/net-worth";
-import { loadReportFilter } from "./reports/report-filter";
+import { loadReportFilter, type ReportFilter } from "./reports/report-filter";
 import { computeSpendingBreakdown } from "./reports/spending-breakdown";
 import { computeSpendingTrends } from "./reports/spending-trends";
 
@@ -59,6 +59,24 @@ export class ReportServiceError extends ServiceError {
 		super(status, message);
 		this.name = "ReportServiceError";
 	}
+}
+
+/**
+ * Flags a report that a Goal filter leaves empty only because Include Spend
+ * from Goal is off.
+ */
+function spendFromGoalHint<Report>(
+	filter: ReportFilter,
+	report: Report,
+	isEmpty: (report: Report) => boolean,
+	compute: (filter: ReportFilter) => Report,
+): { spendFromGoalHidden?: true } {
+	return filter.namesGoals &&
+		!filter.includeSpendFromGoal &&
+		isEmpty(report) &&
+		!isEmpty(compute({ ...filter, includeSpendFromGoal: true }))
+		? { spendFromGoalHidden: true }
+		: {};
 }
 
 /**
@@ -97,10 +115,17 @@ export class ReportService {
 	): SpendingBreakdownReport {
 		const range = this.resolveRange(budgetId, period);
 		const filter = loadReportFilter(this.db, budgetId, filters);
-		const compute = (over: ReportDateRange) =>
-			computeSpendingBreakdown(this.db, budgetId, over, filter);
+		const compute = (over: ReportDateRange, using = filter) =>
+			computeSpendingBreakdown(this.db, budgetId, over, using);
+		const report = compute(range);
 		return {
-			...compute(range),
+			...report,
+			...spendFromGoalHint(
+				filter,
+				report,
+				({ items }) => items.length === 0,
+				(using) => compute(range, using),
+			),
 			comparison: this.compare(budgetId, period, range, comparison, (over) => ({
 				total: compute(over).total,
 			})),
@@ -115,10 +140,17 @@ export class ReportService {
 	): SpendingTrendsReport {
 		const range = this.resolveRange(budgetId, period);
 		const filter = loadReportFilter(this.db, budgetId, filters);
-		const compute = (over: ReportDateRange) =>
-			computeSpendingTrends(this.db, budgetId, over, filter);
+		const compute = (over: ReportDateRange, using = filter) =>
+			computeSpendingTrends(this.db, budgetId, over, using);
+		const report = compute(range);
 		return {
-			...compute(range),
+			...report,
+			...spendFromGoalHint(
+				filter,
+				report,
+				({ groups }) => groups.length === 0,
+				(using) => compute(range, using),
+			),
 			comparison: this.compare(budgetId, period, range, comparison, (over) => ({
 				total: spendingTrendsTotal(compute(over)),
 			})),
@@ -135,10 +167,20 @@ export class ReportService {
 		const range = this.resolveRange(budgetId, period);
 		const filter = loadReportFilter(this.db, budgetId, filters);
 		const today = this.today(budgetId);
-		const compute = (over: ReportDateRange) =>
-			computeIncomeExpense(this.db, budgetId, over, filter, grouping, today);
+		const compute = (over: ReportDateRange, using = filter) =>
+			computeIncomeExpense(this.db, budgetId, over, using, grouping, today);
+		const report = compute(range);
 		return {
-			...compute(range),
+			...report,
+			...spendFromGoalHint(
+				filter,
+				report,
+				({ incomeRows, expenseGroups, uncategorizedExpenses }) =>
+					incomeRows.length === 0 &&
+					expenseGroups.length === 0 &&
+					uncategorizedExpenses === null,
+				(using) => compute(range, using),
+			),
 			comparison: this.compare(
 				budgetId,
 				period,
