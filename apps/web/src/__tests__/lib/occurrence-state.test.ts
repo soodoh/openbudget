@@ -12,6 +12,7 @@ import {
 	resolveMonth,
 	resolveOccurrence,
 } from "@/lib/services/occurrence-state";
+import { RecurringService } from "@/lib/services/recurring-service";
 import { ScheduledTransactionService } from "@/lib/services/scheduled-transaction-service";
 import { createTestDb } from "../test-utils";
 
@@ -623,6 +624,101 @@ describe("resolveMonth and resolveOccurrence", () => {
 			expect(
 				schedules.postOccurrence("budget", b.id, "2026-05-12"),
 			).toMatchObject({ nextDate: "2026-06-12", completed: false });
+		});
+	});
+
+	it("worked example: a posted row re-dated far outside its month is Missed in getMonth, yet stateOf and Enter Now say posted", () => {
+		const { id } = schedule("2026-03-20");
+		const { transactionId } = schedules.postOccurrence(
+			"budget",
+			id,
+			"2026-03-20",
+		);
+		// More than two weeks past the end of March, so `resolveMonth` doesn't
+		// load it, while the recorded tier pairs against all of the rows.
+		db.update(schema.transaction)
+			.set({ date: "2026-04-25" })
+			.where(eq(schema.transaction.id, transactionId))
+			.run();
+		const bill = load(id);
+
+		expect(
+			new RecurringService(db).getMonth(
+				"budget",
+				"2026-03",
+				new Date("2026-05-01T12:00:00Z"),
+			).occurrences,
+		).toMatchObject([
+			{ dueDate: "2026-03-20", status: "missed", resolution: null },
+		]);
+		const posted = { kind: "posted", row: { id: transactionId } };
+		expect(
+			loadRecordedOccurrences(db, [bill]).stateOf(id, "2026-03-20"),
+		).toMatchObject(posted);
+		expect(resolveOccurrence(db, "budget", bill, "2026-03-20")).toMatchObject(
+			posted,
+		);
+		expect(() => schedules.postOccurrence("budget", id, "2026-03-20")).toThrow(
+			expect.objectContaining({
+				status: 409,
+				message: "Scheduled occurrence has already been posted",
+			}),
+		);
+	});
+
+	describe("worked example: a Payee row dated 3 days after an open due date", () => {
+		it("pays the occurrence via payee, and Enter Now is refused", () => {
+			const bill = schedule("2026-05-10");
+			const row = ledgerRow("2026-05-13");
+
+			expect(monthStates("2026-05")).toEqual([
+				{
+					scheduleId: bill.id,
+					dueDate: "2026-05-10",
+					kind: "auto",
+					via: "payee",
+					rowId: row,
+				},
+			]);
+			expect(resolveOccurrence(db, "budget", bill, "2026-05-10")).toMatchObject(
+				{ kind: "auto", via: "payee", row: { id: row } },
+			);
+			expect(() =>
+				schedules.postOccurrence("budget", bill.id, "2026-05-10"),
+			).toThrow(
+				expect.objectContaining({
+					status: 409,
+					message:
+						"Scheduled occurrence is already paid by a transaction. Refresh and try again.",
+				}),
+			);
+		});
+
+		it("leaves the occurrence open when the row pays another schedule better", () => {
+			const bill = schedule("2026-05-10");
+			// Farther from the row than `bill` is, but the row has its exact amount.
+			const better = schedule("2026-05-17", { amount: -80 });
+			const row = ledgerRow("2026-05-13", { amount: -80 });
+
+			expect(monthStates("2026-05")).toEqual([
+				{
+					scheduleId: bill.id,
+					dueDate: "2026-05-10",
+					kind: "open",
+					via: null,
+					rowId: null,
+				},
+				{
+					scheduleId: better.id,
+					dueDate: "2026-05-17",
+					kind: "auto",
+					via: "payee",
+					rowId: row,
+				},
+			]);
+			expect(resolveOccurrence(db, "budget", bill, "2026-05-10")).toEqual({
+				kind: "open",
+			});
 		});
 	});
 
