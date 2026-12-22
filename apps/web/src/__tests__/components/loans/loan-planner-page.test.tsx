@@ -54,6 +54,7 @@ async function renderPlanner({
 	readOnly = false,
 	hideAmounts = false,
 	width = 1280,
+	setAside,
 	client = new QueryClient({
 		defaultOptions: { queries: { retry: false } },
 	}),
@@ -63,6 +64,8 @@ async function renderPlanner({
 	readOnly?: boolean;
 	hideAmounts?: boolean;
 	width?: number;
+	/** **Available** in each card's Credit Card Payment Category, by account ID. */
+	setAside?: Record<string, number>;
 	client?: QueryClient;
 } = {}) {
 	await page.viewport(width, 900);
@@ -75,6 +78,12 @@ async function renderPlanner({
 			const method = init?.method ?? "GET";
 			if (url === ACCOUNTS_URL && method === "GET") {
 				return Response.json(current);
+			}
+			if (url === `/api/budgets/${BUDGET_ID}/grid?month=2026-01` && setAside) {
+				const categories = Object.entries(setAside).map(
+					([linkedAccountId, available]) => ({ linkedAccountId, available }),
+				);
+				return Response.json({ groups: [{ categories }] });
 			}
 			if (url === `/api/budgets/${BUDGET_ID}/bank-sync`) {
 				return Response.json({ connections: [], links });
@@ -414,5 +423,123 @@ describe("Loan Planner", () => {
 			expect(markup).not.toContain(figure);
 		}
 		expect(rowTexts()[0].slice(1)).toEqual(Array(5).fill("••••••"));
+	});
+});
+
+const makeCard = (overrides: Partial<AccountSummary> = {}) =>
+	makeAccount({
+		id: "visa",
+		budgetId: BUDGET_ID,
+		name: "Visa",
+		type: "credit_card",
+		workingBalance: -400_000,
+		cardTerms: { aprBasisPoints: 1999, minimumPayment: 12_000 },
+		...overrides,
+	}) as AccountSummary;
+
+const visa = () => rail().getByRole("button", { name: /^Visa/ });
+
+describe("Loan Planner credit cards", () => {
+	it("worked example: a Forecast card carries everything it owes", async () => {
+		await renderPlanner({ accounts: [makeCard()] });
+
+		await expect.element(visa()).toMatchTextContent("19.99% APR");
+		await expect.element(visa()).toMatchTextContent("$4,000.00");
+		await expect
+			.element(detail().getByTestId("loan-monthly-payment"))
+			.toHaveTextContent("$120.00");
+		await expect.element(detail()).toMatchTextContent("$4,000.00");
+		await expect.element(schedule()).toBeVisible();
+		expect(rowTexts()[0]).toEqual([
+			"Feb 2026",
+			"$120.00",
+			"$53.37",
+			"$66.63",
+			"$3,946.63",
+		]);
+	});
+
+	it("has no escrow or auto-interest controls", async () => {
+		await renderPlanner({ accounts: [makeCard()] });
+
+		await expect.element(schedule()).toBeVisible();
+		await expect.element(detail()).not.toMatchTextContent(/escrow|due day/i);
+		await expect.element(detail().getByRole("switch")).not.toBeInTheDocument();
+	});
+
+	it("worked example: a Zero-Based card carries what isn't set aside", async () => {
+		await renderPlanner({
+			accounts: [makeCard({ linkedCategoryId: "visa-payment" })],
+			setAside: { visa: 150_000 },
+		});
+
+		await expect.element(visa()).toMatchTextContent("$2,500.00");
+		await expect.element(detail()).toMatchTextContent("$2,500.00");
+	});
+
+	it.each([
+		["is fully set aside", -400_000, 400_000],
+		["has more than enough set aside", -400_000, 450_000],
+		["owes nothing", 0, 0],
+	])("leaves out a card that %s", async (_, workingBalance, available) => {
+		await renderPlanner({
+			accounts: [
+				makeLoan(),
+				makeCard({ workingBalance, linkedCategoryId: "visa-payment" }),
+			],
+			setAside: { visa: available },
+		});
+
+		await expect
+			.element(rail().getByRole("button", { name: /^Home Mortgage/ }))
+			.toBeVisible();
+		await expect.element(visa()).not.toBeInTheDocument();
+	});
+
+	it("counts an overdrawn payment Category as nothing set aside", async () => {
+		await renderPlanner({
+			accounts: [makeCard({ linkedCategoryId: "visa-payment" })],
+			setAside: { visa: -5_000 },
+		});
+
+		await expect.element(visa()).toMatchTextContent("$4,000.00");
+	});
+
+	it("lists a card without terms and prompts for them", async () => {
+		await renderPlanner({ accounts: [makeCard({ cardTerms: null })] });
+
+		await expect.element(visa()).toMatchTextContent("No terms yet");
+		await expect.element(schedule()).not.toBeInTheDocument();
+		await detail().getByRole("button", { name: "Add card terms" }).click();
+		await expect
+			.element(
+				page
+					.getByRole("dialog", { name: "Edit Account" })
+					.getByRole("group", { name: "Card terms" }),
+			)
+			.toBeVisible();
+	});
+
+	it("leaves a Viewer nothing to change on a card without terms", async () => {
+		await renderPlanner({
+			accounts: [makeCard({ cardTerms: null })],
+			readOnly: true,
+		});
+
+		await expect
+			.element(detail())
+			.toMatchTextContent("An Owner or Editor can add them");
+		await expect
+			.element(detail().getByRole("button", { name: "Add card terms" }))
+			.not.toBeInTheDocument();
+	});
+
+	it("masks a card's balance and minimum payment under Hide Amounts", async () => {
+		await renderPlanner({ accounts: [makeCard()], hideAmounts: true });
+
+		await expect.element(visa()).toBeVisible();
+		await expect
+			.element(page.getByText(/4,000|120\.00/))
+			.not.toBeInTheDocument();
 	});
 });

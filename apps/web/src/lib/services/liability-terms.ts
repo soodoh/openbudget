@@ -1,26 +1,52 @@
-import type { goalLiabilityLink } from "@/db/schema";
+import { eq } from "drizzle-orm";
+import { financialAccount, type goalLiabilityLink } from "@/db/schema";
 import type { LiabilityTerms } from "@/lib/contracts/goals";
+import { cardTermsFromColumns } from "@/lib/contracts/loans";
 import { loadLoanProfiles } from "./loan-account-profile";
 import type { DbExecutor } from "./payee-service";
 
 /**
- * The **Loan Account** profile terms of a Budget's accounts, by account ID. An
- * account in the map ignores the terms its Goal link stores.
+ * The terms a Budget's accounts save themselves, by account ID. An account in
+ * the map ignores the terms its Goal link stores.
  */
 export type LoanTermsProvider = (
 	db: DbExecutor,
 	budgetId: string,
 ) => ReadonlyMap<string, LiabilityTerms>;
 
-/** Reads `loan_account_profile`, which only **Loan Accounts** have. */
-export const loadLoanTerms: LoanTermsProvider = (db, budgetId) =>
-	new Map(
-		[...loadLoanProfiles(db, budgetId)].map(
-			([accountId, { paymentDueDay: _, ...terms }]) => [accountId, terms],
-		),
-	);
+/** Credit cards with saved terms. A card has no escrow or fees. */
+function loadCardTerms(
+	db: DbExecutor,
+	budgetId: string,
+): [string, LiabilityTerms][] {
+	return db
+		.select({
+			accountId: financialAccount.id,
+			cardAprBasisPoints: financialAccount.cardAprBasisPoints,
+			cardMinimumPayment: financialAccount.cardMinimumPayment,
+		})
+		.from(financialAccount)
+		.where(eq(financialAccount.budgetId, budgetId))
+		.all()
+		.flatMap(({ accountId, ...columns }): [string, LiabilityTerms][] => {
+			const terms = cardTermsFromColumns(columns);
+			return terms ? [[accountId, { ...terms, monthlyEscrowFees: 0 }]] : [];
+		});
+}
 
-/** A liability's terms: its loan profile's, or else what its Goal link stores. */
+/** **Loan Account** profiles and the terms saved on credit cards. */
+export const loadLoanTerms: LoanTermsProvider = (db, budgetId) =>
+	new Map([
+		...[...loadLoanProfiles(db, budgetId)].map(
+			([accountId, { paymentDueDay: _, ...terms }]): [
+				string,
+				LiabilityTerms,
+			] => [accountId, terms],
+		),
+		...loadCardTerms(db, budgetId),
+	]);
+
+/** A liability's terms: its account's own, or else what its Goal link stores. */
 export function resolveLiabilityTerms(
 	loanTerms: LiabilityTerms | undefined,
 	link: Pick<

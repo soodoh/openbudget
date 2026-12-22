@@ -178,6 +178,10 @@ _Avoid_: Debt account, mortgage account
 A debt amortization and payoff simulator spanning single **Loan Accounts** and multi-debt Avalanche or Snowball payoff strategies across loans and carrying-balance credit cards.
 _Avoid_: Debt calculator, mortgage tool
 
+**Carrying Balance**:
+The part of a credit card **Budget Account**'s debt that the **Loan Planner** lists: what the card owes in **Forecast Mode**, or what it owes minus the **Available** cash in its **Credit Card Payment Category**, never below zero, in **Zero-Based Mode**.
+_Avoid_: Revolving balance
+
 **Investment Account**:
 An off-budget wealth account (brokerage, retirement, HSA, 529, crypto, or other investment) valued either from its **Holdings** plus cash settlement balance or from a standalone balance.
 _Avoid_: Brokerage account, portfolio account

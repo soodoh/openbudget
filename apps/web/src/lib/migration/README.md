@@ -256,7 +256,7 @@ start mid-history:
 
 ## OpenBudget JSON backups
 
-`sources/openbudget-json.ts` reads `formatVersion` 2 to 13 files written by
+`sources/openbudget-json.ts` reads `formatVersion` 2 to 14 files written by
 `ExportService.exportBackup`, and older unversioned exports (see
 [Legacy unversioned exports](#legacy-unversioned-exports)). A `formatVersion` above `BACKUP_FORMAT_VERSION`, or a top-level section
 it doesn't know, blocks the import with the "newer version of OpenBudget"
@@ -308,6 +308,7 @@ new version and adds the next one.
 | 11              | The release that includes this change       | Off-budget Investment Transactions: `investmentTransactions`                                                                     |
 | 12              | The release that includes this change       | The six Loan Account types and their terms: `loanAccountProfiles`                                                                |
 | 13              | The release that includes this change       | Loan Account auto-interest: `autoInterestEnabled`, `interestStartsAfter` and `lastInterestPostedMonth` in `loanAccountProfiles`  |
+| 14              | The release that includes this change       | Credit card terms: `cardAprBasisPoints` and `cardMinimumPayment` in `accounts`                                                   |
 
 Never name the release for a `formatVersion` that hasn't shipped yet. Write "the
 release that includes this change" in the table, and a docs follow-up fills in

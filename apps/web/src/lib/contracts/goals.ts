@@ -99,7 +99,7 @@ export const liabilityApr = z
 
 /**
  * One liability a **Pay Down** **Goal** links to. The terms are used only while
- * the account has no **Loan Account** profile. Leaving a field out keeps what
+ * the account saves none of its own. Leaving a field out keeps what
  * an existing link has.
  */
 const liabilityLinkInput = z.object({
@@ -420,7 +420,10 @@ export interface GoalLiabilityDto extends LiabilityTerms {
 	trackingPath: GoalLiabilityTrackingPath;
 	expenseCategoryId: string | null;
 	expenseCategoryName: string | null;
-	/** Whether the terms come from a **Loan Account** profile, not this Goal. */
+	/**
+	 * Whether the account saves the terms itself (a **Loan Account** profile or
+	 * a credit card's), not this Goal.
+	 */
 	hasLoanProfile: boolean;
 	/** Why the account stopped counting (such as being closed), or null. */
 	ineligibleReason: string | null;
@@ -442,7 +445,7 @@ export interface LiabilityAccountDto {
 	accountName: string;
 	accountType: AccountType;
 	debtBalance: Minor;
-	/** The **Loan Account** profile's terms, or null when the Goal supplies them. */
+	/** The account's own saved terms, or null when the Goal supplies them. */
 	loanTerms: LiabilityTerms | null;
 }
 

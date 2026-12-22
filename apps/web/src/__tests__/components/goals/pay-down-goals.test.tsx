@@ -73,8 +73,11 @@ function stubPayDownApi({
 	categoryPlanned = 218_000,
 	resolveError,
 	loanTerms = null,
+	cardTerms = null,
 }: {
 	goals: GoalState[];
+	/** The card's saved terms, once it has them. */
+	cardTerms?: LiabilityTerms | null;
 	/** The mortgage's Loan Account terms, once it is one. */
 	loanTerms?: LiabilityTerms | null;
 	categoryPlanned?: number;
@@ -168,7 +171,7 @@ function stubPayDownApi({
 						accountName: row.accountName,
 						accountType: row.accountType,
 						debtBalance: row.debtBalance,
-						loanTerms: row === MORTGAGE ? loanTerms : null,
+						loanTerms: row === MORTGAGE ? loanTerms : cardTerms,
 					})),
 					doubleCountConflicts: conflicts(),
 				} satisfies GoalListResponse);
@@ -468,6 +471,29 @@ describe("Pay Down Goals in the Planner Rail and canvas", () => {
 		await expect
 			.element(canvas().getByText("Card Freedom", { exact: true }))
 			.toBeVisible();
+	});
+
+	it("shows a credit card's saved terms read-only, without escrow", async () => {
+		await renderPayDown({
+			goals: [],
+			cardTerms: {
+				aprBasisPoints: 1999,
+				minimumPayment: 12_000,
+				monthlyEscrowFees: 0,
+			},
+		});
+		await rail().getByRole("button", { name: "New Pay Down Goal" }).click();
+		const dialog = page.getByRole("dialog", { name: "New Pay Down Goal" });
+		await dialog.getByRole("checkbox", { name: "Sapphire" }).click();
+
+		const saved = dialog.getByText(/From its credit card/);
+		await expect
+			.element(saved)
+			.toMatchTextContent(/19\.99% APR, \$120\.00\/mo minimum\./);
+		await expect.element(saved).not.toMatchTextContent("escrow");
+		await expect
+			.element(dialog.getByLabelText("APR % for Sapphire"))
+			.not.toBeInTheDocument();
 	});
 
 	it("shows a Loan Account's own terms read-only, and leaves them out of the link", async () => {

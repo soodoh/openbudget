@@ -494,6 +494,8 @@ export class BudgetService {
 						notes: account.notes,
 						valuationMode: account.valuationMode,
 						cashSettlementBalance: account.cashSettlementBalance,
+						cardAprBasisPoints: account.cardAprBasisPoints,
+						cardMinimumPayment: account.cardMinimumPayment,
 						sortOrder: account.sortOrder,
 						attributedUserId,
 					})
