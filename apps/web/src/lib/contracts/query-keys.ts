@@ -2,6 +2,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import type { FreshStartReviewStepId } from "./budget";
 import type { Month } from "./common";
 import type { TransactionListFilter } from "./ledger";
+import type { ReportFilters } from "./report-filters";
 import type { ReportPeriod } from "./report-period";
 
 const budgetGrids = (budgetId: string) => ["budget-grid", budgetId] as const;
@@ -107,12 +108,18 @@ export const queryKeys = {
 		[...recurring(budgetId), "history", scheduleId] as const,
 	importMappings: (budgetId: string) => ["import-mappings", budgetId] as const,
 	reports,
-	spendingBreakdown: (budgetId: string, period: ReportPeriod) =>
-		[...reports(budgetId), "spending-breakdown", period] as const,
-	incomeExpense: (budgetId: string, period: ReportPeriod) =>
-		[...reports(budgetId), "income-expense", period] as const,
-	netWorth: (budgetId: string, period: ReportPeriod) =>
-		[...reports(budgetId), "net-worth", period] as const,
+	spendingBreakdown: (
+		budgetId: string,
+		period: ReportPeriod,
+		filters: ReportFilters,
+	) => [...reports(budgetId), "spending-breakdown", period, filters] as const,
+	incomeExpense: (
+		budgetId: string,
+		period: ReportPeriod,
+		filters: ReportFilters,
+	) => [...reports(budgetId), "income-expense", period, filters] as const,
+	netWorth: (budgetId: string, period: ReportPeriod, filters: ReportFilters) =>
+		[...reports(budgetId), "net-worth", period, filters] as const,
 	members: (budgetId: string) => ["budget-members", budgetId] as const,
 	/** Nested under `transactions` so every ledger write refreshes the badge. */
 	reviewQueueSummary: (budgetId: string) =>

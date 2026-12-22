@@ -1,0 +1,121 @@
+import { z } from "zod";
+import { DASHBOARD_ACCOUNT_FAMILIES } from "./common";
+
+/**
+ * The values one side of the filters lists. A `null` Category is Uncategorized,
+ * and a `null` Payee is No Payee.
+ */
+const reportFilterValues = z.strictObject({
+	accountFamilies: z.array(z.enum(DASHBOARD_ACCOUNT_FAMILIES)).default([]),
+	accountIds: z.array(z.string()).default([]),
+	categoryGroupIds: z.array(z.string()).default([]),
+	categoryIds: z.array(z.string().nullable()).default([]),
+	payeeIds: z.array(z.string().nullable()).default([]),
+});
+
+/**
+ * What narrows a report, for every report type; Saved Reports store this shape.
+ * Within a dimension, included values are alternatives. Different dimensions
+ * must all match, and an exclusion wins over an inclusion. The rules apply to
+ * each effective ledger line, before refunds are netted. It checks the shape
+ * only; the server checks that every ID belongs to the Budget.
+ */
+export const reportFiltersInput = z.strictObject({
+	include: reportFilterValues.prefault({}),
+	exclude: reportFilterValues.prefault({}),
+});
+export type ReportFilters = z.output<typeof reportFiltersInput>;
+/** Filters as callers may write them, leaving out empty lists. */
+export type ReportFiltersInput = z.input<typeof reportFiltersInput>;
+export type ReportFilterField = keyof ReportFilters["include"];
+export type ReportFilterRule = keyof ReportFilters;
+
+export const NO_REPORT_FILTERS: ReportFilters = reportFiltersInput.parse({});
+
+/** The fields that count as one dimension, so their values are alternatives. */
+export const REPORT_FILTER_DIMENSION_FIELDS = {
+	account: ["accountFamilies", "accountIds"],
+	category: ["categoryGroupIds", "categoryIds"],
+	payee: ["payeeIds"],
+} as const satisfies Record<string, readonly ReportFilterField[]>;
+export type ReportFilterDimension = keyof typeof REPORT_FILTER_DIMENSION_FIELDS;
+export const REPORT_FILTER_DIMENSIONS = Object.keys(
+	REPORT_FILTER_DIMENSION_FIELDS,
+) as ReportFilterDimension[];
+
+/** One value a filter lists: an ID, an account family, or `null` for none. */
+export interface ReportFilterValue {
+	field: ReportFilterField;
+	value: string | null;
+}
+
+export interface ReportFilterEntry extends ReportFilterValue {
+	dimension: ReportFilterDimension;
+	rule: ReportFilterRule;
+}
+
+/** Every value the filters list, by dimension. */
+export function listReportFilters(filters: ReportFilters): ReportFilterEntry[] {
+	return REPORT_FILTER_DIMENSIONS.flatMap((dimension) =>
+		(["include", "exclude"] as const).flatMap((rule) =>
+			REPORT_FILTER_DIMENSION_FIELDS[dimension].flatMap((field) =>
+				filters[rule][field].map((value) => ({
+					dimension,
+					rule,
+					field,
+					value,
+				})),
+			),
+		),
+	);
+}
+
+/** `filters` with one value included, excluded, or (`null`) not listed at all. */
+export function withReportFilter(
+	filters: ReportFilters,
+	{ field, value }: ReportFilterValue,
+	rule: ReportFilterRule | null,
+): ReportFilters {
+	const side = (name: ReportFilterRule) => {
+		const others = (filters[name][field] as (string | null)[]).filter(
+			(listed) => listed !== value,
+		);
+		return {
+			...filters[name],
+			[field]: rule === name ? [...others, value] : others,
+		};
+	};
+	return { include: side("include"), exclude: side("exclude") };
+}
+
+/** Adds the filters to a report request's parameters, when there are any. */
+export function setReportFiltersParam(
+	params: URLSearchParams,
+	filters: ReportFilters,
+): void {
+	if (listReportFilters(filters).length === 0) return;
+	const nonEmpty = (values: ReportFilters["include"]) =>
+		Object.fromEntries(
+			Object.entries(values).filter(([, list]) => list.length > 0),
+		);
+	params.set(
+		"filters",
+		JSON.stringify({
+			include: nonEmpty(filters.include),
+			exclude: nonEmpty(filters.exclude),
+		} satisfies ReportFiltersInput),
+	);
+}
+
+/** Reads `setReportFiltersParam` back, or `null` when the filters are malformed. */
+export function parseReportFiltersParam(
+	params: URLSearchParams,
+): ReportFilters | null {
+	const json = params.get("filters");
+	if (json === null) return NO_REPORT_FILTERS;
+	try {
+		return reportFiltersInput.safeParse(JSON.parse(json)).data ?? null;
+	} catch {
+		return null;
+	}
+}

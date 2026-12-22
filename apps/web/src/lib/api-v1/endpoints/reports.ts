@@ -115,7 +115,7 @@ export const apiV1NetWorthReportSchema = apiV1Component(
 
 /** The Budget's currency labels, which every report carries beside its amounts. */
 const reportDescription =
-	"Gives the same totals as the in-app report over the same dates.";
+	"Gives the same totals as the in-app report over the same dates with no filters.";
 
 export const getSpendingReport = defineBudgetEndpoint(
 	{

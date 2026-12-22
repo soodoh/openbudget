@@ -9,12 +9,14 @@ import {
 	loadOnBudgetVisibleNormalLineItems,
 } from "../ledger-line-items";
 import { classifyReportLine } from "./classify-report-line";
+import type { ReportFilter } from "./report-filter";
 
-/** Net spending by Category over an already-resolved range. */
+/** Net spending by Category over an already-resolved range, after the filters. */
 export function computeSpendingBreakdown(
 	db: LedgerReadDb,
 	budgetId: string,
 	{ startDate, endDate }: ReportDateRange,
+	filter: ReportFilter,
 ): SpendingBreakdownReport {
 	const { mode, categoryById } = loadBudgetLedgerContext(db, budgetId);
 	const lines = loadOnBudgetVisibleNormalLineItems(
@@ -22,7 +24,7 @@ export function computeSpendingBreakdown(
 		budgetId,
 		startDate,
 		endDate,
-	);
+	).filter(filter.matchesLine);
 
 	// Map categoryId (or null for uncategorized) -> net signed sum (negative = net spending)
 	const netByCategory = new Map<string | null, number>();

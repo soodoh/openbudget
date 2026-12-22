@@ -13,8 +13,14 @@ import {
 } from "@/components/reports/report-layout";
 import { useIncomeExpense } from "@/lib/hooks/use-reports";
 
-export function IncomeExpense({ budgetId, currency, period }: ReportProps) {
-	const { data, error } = useIncomeExpense(budgetId, period);
+export function IncomeExpense({
+	budgetId,
+	currency,
+	period,
+	filters,
+	filtered,
+}: ReportProps) {
+	const { data, error } = useIncomeExpense(budgetId, period, filters);
 	const money = useReportAmount(currency);
 	if (error) return <ReportError error={error} />;
 	if (!data) return <ReportLoading />;
@@ -25,7 +31,11 @@ export function IncomeExpense({ budgetId, currency, period }: ReportProps) {
 	if (!hasActivity)
 		return (
 			<ReportBody range={data}>
-				<ReportEmpty>No income or expenses in this date range.</ReportEmpty>
+				<ReportEmpty>
+					{filtered
+						? "No income or expenses match the filters in this date range."
+						: "No income or expenses in this date range."}
+				</ReportEmpty>
 			</ReportBody>
 		);
 

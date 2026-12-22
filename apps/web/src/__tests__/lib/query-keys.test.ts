@@ -1,6 +1,9 @@
 import { QueryClient } from "@tanstack/react-query";
 import { describe, expect, it } from "vitest";
 import { invalidateBudgetFinancialQueries, queryKeys } from "@/lib/contracts";
+import { NO_REPORT_FILTERS } from "@/lib/contracts/report-filters";
+
+const YTD = { kind: "relative", preset: "ytd" } as const;
 
 describe("budget query keys", () => {
 	it("preserves the existing grid and budget list keys", () => {
@@ -32,18 +35,9 @@ describe("budget query keys", () => {
 			queryKeys.recurringMonth(budgetId, "2026-03"),
 			queryKeys.recurringLinkCandidates(budgetId, "schedule", "2026-03-03"),
 			queryKeys.recurringScheduleHistory(budgetId, "schedule"),
-			queryKeys.spendingBreakdown(budgetId, {
-				kind: "relative",
-				preset: "ytd",
-			}),
-			queryKeys.incomeExpense(budgetId, {
-				kind: "relative",
-				preset: "ytd",
-			}),
-			queryKeys.netWorth(budgetId, {
-				kind: "relative",
-				preset: "ytd",
-			}),
+			queryKeys.spendingBreakdown(budgetId, YTD, NO_REPORT_FILTERS),
+			queryKeys.incomeExpense(budgetId, YTD, NO_REPORT_FILTERS),
+			queryKeys.netWorth(budgetId, YTD, NO_REPORT_FILTERS),
 			queryKeys.transactionRuleMatches(budgetId),
 			queryKeys.transactionRulePreview(budgetId, { position: 0 }),
 			queryKeys.transactionRuleXRay(budgetId, { source: "sandbox" }),
@@ -60,10 +54,7 @@ describe("budget query keys", () => {
 			queryKeys.forecastCalendar(otherBudget, 2026),
 			queryKeys.forecastStructure(otherBudget, "2026-03"),
 			queryKeys.transactionList(otherBudget),
-			queryKeys.netWorth(otherBudget, {
-				kind: "relative",
-				preset: "ytd",
-			}),
+			queryKeys.netWorth(otherBudget, YTD, NO_REPORT_FILTERS),
 			queryKeys.recurringMonth(otherBudget, "2026-03"),
 		];
 		for (const key of [...affected, ...unaffected]) {

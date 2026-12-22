@@ -1,6 +1,7 @@
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { Day, Month } from "@/lib/contracts/common";
+import type { ReportFilters } from "@/lib/contracts/report-filters";
 import type {
 	ReportDateRange,
 	ReportPeriod,
@@ -11,6 +12,9 @@ export type ReportProps = {
 	budgetId: string;
 	currency: string;
 	period: ReportPeriod;
+	filters: ReportFilters;
+	/** Whether any of the filters applies to this report. */
+	filtered: boolean;
 };
 
 const monthFormatter = new Intl.DateTimeFormat("en-US", {

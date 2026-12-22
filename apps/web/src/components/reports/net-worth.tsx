@@ -24,8 +24,14 @@ const trendSeries = [
 	{ label: "Net Worth", key: "netWorth", color: "text-primary" },
 ] as const;
 
-export function NetWorth({ budgetId, currency, period }: ReportProps) {
-	const { data, error } = useNetWorth(budgetId, period);
+export function NetWorth({
+	budgetId,
+	currency,
+	period,
+	filters,
+	filtered,
+}: ReportProps) {
+	const { data, error } = useNetWorth(budgetId, period, filters);
 	const money = useReportAmount(currency);
 	if (error) return <ReportError error={error} />;
 	if (!data) return <ReportLoading />;
@@ -36,7 +42,11 @@ export function NetWorth({ budgetId, currency, period }: ReportProps) {
 	)
 		return (
 			<ReportBody range={data}>
-				<ReportEmpty>No account balances in this date range.</ReportEmpty>
+				<ReportEmpty>
+					{filtered
+						? "No account balances match the filters in this date range."
+						: "No account balances in this date range."}
+				</ReportEmpty>
 			</ReportBody>
 		);
 
