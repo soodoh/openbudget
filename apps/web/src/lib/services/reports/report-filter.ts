@@ -1,9 +1,18 @@
 import { and, eq, inArray } from "drizzle-orm";
-import { categoryGroup, financialAccount, payee } from "@/db/schema";
+import {
+	budgetMember,
+	categoryGroup,
+	financialAccount,
+	payee,
+	tag,
+	transactionSplitTag,
+	transactionTag,
+} from "@/db/schema";
 import { classifyDashboardAccountFamily } from "@/lib/contracts/dashboard";
 import {
 	REPORT_FILTER_DIMENSION_FIELDS,
 	type ReportFilterDimension,
+	type ReportFilterField,
 	type ReportFilterRule,
 	type ReportFilters,
 } from "@/lib/contracts/report-filters";
@@ -14,11 +23,24 @@ import {
 } from "../ledger-line-items";
 import { ServiceError } from "../payee-service";
 
-/** Which accounts and ledger lines a report covers under its filters. */
+/** Which account balances and ledger lines a report covers under its filters. */
 export interface ReportFilter {
-	matchesAccount(accountId: string): boolean;
+	/**
+	 * A balance has no Category, Payee or Tag, so only the account filters and
+	 * the account's own Member Attribution apply.
+	 */
+	matchesAccountBalance(accountId: string): boolean;
+	/** Matches a line by its own Member Attribution, not the account's. */
 	matchesLine(
-		line: Pick<EffectiveLedgerLineItem, "accountId" | "categoryId" | "payeeId">,
+		line: Pick<
+			EffectiveLedgerLineItem,
+			| "transactionId"
+			| "splitId"
+			| "accountId"
+			| "categoryId"
+			| "payeeId"
+			| "attributedUserId"
+		>,
 	): boolean;
 }
 
@@ -32,19 +54,26 @@ export function loadReportFilter(
 	filters: ReportFilters,
 ): ReportFilter {
 	const { categoryById } = loadBudgetLedgerContext(db, budgetId);
-	const familyByAccountId = new Map(
+	const accountById = new Map(
 		db
 			.select({
 				id: financialAccount.id,
 				type: financialAccount.type,
 				onBudget: financialAccount.onBudget,
+				attributedUserId: financialAccount.attributedUserId,
 			})
 			.from(financialAccount)
 			.where(eq(financialAccount.budgetId, budgetId))
 			.all()
-			.map((row) => [row.id, classifyDashboardAccountFamily(row)]),
+			.map((row) => [
+				row.id,
+				{
+					family: classifyDashboardAccountFamily(row),
+					attributedUserId: row.attributedUserId,
+				},
+			]),
 	);
-	requireKnown(filters, "accountIds", familyByAccountId, "Account");
+	requireKnown(filters, "accountIds", accountById, "Account");
 	requireKnown(filters, "categoryIds", categoryById, "Category");
 	requireKnown(
 		filters,
@@ -58,31 +87,116 @@ export function loadReportFilter(
 		idsInBudget(db, payee, budgetId, filters, "payeeIds"),
 		"Payee",
 	);
+	requireKnown(
+		filters,
+		"tagIds",
+		idsInBudget(db, tag, budgetId, filters, "tagIds"),
+		"Tag",
+	);
+	requireKnown(
+		filters,
+		"attributedUserIds",
+		memberUserIds(db, budgetId),
+		"Member",
+	);
 
 	const account = dimensionMatcher(filters, "account");
 	const category = dimensionMatcher(filters, "category");
 	const payeeMatches = dimensionMatcher(filters, "payee");
+	const member = dimensionMatcher(filters, "member");
+	const tagsMatch = tagMatcher(db, filters);
 	const matchesAccount = (accountId: string) =>
 		account({
-			accountFamilies: familyByAccountId.get(accountId),
+			accountFamilies: accountById.get(accountId)?.family,
 			accountIds: accountId,
 		});
 	return {
-		matchesAccount,
-		matchesLine: ({ accountId, categoryId, payeeId }) =>
+		matchesAccountBalance: (accountId) =>
 			matchesAccount(accountId) &&
+			member({
+				attributedUserIds: accountById.get(accountId)?.attributedUserId,
+			}),
+		matchesLine: (line) =>
+			matchesAccount(line.accountId) &&
 			category({
 				categoryGroupIds:
-					categoryId === null
+					line.categoryId === null
 						? undefined
-						: categoryById.get(categoryId)?.groupId,
-				categoryIds: categoryId,
+						: categoryById.get(line.categoryId)?.groupId,
+				categoryIds: line.categoryId,
 			}) &&
-			payeeMatches({ payeeIds: payeeId }),
+			payeeMatches({ payeeIds: line.payeeId }) &&
+			member({ attributedUserIds: line.attributedUserId }) &&
+			tagsMatch(line),
 	};
 }
 
-type IdField = "accountIds" | "categoryGroupIds" | "categoryIds" | "payeeIds";
+/**
+ * Tests the Tag filters against a line's Tags. A split line carries its own and
+ * its parent transaction's. Any excluded Tag removes the line.
+ */
+function tagMatcher(
+	db: LedgerReadDb,
+	filters: ReportFilters,
+): (
+	line: Pick<EffectiveLedgerLineItem, "transactionId" | "splitId">,
+) => boolean {
+	const included = filters.include.tagIds;
+	const excluded = filters.exclude.tagIds;
+	const listed = listedIds(filters, "tagIds");
+	if (listed.length === 0) return () => true;
+
+	const byTransaction = tagsByRow(
+		db
+			.select({ id: transactionTag.transactionId, tagId: transactionTag.tagId })
+			.from(transactionTag)
+			.where(inArray(transactionTag.tagId, listed))
+			.all(),
+	);
+	const bySplit = tagsByRow(
+		db
+			.select({
+				id: transactionSplitTag.splitId,
+				tagId: transactionSplitTag.tagId,
+			})
+			.from(transactionSplitTag)
+			.where(inArray(transactionSplitTag.tagId, listed))
+			.all(),
+	);
+
+	return ({ transactionId, splitId }) => {
+		const has = (tagId: string) =>
+			byTransaction.get(transactionId)?.has(tagId) === true ||
+			(splitId !== null && bySplit.get(splitId)?.has(tagId) === true);
+		if (excluded.some(has)) return false;
+		if (included.length === 0) return true;
+		return filters.tagMatch === "all"
+			? included.every(has)
+			: included.some(has);
+	};
+}
+
+function tagsByRow(
+	rows: { id: string; tagId: string }[],
+): Map<string, Set<string>> {
+	const tags = new Map<string, Set<string>>();
+	for (const { id, tagId } of rows) {
+		tags.set(id, (tags.get(id) ?? new Set()).add(tagId));
+	}
+	return tags;
+}
+
+function memberUserIds(db: LedgerReadDb, budgetId: string): Set<string> {
+	const rows = db
+		.select({ userId: budgetMember.userId })
+		.from(budgetMember)
+		.where(eq(budgetMember.budgetId, budgetId))
+		.all();
+	return new Set(rows.map(({ userId }) => userId));
+}
+
+/** Every filter field that names rows by ID. */
+type IdField = Exclude<ReportFilterField, "accountFamilies">;
 
 function listedIds(filters: ReportFilters, field: IdField): string[] {
 	return [...filters.include[field], ...filters.exclude[field]].filter(
@@ -92,7 +206,7 @@ function listedIds(filters: ReportFilters, field: IdField): string[] {
 
 function idsInBudget(
 	db: LedgerReadDb,
-	table: typeof categoryGroup | typeof payee,
+	table: typeof categoryGroup | typeof payee | typeof tag,
 	budgetId: string,
 	filters: ReportFilters,
 	field: IdField,

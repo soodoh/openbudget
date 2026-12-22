@@ -1,21 +1,31 @@
 import { useMemo, useState } from "react";
 import { getCurrentMonth } from "@/components/register/register-constants";
-import type { GridGroup } from "@/lib/contracts/budget";
+import { showsAttribution } from "@/lib/budget-groups";
+import type { GridGroup, MemberAvatarDto } from "@/lib/contracts/budget";
 import {
 	DASHBOARD_ACCOUNT_FAMILIES,
 	DASHBOARD_ACCOUNT_FAMILY_LABELS,
 } from "@/lib/contracts/common";
 import { classifyDashboardAccountFamily } from "@/lib/contracts/dashboard";
-import type { AccountSummary, PayeeSummary } from "@/lib/contracts/ledger";
+import type {
+	AccountSummary,
+	PayeeSummary,
+	TagSummary,
+} from "@/lib/contracts/ledger";
 import type {
 	ReportFilterDimension,
 	ReportFilterValue,
 } from "@/lib/contracts/report-filters";
 import { useAccounts } from "@/lib/hooks/use-accounts";
 import { useBudgetGrid } from "@/lib/hooks/use-budget-grid";
+import { useBudgets } from "@/lib/hooks/use-budgets";
 import { usePayees } from "@/lib/hooks/use-payees";
+import { useTags } from "@/lib/hooks/use-tags";
 
-/** One value the filters can name, with why it is unusual (Closed or Hidden). */
+/**
+ * One value the filters can name, with why it is unusual (Closed, Hidden or
+ * Archived).
+ */
 export interface ReportFilterOption extends ReportFilterValue {
 	name: string;
 	status?: string;
@@ -96,6 +106,37 @@ function payeeOptions(payees: PayeeSummary[]): ReportFilterOptionGroup[] {
 	];
 }
 
+function tagOptions(tags: TagSummary[]): ReportFilterOptionGroup[] {
+	if (tags.length === 0) return [];
+	return [
+		{
+			options: tags.map((tag) => ({
+				field: "tagIds",
+				value: tag.id,
+				name: tag.name,
+				status: tag.isArchived ? "Archived" : undefined,
+			})),
+		},
+	];
+}
+
+function memberOptions(
+	members: readonly MemberAvatarDto[],
+): ReportFilterOptionGroup[] {
+	return [
+		{
+			options: [
+				{ field: "attributedUserIds", value: null, name: "Shared" },
+				...members.map((member) => ({
+					field: "attributedUserIds" as const,
+					value: member.userId,
+					name: member.name,
+				})),
+			],
+		},
+	];
+}
+
 /** A key that is unique across fields, for lookups and React lists. */
 export function reportFilterKey({ field, value }: ReportFilterValue): string {
 	return `${field}:${value ?? ""}`;
@@ -114,8 +155,8 @@ function namesByKey(options: ReportFilterOptions): Map<string, string> {
 }
 
 /**
- * What the filters can name in the Budget. Closed accounts and hidden Categories
- * and Payees are options too, because they have history.
+ * What the filters can name in the Budget. Closed accounts, hidden Categories and
+ * Payees, and archived Tags are options too, because they have history.
  */
 export function useReportFilterOptions(
 	budgetId: string,
@@ -125,13 +166,26 @@ export function useReportFilterOptions(
 	const accounts = useAccounts(budgetId);
 	const grid = useBudgetGrid(budgetId, month);
 	const payees = usePayees(budgetId);
+	const tags = useTags(budgetId);
+	const budgets = useBudgets();
 
 	const data = useMemo(() => {
-		if (!accounts.data || !grid.data || !payees.data) return undefined;
+		if (
+			!accounts.data ||
+			!grid.data ||
+			!payees.data ||
+			!tags.data ||
+			!budgets.data
+		)
+			return undefined;
+		const budget = budgets.data.find(({ id }) => id === budgetId);
+		const attribution = budget !== undefined && showsAttribution(budget);
 		const all: ReportFilterOptions = {
 			account: accountOptions(accounts.data),
 			category: categoryOptions(grid.data.groups),
 			payee: payeeOptions(payees.data),
+			tag: tagOptions(tags.data),
+			member: attribution ? memberOptions(budget.members ?? []) : [],
 		};
 		const offered = budgetAccountsOnly
 			? {
@@ -147,10 +201,22 @@ export function useReportFilterOptions(
 			offeredKeys: new Set(namesByKey(offered).keys()),
 			/** The names of all options, offered or not. */
 			names: namesByKey(all),
+			/** Whether the Budget shows Member Attribution at all. */
+			showsAttribution: attribution,
 		};
-	}, [accounts.data, grid.data, payees.data, budgetAccountsOnly]);
+	}, [
+		accounts.data,
+		grid.data,
+		payees.data,
+		tags.data,
+		budgets.data,
+		budgetId,
+		budgetAccountsOnly,
+	]);
 	return {
 		data,
-		isError: accounts.isError || grid.isError || payees.isError,
+		isError: [accounts, grid, payees, tags, budgets].some(
+			({ isError }) => isError,
+		),
 	};
 }

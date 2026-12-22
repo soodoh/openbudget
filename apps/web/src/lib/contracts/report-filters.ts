@@ -1,9 +1,15 @@
 import { z } from "zod";
-import { DASHBOARD_ACCOUNT_FAMILIES } from "./common";
+import { DASHBOARD_ACCOUNT_FAMILIES, type TagFilterMode } from "./common";
+
+/** How a line must match the included Tags: any one of them, or all of them. */
+export const REPORT_TAG_MATCH_MODES = [
+	"any",
+	"all",
+] as const satisfies readonly TagFilterMode[];
 
 /**
  * The values one side of the filters lists. A `null` Category is Uncategorized,
- * and a `null` Payee is No Payee.
+ * a `null` Payee is No Payee, and a `null` Member Attribution is Shared.
  */
 const reportFilterValues = z.strictObject({
 	accountFamilies: z.array(z.enum(DASHBOARD_ACCOUNT_FAMILIES)).default([]),
@@ -11,24 +17,28 @@ const reportFilterValues = z.strictObject({
 	categoryGroupIds: z.array(z.string()).default([]),
 	categoryIds: z.array(z.string().nullable()).default([]),
 	payeeIds: z.array(z.string().nullable()).default([]),
+	tagIds: z.array(z.string()).default([]),
+	attributedUserIds: z.array(z.string().nullable()).default([]),
 });
 
 /**
  * What narrows a report, for every report type; Saved Reports store this shape.
- * Within a dimension, included values are alternatives. Different dimensions
- * must all match, and an exclusion wins over an inclusion. The rules apply to
- * each effective ledger line, before refunds are netted. It checks the shape
- * only; the server checks that every ID belongs to the Budget.
+ * Within a dimension, included values are alternatives, except that `tagMatch`
+ * `all` asks for every included Tag. Different dimensions must all match, and an
+ * exclusion wins over an inclusion. The rules apply to each effective ledger
+ * line, before refunds are netted. It checks the shape only; the server checks
+ * that every ID belongs to the Budget.
  */
 export const reportFiltersInput = z.strictObject({
 	include: reportFilterValues.prefault({}),
 	exclude: reportFilterValues.prefault({}),
+	tagMatch: z.enum(REPORT_TAG_MATCH_MODES).default("any"),
 });
 export type ReportFilters = z.output<typeof reportFiltersInput>;
 /** Filters as callers may write them, leaving out empty lists. */
 export type ReportFiltersInput = z.input<typeof reportFiltersInput>;
 export type ReportFilterField = keyof ReportFilters["include"];
-export type ReportFilterRule = keyof ReportFilters;
+export type ReportFilterRule = "include" | "exclude";
 
 export const NO_REPORT_FILTERS: ReportFilters = reportFiltersInput.parse({});
 
@@ -37,13 +47,18 @@ export const REPORT_FILTER_DIMENSION_FIELDS = {
 	account: ["accountFamilies", "accountIds"],
 	category: ["categoryGroupIds", "categoryIds"],
 	payee: ["payeeIds"],
+	tag: ["tagIds"],
+	member: ["attributedUserIds"],
 } as const satisfies Record<string, readonly ReportFilterField[]>;
 export type ReportFilterDimension = keyof typeof REPORT_FILTER_DIMENSION_FIELDS;
 export const REPORT_FILTER_DIMENSIONS = Object.keys(
 	REPORT_FILTER_DIMENSION_FIELDS,
 ) as ReportFilterDimension[];
 
-/** One value a filter lists: an ID, an account family, or `null` for none. */
+/**
+ * One value a filter lists: an ID, an account family, or `null` for none
+ * (Uncategorized, No Payee or Shared).
+ */
 export interface ReportFilterValue {
 	field: ReportFilterField;
 	value: string | null;
@@ -85,7 +100,7 @@ export function withReportFilter(
 			[field]: rule === name ? [...others, value] : others,
 		};
 	};
-	return { include: side("include"), exclude: side("exclude") };
+	return { ...filters, include: side("include"), exclude: side("exclude") };
 }
 
 /** Adds the filters to a report request's parameters, when there are any. */
@@ -103,6 +118,7 @@ export function setReportFiltersParam(
 		JSON.stringify({
 			include: nonEmpty(filters.include),
 			exclude: nonEmpty(filters.exclude),
+			...(filters.tagMatch !== "any" && { tagMatch: filters.tagMatch }),
 		} satisfies ReportFiltersInput),
 	);
 }

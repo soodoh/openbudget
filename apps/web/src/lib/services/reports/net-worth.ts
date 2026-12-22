@@ -28,7 +28,7 @@ type Db = BunSQLiteDatabase<typeof schema>;
  * Holdings-mode Investment Account counts with its latest Account Balance
  * Snapshot on or before the month's end, or its live valuation before it has one;
  * every other account counts with its ledger balance. Of the filters, only those
- * on accounts apply, because a balance has no Category or Payee.
+ * on accounts and Member Attribution apply, and they read the account's own.
  */
 export function computeNetWorth(
 	db: Db,
@@ -55,14 +55,17 @@ export function computeNetWorth(
 			),
 		)
 		.all()
-		.filter(({ accountId }) => filter.matchesAccount(accountId));
+		.filter(({ accountId }) => filter.matchesAccountBalance(accountId));
 
 	// A Holdings-mode Investment Account's balance is never a ledger sum, so
 	// its ledger entries are left out. This is its live valuation, the same
 	// `workingBalance` the sidebar shows, for months without a snapshot.
 	const holdingsValued = new Map<string, number>();
 	for (const account of new AccountService(db, resolvers).list(budgetId)) {
-		if (isHoldingsValuedAccount(account) && filter.matchesAccount(account.id)) {
+		if (
+			isHoldingsValuedAccount(account) &&
+			filter.matchesAccountBalance(account.id)
+		) {
 			holdingsValued.set(account.id, account.workingBalance);
 		}
 	}
