@@ -24,6 +24,7 @@ import type {
 	PreviewTransactionRuleInput,
 	TransactionRulePreview,
 } from "@/lib/contracts/transaction-rules";
+import { makeAccount } from "../../account-fixture";
 
 export const registerBudgetId = "budget-1";
 export const registerApi = `/api/budgets/${registerBudgetId}`;
@@ -209,20 +210,12 @@ export function stubRegisterApi(
 					]);
 				if (url === `${api}/accounts`)
 					return Response.json([
-						{
+						makeAccount({
 							id: registerAccountId,
 							budgetId: registerBudgetId,
 							name: "Checking",
 							type: "checking",
-							onBudget: true,
-							closed: false,
-							notes: null,
-							sortOrder: 0,
-							workingBalance: 0,
-							clearedBalance: 0,
-							unclearedBalance: 0,
-							linkedCategoryId: null,
-						},
+						}),
 					]);
 				if (url.startsWith(`${api}/transactions?`)) {
 					const params = new URL(url, "http://localhost").searchParams;

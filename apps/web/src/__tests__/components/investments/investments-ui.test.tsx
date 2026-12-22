@@ -17,6 +17,7 @@ import type {
 	InvestmentPortfolioSummary,
 } from "@/lib/contracts/investments";
 import { AMOUNT_MASK, HideAmountsProvider } from "@/lib/hide-amounts";
+import { makeAccount } from "../../account-fixture";
 import { MARKET_DATA_URL, marketDataSettings } from "../market-data-fixtures";
 
 function buildWorkedExampleDetail(
@@ -83,23 +84,18 @@ function buildWorkedExampleDetail(
 	};
 
 	return {
-		account: {
+		account: makeAccount({
 			id: "inv-crypto",
 			budgetId: "b1",
 			name: "Crypto Vault",
 			type: "inv_crypto",
 			onBudget: false,
-			closed: false,
-			closedDate: null,
 			notes: "Hardware wallet",
-			sortOrder: 0,
 			valuationMode,
 			cashSettlementBalance,
 			workingBalance,
 			clearedBalance: workingBalance,
-			unclearedBalance: 0,
-			linkedCategoryId: null,
-		},
+		}),
 		budgetCurrency: "USD",
 		valuationMode,
 		cashSettlementBalance,

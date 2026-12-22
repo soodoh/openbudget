@@ -1710,18 +1710,19 @@ describe("validateNormalizedImport", () => {
 			});
 		});
 
-		describe("unavailableRuleFeature", () => {
-			it("rejects a rule using Link to Goal", () => {
+		describe("rule references", () => {
+			it("rejects a rule linking to a Goal, which an import can't hold", () => {
 				const data = withRule({
 					actions: {
 						classification: { type: "unchanged" },
 						addTagIds: [],
 						removeTagIds: [],
 						linkGoalId: "goal-1",
+						goalLinkKind: "contribution",
 					},
 				});
 				expect(validateNormalizedImport(data)).toEqual([
-					`${OWNER} uses Link to Goal, which isn't available yet.`,
+					`${OWNER} refers to a missing Goal (goal-1).`,
 				]);
 			});
 

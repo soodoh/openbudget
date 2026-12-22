@@ -9,6 +9,7 @@ import type {
 	ImportPreviewResponse,
 } from "@/lib/contracts/planning";
 import { guessCsvColumnMap } from "@/lib/csv-import";
+import { makeAccount } from "../../account-fixture";
 
 const {
 	previewMutate,
@@ -33,36 +34,21 @@ vi.mock("@/lib/hooks/use-imports", () => ({
 }));
 
 const accounts: AccountSummary[] = [
-	{
+	makeAccount({
 		id: "acc-checking",
-		budgetId: "budget-1",
 		name: "Checking",
 		type: "checking",
-		onBudget: true,
-		closed: false,
-		closedDate: null,
-		notes: null,
-		sortOrder: 0,
 		workingBalance: 50000,
 		clearedBalance: 50000,
-		unclearedBalance: 0,
-		linkedCategoryId: null,
-	},
-	{
+	}),
+	makeAccount({
 		id: "acc-savings",
-		budgetId: "budget-1",
 		name: "Savings",
 		type: "savings",
-		onBudget: true,
-		closed: false,
-		closedDate: null,
-		notes: null,
 		sortOrder: 1,
 		workingBalance: 100000,
 		clearedBalance: 100000,
-		unclearedBalance: 0,
-		linkedCategoryId: null,
-	},
+	}),
 ];
 
 beforeEach(() => {

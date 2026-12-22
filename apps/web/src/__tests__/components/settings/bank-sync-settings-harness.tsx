@@ -77,27 +77,6 @@ export function makeConnection(
 	};
 }
 
-export function makeAccount(
-	overrides: Partial<AccountSummary> = {},
-): AccountSummary {
-	return {
-		id: "account-1",
-		budgetId,
-		name: "Joint Checking",
-		type: "checking",
-		onBudget: true,
-		closed: false,
-		closedDate: null,
-		notes: null,
-		sortOrder: 0,
-		workingBalance: 0,
-		clearedBalance: 0,
-		unclearedBalance: 0,
-		linkedCategoryId: null,
-		...overrides,
-	};
-}
-
 export function makeLink(
 	overrides: Partial<BankAccountLinkDto> = {},
 ): BankAccountLinkDto {

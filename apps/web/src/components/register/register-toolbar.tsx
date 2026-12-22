@@ -17,10 +17,7 @@ import {
 	X,
 } from "lucide-react";
 import { useMemo, useState } from "react";
-import {
-	BulkGoalLinkMenu,
-	type LinkableGoal,
-} from "@/components/goals/goal-link-controls";
+import { BulkGoalLinkMenu } from "@/components/goals/goal-link-controls";
 import {
 	MemberAttributionFilterSelect,
 	MemberAttributionGroupButton,
@@ -65,6 +62,7 @@ import {
 	TRANSACTION_UNHIDE_ACTION_LABELS,
 	UNCATEGORIZED_TRANSACTION_LABELS,
 } from "@/lib/contracts/common";
+import type { LinkableGoal } from "@/lib/contracts/goals";
 import type {
 	AccountSummary,
 	BulkTransactionInput,

@@ -1,5 +1,7 @@
 import {
 	type BudgetMode,
+	goalModeRefusal,
+	NO_GOAL_LABEL,
 	RULE_AMOUNT_DIRECTION_LABELS,
 	RULE_MEMO_MODE_LABELS,
 	RULE_OPERATOR_LABELS,
@@ -10,9 +12,15 @@ import {
 	TRANSACTION_UNHIDE_ACTION_LABELS,
 	type TransactionRuleFilter,
 } from "@/lib/contracts/common";
+import {
+	goalLinkLabel,
+	goalLinkOf,
+	type LinkableGoal,
+} from "@/lib/contracts/goals";
 import type {
 	RuleActions,
 	RuleCondition,
+	RulePreviewSnapshot,
 	TransactionRuleDto,
 } from "@/lib/contracts/transaction-rules";
 import { formatCurrency } from "@/lib/currency";
@@ -29,6 +37,8 @@ export interface RuleNames {
 	reviewers?: ReadonlyMap<string, string>;
 	/** Whether Member Attribution controls show (shared Budget or `showAttributionOnSolo`). */
 	showAttribution?: boolean;
+	/** Every Goal, archived ones included; only a Forecast Mode Budget has any. */
+	goals?: readonly LinkableGoal[];
 	currency: string;
 	mode: BudgetMode;
 }
@@ -36,6 +46,30 @@ export interface RuleNames {
 /** Whether Member Attribution rule controls should be offered for `names`. */
 export function canShowRuleAttribution(names: RuleNames): boolean {
 	return names.showAttribution ?? names.members.size > 1;
+}
+
+/** Whether Link to Goal shows: account-backed Goals are Forecast Mode only. */
+export function canShowRuleGoalLink(names: RuleNames): boolean {
+	return goalModeRefusal(names.mode) === null;
+}
+
+/**
+ * The Goal link a preview or X-Ray snapshot has, e.g. `Spend from Goal: Japan
+ * Trip`. An Auto-Split gives all its lines the row's link, so the first linked
+ * line speaks for them. A row split before the cascade comes without its lines,
+ * so the label points to them without saying whether any has a link.
+ */
+export function snapshotGoalLinkLabel(
+	snapshot: RulePreviewSnapshot,
+	names: RuleNames,
+): string {
+	if (snapshot.isSplit && !snapshot.splitLines) {
+		return "See split lines";
+	}
+	const link = [snapshot, ...(snapshot.splitLines ?? [])]
+		.map(goalLinkOf)
+		.find((found) => found !== null);
+	return link ? goalLinkLabel(link, names.goals ?? []) : NO_GOAL_LABEL;
 }
 
 function namesOf(
@@ -147,6 +181,13 @@ export function describeRuleActions(
 			break;
 		case "unchanged":
 			break;
+	}
+	const goalLink = goalLinkOf({
+		goalId: actions.linkGoalId,
+		goalLinkKind: actions.goalLinkKind,
+	});
+	if (goalLink && canShowRuleGoalLink(names)) {
+		parts.push(`Link to Goal → ${goalLinkLabel(goalLink, names.goals ?? [])}`);
 	}
 	if (actions.addTagIds.length > 0) {
 		parts.push(`+Tag ${namesOf(actions.addTagIds, names.tags, "Unknown Tag")}`);

@@ -656,7 +656,7 @@ describe("Migration Import: Transaction Rules, Focused Views and Import Mappings
 			{
 				code: "transaction_rules_disabled",
 				message:
-					'A Transaction Rule was restored disabled in Needs Attention: "Stale" named a Payee, Category, Tag or account missing from the backup. Review and fix it in Settings > Rules.',
+					'A Transaction Rule was restored disabled in Needs Attention: "Stale" named a Payee, Category, Tag, account or Goal missing from the backup. Review and fix it in Settings > Rules.',
 			},
 		]);
 		expect(preview.counts?.transactionRules).toBe(2);
@@ -674,6 +674,55 @@ describe("Migration Import: Transaction Rules, Focused Views and Import Mappings
 			},
 		});
 		expect(JSON.stringify(restoredRules)).not.toContain(gone);
+	});
+
+	it("restores a rule that links to a Goal disabled and unlinked, since backups hold no Goals", async () => {
+		const { budgetId } = seedBudget();
+		db.insert(schema.goal)
+			.values({
+				id: "japan-trip",
+				budgetId,
+				kind: "save_up",
+				name: "Japan Trip",
+				targetAmount: 800_000,
+			})
+			.run();
+		db.insert(schema.transactionRule)
+			.values({
+				id: "ana-rule",
+				budgetId,
+				name: "ANA",
+				priority: 0,
+				conditions: [
+					{ field: "memo", enabled: true, operator: "contains", value: "ANA" },
+				],
+				actions: {
+					classification: { type: "unchanged" },
+					addTagIds: [],
+					removeTagIds: [],
+					setHidden: true,
+					linkGoalId: "japan-trip",
+					goalLinkKind: "spend_from_goal",
+				},
+			})
+			.run();
+
+		const restored = await restore(backupOf(budgetId));
+
+		expect(rules.list(restored.id)).toMatchObject([
+			{
+				name: "ANA",
+				enabled: false,
+				hasWarning: true,
+				warningMessage: "A referenced Goal wasn't in the backup.",
+			},
+		]);
+		expect(rules.list(restored.id)[0].actions).toEqual({
+			classification: { type: "unchanged" },
+			addTagIds: [],
+			removeTagIds: [],
+			setHidden: true,
+		});
 	});
 
 	it("safe-prunes semantically lossless dead references and restores rules enabled with no source IDs surviving", async () => {
@@ -1101,7 +1150,7 @@ describe("Migration Import: Transaction Rules, Focused Views and Import Mappings
 					{
 						code: "transaction_rules_disabled",
 						message:
-							'A Transaction Rule was restored disabled in Needs Attention: "Broken" named a Payee, Category, Tag or account missing from the backup. Review and fix it in Settings > Rules.',
+							'A Transaction Rule was restored disabled in Needs Attention: "Broken" named a Payee, Category, Tag, account or Goal missing from the backup. Review and fix it in Settings > Rules.',
 					},
 				]);
 				expect(preview.counts?.transactionRules).toBe(2);
@@ -1595,15 +1644,15 @@ describe("Migration Import: Transaction Rules, Focused Views and Import Mappings
 			});
 		}
 
-		it("a rule using a feature that hasn't shipped", async () => {
+		it("a rule linking to a Goal without saying how", async () => {
 			const preview = await damaged((backup) => {
 				backup.transactionRules[0].actions.linkGoalId = "goal-1";
 			});
 
 			expect(preview.canCommit).toBe(false);
-			expect(preview.errors).toEqual([
-				'Transaction Rule "Amazon" uses Link to Goal, which isn\'t available yet.',
-			]);
+			expect(preview.errors.join()).toContain(
+				"Provide linkGoalId and goalLinkKind together",
+			);
 		});
 
 		it("a rule with no conditions", async () => {

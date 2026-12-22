@@ -16,6 +16,8 @@ import {
 import { requireModeAllows } from "./budget-mode-guard";
 import { type DbExecutor, ServiceError } from "./payee-service";
 
+const ARCHIVED_GOAL_REFUSAL = "Archived Goals can't be linked to transactions";
+
 /** Goal link columns for `link`; both null when there is none. */
 export function goalLinkColumns(link: GoalLink | null) {
 	return {
@@ -108,11 +110,35 @@ export function requireGoalLinks(
 			current.goalLinkKind === link.goalLinkKind;
 		const refusal =
 			target.isArchived && !kept
-				? "Archived Goals can't be linked to transactions"
+				? ARCHIVED_GOAL_REFUSAL
 				: (goalLinkGoalRefusal(link.goalLinkKind, target.kind) ??
 					goalLinkAmountRefusal(link.goalLinkKind, amount));
 		if (refusal) throw new ServiceError(422, refusal);
 	}
+}
+
+/**
+ * Checks the link a Transaction Rule's Link to Goal action gives. 422 for a
+ * missing Goal too: the request names it inside the rule, not as its target.
+ */
+export function requireRuleGoalLink(
+	db: DbExecutor,
+	budgetId: string,
+	link: GoalLink,
+	{ allowArchivedGoal }: { allowArchivedGoal: boolean },
+): void {
+	requireGoalLinkMode(db, budgetId);
+	const target = db
+		.select({ kind: goal.kind, isArchived: goal.isArchived })
+		.from(goal)
+		.where(and(eq(goal.budgetId, budgetId), eq(goal.id, link.goalId)))
+		.get();
+	const refusal = !target
+		? "Goal not found"
+		: target.isArchived && !allowArchivedGoal
+			? ARCHIVED_GOAL_REFUSAL
+			: goalLinkGoalRefusal(link.goalLinkKind, target.kind);
+	if (refusal) throw new ServiceError(422, refusal);
 }
 
 /** `link`, or null when its Goal is archived and takes no new links. */
@@ -128,41 +154,6 @@ export function linkUnlessArchived(
 		.where(eq(goal.id, link.goalId))
 		.get();
 	return target && !target.isArchived ? link : null;
-}
-
-/**
- * After a Transaction Rule splits a linked transaction, moves its link to the
- * new lines that can hold it, so a **Spend from Goal** purchase stays one.
- */
-export function moveGoalLinkToSplitLines(
-	db: DbExecutor,
-	transactionId: string,
-): void {
-	const row = db
-		.select({
-			goalId: transaction.goalId,
-			goalLinkKind: transaction.goalLinkKind,
-		})
-		.from(transaction)
-		.where(eq(transaction.id, transactionId))
-		.get();
-	const link = row && goalLinkOf(row);
-	if (!link) return;
-	const lineIds = db
-		.select({ id: transactionSplit.id, amount: transactionSplit.amount })
-		.from(transactionSplit)
-		.where(eq(transactionSplit.transactionId, transactionId))
-		.all()
-		.filter(({ amount }) => carriedGoalLink(link, amount) !== null)
-		.map(({ id }) => id);
-	db.update(transactionSplit)
-		.set(goalLinkColumns(link))
-		.where(inArray(transactionSplit.id, lineIds))
-		.run();
-	db.update(transaction)
-		.set(goalLinkColumns(null))
-		.where(eq(transaction.id, transactionId))
-		.run();
 }
 
 /** Unlinks every transaction and split line from a Goal about to be deleted. */
