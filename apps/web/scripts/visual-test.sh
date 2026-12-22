@@ -299,6 +299,7 @@ set -e
 
 # Fails when the container archived no changed PNGs. Extraction stays with the
 # callers: inside an 'if' condition, a tar failure would look like "no changes".
+# Keep it to this one command: the SC2310 disables at its calls would hide that.
 fetch_updates() {
 	docker cp "$container_id:/tmp/visual-updates.tar" "$tmp/visual-updates.tar" 2>/dev/null
 }
@@ -311,6 +312,7 @@ if [[ "$status" -ne 0 ]]; then
 	if docker cp "$container_id:/work/apps/web/visual-results/$suite" "$results_dir" 2>/dev/null; then
 		printf 'visual-test: diff artifacts saved to apps/web/visual-results/%s/\n' "$suite" >&2
 	fi
+	# shellcheck disable=SC2310 # A single command, so its failure is the condition.
 	if [[ "$update" -eq 1 ]] && fetch_updates; then
 		if tar -C "$repo_root" -xf "$tmp/visual-updates.tar"; then
 			warning='the run failed, but these regenerated reference PNGs were copied into the workspace'
@@ -327,6 +329,7 @@ if [[ "$status" -ne 0 ]]; then
 fi
 
 if [[ "$update" -eq 1 ]]; then
+	# shellcheck disable=SC2310 # A single command, so its failure is the condition.
 	if fetch_updates; then
 		tar -C "$repo_root" -xf "$tmp/visual-updates.tar"
 		printf 'visual-test: updated reference PNGs copied into workspace.\n'
