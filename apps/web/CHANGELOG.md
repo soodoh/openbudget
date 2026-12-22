@@ -1,5 +1,13 @@
 # web
 
+## 0.45.0
+
+### Minor Changes
+
+- 2470a31: Accounts now record the day they closed. Net Worth counts a closed account up to that day and leaves it out afterwards, even if it closed with a balance left. Accounts that were already closed are dated by their last transaction or balance snapshot.
+- 6e1a3af: Spending Breakdown lists Positive Inflow Categories, those refunded more than they spent, in their own section.
+- fc443a2: Add a Spending Trends report: spending per month as stacked bars by Category Group, with each group's Categories one click away and a drill-down to the transactions behind any figure.
+
 ## 0.44.0
 
 ### Minor Changes
