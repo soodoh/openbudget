@@ -15,7 +15,9 @@ import {
 	type Month,
 	type ResolvedDashboardLandingTab,
 } from "./common";
+import type { TransactionDto } from "./ledger";
 import type { IncomeExpenseMonthRow } from "./planning";
+import type { RecurringOccurrenceDto } from "./recurring";
 
 /** Default **Dashboard** widget ordering per **Budget Mode**. */
 export const DEFAULT_DASHBOARD_WIDGET_ORDER_BY_MODE: Record<
@@ -370,11 +372,47 @@ export interface DashboardCashFlowPayload {
 	months: IncomeExpenseMonthRow[];
 }
 
+export interface DashboardUpcomingRecurringPayload {
+	/** The last day of the window ahead. */
+	through: Day;
+	/** What the listed Bills / Expenses and Transfers move out, unsigned. */
+	totalDue: Minor;
+	/** Missed and Upcoming / Due occurrences, in date order. */
+	occurrences: RecurringOccurrenceDto[];
+}
+
+export type DashboardRecentTransaction = Pick<
+	TransactionDto,
+	| "id"
+	| "date"
+	| "amount"
+	| "accountName"
+	| "payeeName"
+	| "categoryName"
+	| "reviewStatus"
+	| "entryKind"
+> & {
+	isTransfer: boolean;
+	/** How many split lines the row has; zero when it isn't split. */
+	splitCount: number;
+	/** A closed account's rows can't be edited. */
+	accountClosed: boolean;
+};
+
+export interface DashboardRecentTransactionsPayload {
+	/** The size of the Budget's Review Queue. */
+	needsReviewCount: number;
+	/** The latest visible register rows, newest first. */
+	transactions: DashboardRecentTransaction[];
+}
+
 export interface DashboardWidgetPayloads {
 	budget_snapshot?: DashboardBudgetSnapshotPayload;
 	net_worth?: DashboardNetWorthPayload;
 	cash_flow?: DashboardCashFlowPayload;
 	accounts_summary?: DashboardAccountsSummaryPayload;
+	upcoming_recurring?: DashboardUpcomingRecurringPayload;
+	recent_transactions?: DashboardRecentTransactionsPayload;
 }
 
 export interface DashboardResponse {
