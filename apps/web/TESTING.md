@@ -110,6 +110,9 @@ cd apps/web && bun run test:run <file> --silent=false
     `visual/fixtures.ts`), and Playwright clock/theme/seeding helpers
     in `e2e/helpers/visual.ts`. Downstream specs placed under `visual/` or
     `e2e/visual/` are discovered automatically with zero config edits.
+  - Component specs stub the API with `stubVisualApi` from `visual/fixtures.ts`.
+    A request the stub returns `undefined` for fails the test with its method and
+    URL, under `--update` too. For an error state, return an error `Response`.
   - Component specs capture with `captureVisual` from `visual/capture.ts`, never
     `toMatchScreenshot` directly. It parks the pointer in a corner
     (`userEvent.unhover` hovers the body's centre instead), blurs focus
@@ -155,7 +158,9 @@ cd apps/web && bun run test:run <file> --silent=false
   stub file and one `REPORT_STUBS` line; a changed one edits only its stub.
 - **Account fixtures:** Component tests build `AccountSummary` values with
   `makeAccount` from `src/__tests__/account-fixture.ts`, passing only the fields
-  the test cares about.
+  the test cares about. Tests and visual specs build `RecurringOccurrenceDto`
+  values the same way, with `makeRecurringOccurrence` from
+  `src/__tests__/recurring-fixture.ts`.
 
 Vitest failure screenshots and other generated artifacts are written under
 `.vitest/` and are ignored by Git.

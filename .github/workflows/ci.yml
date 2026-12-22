@@ -99,6 +99,18 @@ jobs:
       - name: Check Drizzle migrations
         run: bunx turbo run db:check --filter=web
 
+      # Replaces the runner image's ShellCheck, so check:shell matches the repo's pin.
+      - name: Install pinned ShellCheck
+        run: |
+          read -r version sha256 < scripts/shellcheck.pin
+          archive="$RUNNER_TEMP/shellcheck.tar.xz"
+          curl -fsSL --retry 3 -o "$archive" \
+            "https://github.com/koalaman/shellcheck/releases/download/v$version/shellcheck-v$version.linux.x86_64.tar.xz"
+          echo "$sha256  $archive" | sha256sum --check --strict
+          tar -xJf "$archive" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/shellcheck-v$version" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/shellcheck-v$version/shellcheck" --version
+
       - name: Test workflow scripts
         run: bun run test:workflow
 

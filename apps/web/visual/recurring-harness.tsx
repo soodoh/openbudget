@@ -10,6 +10,7 @@ import type {
 import { makeAccount } from "../src/__tests__/account-fixture";
 import { VISUAL_VIEWPORTS } from "../visual-browser-options.mjs";
 import { type CaptureOptions, captureVisual } from "./capture";
+import { restoreVisualStubs, stubVisualApi } from "./fixtures";
 import { RECURRING_TODAY, WORKED_MONTH } from "./fixtures/recurring";
 import {
 	renderVisual,
@@ -32,10 +33,7 @@ export function pinRecurringClock(): void {
 		vi.useFakeTimers({ toFake: ["Date"] });
 		vi.setSystemTime(new Date(`${RECURRING_TODAY}T12:00:00Z`));
 	});
-	afterEach(() => {
-		vi.useRealTimers();
-		vi.unstubAllGlobals();
-	});
+	afterEach(restoreVisualStubs);
 }
 
 export interface RecurringVisualOptions {
@@ -80,10 +78,7 @@ export async function renderRecurringVisual({
 		responses[`${base}/scheduled-transactions/${id}/history`] =
 			history[id] ?? [];
 	}
-	vi.stubGlobal("fetch", async (url: string) => {
-		if (!(url in responses)) throw new Error(`Unexpected request ${url}`);
-		return Response.json(responses[url]);
-	});
+	stubVisualApi((url) => responses[url]);
 	return renderVisual(
 		<RecurringPage
 			budgetId="budget"

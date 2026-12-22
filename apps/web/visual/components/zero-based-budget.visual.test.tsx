@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { BudgetView } from "@/components/budget/budget-view";
 import { captureVisual } from "../capture";
+import { restoreVisualStubs } from "../fixtures";
 import {
 	stubZeroBasedBudgetApi,
 	VISUAL_BUDGET_ID,
@@ -74,10 +75,7 @@ beforeEach(() => {
 	vi.setSystemTime(VISUAL_NOW);
 });
 
-afterEach(() => {
-	vi.useRealTimers();
-	vi.restoreAllMocks();
-});
+afterEach(restoreVisualStubs);
 
 describe("Zero-Based Budget grid and sticky Inspector at 1280x800", () => {
 	it.for(["light", "dark"] as const)(
