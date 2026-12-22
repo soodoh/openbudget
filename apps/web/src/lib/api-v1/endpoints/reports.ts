@@ -196,8 +196,8 @@ export const getNetWorthReport = defineBudgetEndpoint(
 		query: monthRangeQuery,
 		response: dataEnvelope(apiV1NetWorthReportSchema),
 	},
-	({ db, budget, query }) => {
-		const report = new ReportService(db).getNetWorth(
+	async ({ db, budget, query }) => {
+		const report = await new ReportService(db).getNetWorth(
 			budget.id,
 			query.start_month,
 			query.end_month,

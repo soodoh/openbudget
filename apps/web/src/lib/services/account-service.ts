@@ -41,14 +41,14 @@ import type {
 	UpdateAccountInput,
 } from "@/lib/contracts/ledger";
 import { generateId } from "@/lib/id";
-import {
-	defaultInvestmentValuationResolvers,
-	type InvestmentValuationResolvers,
-} from "@/lib/investments/resolvers";
+import type { InvestmentValuationResolvers } from "@/lib/investments/resolvers";
 import {
 	computeHoldingsMarketValueByAccount,
 	resolveInvestmentBalances,
 } from "@/lib/investments/valuation";
+import { createInvestmentValuationResolvers } from "@/lib/market-data/fx-cache";
+import type { FxRateRefresher } from "@/lib/market-data/fx-rate-service";
+import { createFxRateService } from "@/lib/market-data/fx-runtime";
 import { ruleReferenceIds } from "@/lib/transaction-rule-references";
 import { requireAttributionMember } from "./member-attribution";
 import {
@@ -216,7 +216,7 @@ function getAccountSummary(
 	db: DbExecutor,
 	budgetId: string,
 	accountId: string,
-	resolvers: InvestmentValuationResolvers = defaultInvestmentValuationResolvers,
+	resolvers: InvestmentValuationResolvers,
 ): AccountSummary {
 	const summary = accountSummaries(db, budgetId, accountId).get();
 	if (!summary) throw new ServiceError(404, "Account not found");
@@ -508,11 +508,35 @@ function requireReconcilable(account: {
 	}
 }
 
+/**
+ * Accounts and their balances. `list` and `getById` value Holdings-mode
+ * Investment Accounts from cached FX rates, so they can run inside a
+ * transaction; `loadAll` and `load` are the reads for an API response: they
+ * cache today's FX rates for the budget's foreign-currency Holdings first.
+ */
 export class AccountService {
 	constructor(
 		private readonly db: LedgerDb,
-		private readonly resolvers: InvestmentValuationResolvers = defaultInvestmentValuationResolvers,
+		private readonly resolvers: InvestmentValuationResolvers = createInvestmentValuationResolvers(
+			db,
+		),
+		private readonly fxRates: FxRateRefresher = createFxRateService(db),
 	) {}
+
+	/** `list`, after caching today's FX rates for the budget. */
+	async loadAll(
+		budgetId: string,
+		changedAfterRevision?: number,
+	): Promise<AccountSummary[]> {
+		await this.fxRates.refreshBudgetRates(budgetId);
+		return this.list(budgetId, changedAfterRevision);
+	}
+
+	/** `getById`, after caching today's FX rates for the budget. */
+	async load(budgetId: string, accountId: string): Promise<AccountSummary> {
+		await this.fxRates.refreshBudgetRates(budgetId);
+		return this.getById(budgetId, accountId);
+	}
 
 	/**
 	 * The Budget's accounts. With `changedAfterRevision`, only those whose

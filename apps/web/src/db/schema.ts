@@ -34,6 +34,7 @@ import {
 	FORECAST_LAYOUTS,
 	FORECAST_PLAN_ENTRY_KINDS,
 	FORECAST_PLAN_TARGET_KINDS,
+	FX_RATE_SOURCES,
 	HOLDING_PRICING_SOURCES,
 	INVESTMENT_ASSET_CLASSES,
 	INVESTMENT_VALUATION_MODES,
@@ -702,6 +703,67 @@ export const investmentHolding = sqliteTable(
 		index("investment_holding_account_id_idx").on(table.accountId),
 		index("investment_holding_symbol_idx").on(table.symbol),
 	],
+);
+
+/**
+ * Daily FX rates: one row per `(customFrankfurterBaseUrl, baseCurrency,
+ * quoteCurrency, rateDate)`, where `rate` is the exact decimal number of
+ * `quoteCurrency` major units one `baseCurrency` major unit buys and
+ * `rateDate` is the valuation date the rate was fetched for.
+ *
+ * Rows with an empty `customFrankfurterBaseUrl` came from the instance's
+ * servers and are shared by every budget that uses them. A budget pointed at
+ * its own Frankfurter server (`budget_market_data_setting`) reads and writes
+ * only rows carrying that server's URL, so it can never change the rates
+ * other budgets are valued with.
+ */
+export const fxRateCache = sqliteTable(
+	"fx_rate_cache",
+	{
+		id: text("id").primaryKey(),
+		customFrankfurterBaseUrl: text("custom_frankfurter_base_url")
+			.notNull()
+			.default(""),
+		baseCurrency: text("base_currency").notNull(),
+		quoteCurrency: text("quote_currency").notNull(),
+		rateDate: text("rate_date").notNull(),
+		rate: text("rate").notNull(),
+		/** The day the provider says `rate` is for (often an earlier working day), if it said. */
+		providerDate: text("provider_date"),
+		source: text("source", { enum: FX_RATE_SOURCES }).notNull(),
+		fetchedAt: integer("fetched_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+	},
+	(table) => [
+		uniqueIndex("fx_rate_cache_server_pair_date_idx").on(
+			table.customFrankfurterBaseUrl,
+			table.baseCurrency,
+			table.quoteCurrency,
+			table.rateDate,
+		),
+	],
+);
+
+/**
+ * A budget's Market Data settings. `frankfurterBaseUrl` points the budget at a
+ * self-hosted Frankfurter instance; null uses the instance default.
+ */
+export const budgetMarketDataSetting = sqliteTable(
+	"budget_market_data_setting",
+	{
+		budgetId: text("budget_id")
+			.primaryKey()
+			.references(() => budget.id, { onDelete: "cascade" }),
+		frankfurterBaseUrl: text("frankfurter_base_url"),
+		createdAt: integer("created_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+		updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.$onUpdate(() => new Date())
+			.notNull(),
+	},
 );
 
 export const payee = sqliteTable(

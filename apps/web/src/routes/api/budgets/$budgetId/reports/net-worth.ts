@@ -20,7 +20,7 @@ export const Route = createFileRoute(
 				const endMonth = url.searchParams.get("endMonth") ?? "";
 
 				try {
-					const report = reportService.getNetWorth(
+					const report = await reportService.getNetWorth(
 						params.budgetId,
 						startMonth,
 						endMonth,

@@ -4,6 +4,7 @@ import { DeleteBudgetSettings } from "@/components/settings/delete-budget-settin
 import { ExportSettings } from "@/components/settings/export-settings";
 import { FreshStartSettings } from "@/components/settings/fresh-start-settings";
 import { GeneralSettings } from "@/components/settings/general-settings";
+import { MarketDataSettingsLink } from "@/components/settings/market-data-settings-link";
 import { PayeesSettingsLink } from "@/components/settings/payees-settings-link";
 import { ReviewPreferencesSettings } from "@/components/settings/review-preferences-settings";
 import { RulesSettingsLink } from "@/components/settings/rules-settings-link";
@@ -46,6 +47,7 @@ export function BudgetSettings({
 			<PayeesSettingsLink budgetId={budget.id} />
 			<RulesSettingsLink budgetId={budget.id} />
 			<BankSyncSettingsLink budgetId={budget.id} />
+			<MarketDataSettingsLink budgetId={budget.id} />
 			{isOwner && <FreshStartSettings budget={budget} />}
 			<ExportSettings budgetId={budget.id} />
 			<SharingSettings

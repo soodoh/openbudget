@@ -157,6 +157,11 @@ async function renderSettings(options?: {
 					path: "settings/bank-sync",
 					component: () => <h1>Bank Sync Workspace</h1>,
 				}),
+				createRoute({
+					getParentRoute: () => budget,
+					path: "settings/market-data",
+					component: () => <h1>Market Data Workspace</h1>,
+				}),
 			]),
 		]),
 		history: createMemoryHistory({
@@ -1216,6 +1221,33 @@ it.each(["owner", "editor", "viewer"] as const)(
 			.toBeVisible();
 		expect(router.state.location.pathname).toBe(
 			"/budgets/original/settings/bank-sync",
+		);
+	},
+);
+
+it.each(["owner", "editor", "viewer"] as const)(
+	"lets %s open Market Data from Budget Settings",
+	async (role) => {
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async (url: string) => {
+				if (url === "/api/budgets")
+					return Response.json([{ ...original, role }]);
+				if (url === memberUrl) return Response.json([owner]);
+				if (url === tagsUrl) return Response.json([]);
+				if (url === dashboardPrefsUrl) return defaultDashboardPrefs();
+				throw new Error(`Unexpected request ${url}`);
+			}),
+		);
+		const { router } = await renderSettings();
+
+		await page.getByRole("link", { name: "Manage Market Data" }).click();
+
+		await expect
+			.element(page.getByRole("heading", { name: "Market Data Workspace" }))
+			.toBeVisible();
+		expect(router.state.location.pathname).toBe(
+			"/budgets/original/settings/market-data",
 		);
 	},
 );
