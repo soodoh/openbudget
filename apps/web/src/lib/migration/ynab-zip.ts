@@ -1171,6 +1171,7 @@ export function parseYnabExportZip(
 			onBudget,
 			closed,
 			notes: null,
+			loanTerms: null,
 			sortOrder: accounts.length,
 			sourceBalance: null,
 		};

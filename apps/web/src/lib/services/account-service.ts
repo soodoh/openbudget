@@ -6,6 +6,7 @@ import {
 	financialAccount,
 	investmentHolding,
 	investmentTransaction,
+	loanAccountProfile,
 	scheduledTransaction,
 	scheduledTransactionSplit,
 	transaction,
@@ -25,6 +26,7 @@ import {
 	INVESTMENT_VALUATION_MODES,
 	type InvestmentValuationMode,
 	isInvestmentAccountType,
+	isLoanAccountType,
 	isOffBudgetOnlyAccountType,
 	isTrackingAccountType,
 	isValidDay,
@@ -41,6 +43,13 @@ import type {
 	ReconcileResult,
 	UpdateAccountInput,
 } from "@/lib/contracts/ledger";
+import {
+	DEFAULT_LOAN_TERMS,
+	type LoanTerms,
+	type LoanTermsPatch,
+	loanTermsPatchSchema,
+	loanTermsRefusal,
+} from "@/lib/contracts/loans";
 import { generateId } from "@/lib/id";
 import type { InvestmentValuationResolvers } from "@/lib/investments/resolvers";
 import {
@@ -52,6 +61,11 @@ import { createInvestmentValuationResolvers } from "@/lib/market-data/fx-cache";
 import type { FxRateRefresher } from "@/lib/market-data/fx-rate-service";
 import { createFxRateService } from "@/lib/market-data/fx-runtime";
 import { ruleReferenceIds } from "@/lib/transaction-rule-references";
+import {
+	loanTermsColumns,
+	readLoanTerms,
+	saveLoanTerms,
+} from "./loan-account-profile";
 import { requireAttributionMember } from "./member-attribution";
 import {
 	type DbExecutor,
@@ -72,6 +86,7 @@ const accountFields = z.object({
 	notes: z.string().nullable().optional(),
 	/** Member Attribution: a member's user ID, or null for Shared. */
 	attributedUserId: z.string().min(1).nullable().optional(),
+	loanTerms: loanTermsPatchSchema.optional(),
 });
 const createInput = accountFields.extend({
 	valuationMode: z.enum(INVESTMENT_VALUATION_MODES).optional(),
@@ -145,10 +160,15 @@ function accountSummaries(
 			clearedBalance: sql<number>`coalesce(sum(${transaction.amount}) filter (where ${transaction.cleared} = 1), 0)`,
 			unclearedBalance: sql<number>`coalesce(sum(${transaction.amount}) filter (where ${transaction.cleared} = 0), 0)`,
 			linkedCategoryId: category.id,
+			loanTerms: loanTermsColumns,
 		})
 		.from(financialAccount)
 		.leftJoin(transaction, eq(transaction.accountId, financialAccount.id))
 		.leftJoin(category, eq(category.linkedAccountId, financialAccount.id))
+		.leftJoin(
+			loanAccountProfile,
+			eq(loanAccountProfile.accountId, financialAccount.id),
+		)
 		.where(
 			and(
 				eq(financialAccount.budgetId, budgetId),
@@ -380,14 +400,36 @@ function reattributeExisting(
 }
 
 /**
+ * The terms an account of `type` has once `patch` is applied over `current`:
+ * null unless it is a **Loan Account**. 422s when it can't have them.
+ */
+function resolveLoanTerms(
+	type: AccountType,
+	patch: LoanTermsPatch | undefined,
+	current: LoanTerms | null = null,
+): LoanTerms | null {
+	const terms =
+		isLoanAccountType(type) || patch !== undefined
+			? { ...DEFAULT_LOAN_TERMS, ...current, ...patch }
+			: null;
+	const refusal = loanTermsRefusal(type, terms);
+	if (refusal) throw new ServiceError(422, refusal);
+	return terms;
+}
+
+/**
  * Inserts an account at the end of the Budget's order inside the caller's
  * open DB transaction, with its Credit Card Payment category when a Zero-Based
- * Budget gets an on-budget credit card. Returns the new account id.
+ * Budget gets an on-budget credit card, and its profile when it is a **Loan
+ * Account**. Returns the new account id.
  */
 export function insertAccount(
 	tx: DbExecutor,
 	budgetId: string,
-	values: {
+	{
+		loanTerms,
+		...values
+	}: {
 		name: string;
 		type: AccountType;
 		onBudget: boolean;
@@ -395,9 +437,11 @@ export function insertAccount(
 		attributedUserId?: string | null;
 		valuationMode?: InvestmentValuationMode;
 		cashSettlementBalance?: Minor;
+		loanTerms?: LoanTermsPatch;
 	},
 ): string {
 	const budgetRow = requireBudget(tx, budgetId);
+	const terms = resolveLoanTerms(values.type, loanTerms);
 	const id = generateId();
 	const last = tx
 		.select({ order: max(financialAccount.sortOrder) })
@@ -412,6 +456,7 @@ export function insertAccount(
 			sortOrder: (last?.order ?? -1) + 1,
 		})
 		.run();
+	if (terms) saveLoanTerms(tx, id, terms);
 	if (
 		budgetRow.mode === "zero_based" &&
 		values.type === "credit_card" &&
@@ -619,6 +664,7 @@ export class AccountService {
 				...(cashSettlementBalance !== undefined
 					? { cashSettlementBalance }
 					: {}),
+				loanTerms: parsed.loanTerms,
 			});
 			if (openingBalance !== 0) {
 				postSystemBalanceEntry(tx, budgetId, {
@@ -671,8 +717,15 @@ export class AccountService {
 					nextIsInvestment &&
 					!current.onBudget &&
 					!nextOnBudget;
+				const isLoanSubtypeSwitch =
+					isLoanAccountType(current.type) &&
+					isLoanAccountType(nextType) &&
+					!current.onBudget &&
+					!nextOnBudget;
 				const isSameOffBudgetFamilySwitch =
-					isTrackingSubtypeSwitch || isInvestmentSubtypeSwitch;
+					isTrackingSubtypeSwitch ||
+					isInvestmentSubtypeSwitch ||
+					isLoanSubtypeSwitch;
 				const leavingInvestment =
 					isInvestmentAccountType(current.type) && !nextIsInvestment;
 				if (classificationChanged && !isSameOffBudgetFamilySwitch) {
@@ -720,7 +773,13 @@ export class AccountService {
 				if (investmentSettingsRefusal) {
 					throw new ServiceError(422, investmentSettingsRefusal);
 				}
-				const { applyAttributionToExisting, ...accountInput } = input;
+				const { applyAttributionToExisting, loanTerms, ...accountInput } =
+					input;
+				const nextLoanTerms = resolveLoanTerms(
+					nextType,
+					loanTerms,
+					readLoanTerms(tx, accountId),
+				);
 				requireAttributionMember(tx, budgetId, input.attributedUserId);
 				if (
 					applyAttributionToExisting &&
@@ -755,6 +814,9 @@ export class AccountService {
 					.set(updateValues)
 					.where(eq(financialAccount.id, accountId))
 					.run();
+				if (loanTerms !== undefined || nextType !== current.type) {
+					saveLoanTerms(tx, accountId, nextLoanTerms);
+				}
 				// A closed account no longer syncs, so its Pending Transactions go.
 				if (input.closed && !current.closed) {
 					discardPendingTransactions(tx, { accountId });

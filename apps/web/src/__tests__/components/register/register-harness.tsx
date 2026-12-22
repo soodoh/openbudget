@@ -26,6 +26,7 @@ import type {
 	PreviewTransactionRuleInput,
 	TransactionRulePreview,
 } from "@/lib/contracts/transaction-rules";
+import { HideAmountsProvider } from "@/lib/hide-amounts";
 import { makeAccount } from "../../account-fixture";
 
 export const registerBudgetId = "budget-1";
@@ -423,6 +424,8 @@ export interface RenderRegisterOptions {
 	 * that navigate away (such as "Open in Studio…").
 	 */
 	routes?: Record<string, () => React.ReactNode>;
+	/** Renders with Hide Amounts on. Ignored with `routes`. */
+	hideAmounts?: boolean;
 }
 
 /**
@@ -477,6 +480,7 @@ export function renderRegister(
 			defaultOptions: { queries: { retry: false } },
 		}),
 		routes,
+		hideAmounts = false,
 	}: RenderRegisterOptions = {},
 ) {
 	if (!routes) {
@@ -485,7 +489,9 @@ export function renderRegister(
 			router: null,
 			renderResult: render(
 				<QueryClientProvider client={queryClient}>
-					<TransactionRegister {...props} />
+					<HideAmountsProvider hideAmounts={hideAmounts}>
+						<TransactionRegister {...props} />
+					</HideAmountsProvider>
 				</QueryClientProvider>,
 			),
 		};

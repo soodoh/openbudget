@@ -13,6 +13,7 @@ import type {
 } from "@/lib/contracts/ledger";
 import type { ScheduledTransactionDto } from "@/lib/contracts/planning";
 import { queryKeys } from "@/lib/contracts/query-keys";
+import { AMOUNT_MASK } from "@/lib/hide-amounts";
 import { makeAccount } from "../../account-fixture";
 import { renderRegister } from "./register-harness";
 
@@ -2152,6 +2153,87 @@ describe("TransactionRegister reconciled row protection, currency gating, pagina
 			.element(page.getByRole("button", { name: "Import CSV" }))
 			.not.toBeInTheDocument();
 	});
+
+	it.each([
+		{
+			role: "viewer",
+			hideAmounts: false,
+			minimum: "$400.00",
+			escrow: "$50.00",
+		},
+		{
+			role: "editor",
+			hideAmounts: true,
+			minimum: AMOUNT_MASK,
+			escrow: AMOUNT_MASK,
+		},
+	])(
+		"shows a Loan Account's terms in its header to a $role (Hide Amounts: $hideAmounts)",
+		async ({ role, hideAmounts, minimum, escrow }) => {
+			useAccountsMock.mockReturnValue({
+				data: [
+					makeAccount({
+						id: "acc-loan",
+						name: "Home",
+						type: "loan_mortgage",
+						onBudget: false,
+						workingBalance: -28_450_000,
+						clearedBalance: -28_450_000,
+						loanTerms: {
+							aprBasisPoints: 625,
+							minimumPayment: 40_000,
+							monthlyEscrowFees: 5_000,
+							paymentDueDay: 17,
+						},
+					}),
+				],
+				isLoading: false,
+			});
+			useBudgetsMock.mockReturnValue({
+				data: [
+					{
+						id: "budget-1",
+						name: "Household",
+						currency: "USD",
+						mode: "forecast",
+						timezone: "UTC",
+						role,
+					},
+				],
+			});
+			ledgerRequestMock.mockResolvedValue({
+				transactions: [],
+				nextCursor: null,
+				hiddenCount: 0,
+			} satisfies TransactionListResponse);
+
+			const { renderResult } = renderRegister(
+				{ budgetId: "budget-1", accountId: "acc-loan" },
+				{ hideAmounts },
+			);
+			await renderResult;
+
+			const header = page.getByTestId("register-header");
+			await expect
+				.element(header.getByTestId("account-subtype-badge"))
+				.toHaveTextContent("Mortgage");
+			await expect
+				.element(header.getByText("Loan", { exact: true }))
+				.toBeVisible();
+			await expect
+				.element(header.getByTestId("working-balance"))
+				.toHaveTextContent(hideAmounts ? AMOUNT_MASK : "-$284,500.00");
+			const terms = header.getByTestId("loan-terms");
+			await expect
+				.element(terms)
+				.toMatchTextContent(
+					`APR6.25%Minimum Monthly Payment${minimum}Monthly Escrow and Fees${escrow}Payment Due Day17`,
+				);
+			const edit = header.getByRole("button", { name: "Edit Account" });
+			if (role === "viewer") await expect.element(edit).not.toBeInTheDocument();
+			else await expect.element(edit).toBeVisible();
+		},
+	);
 
 	it("switches between Transactions and Balance History tabs on Tracking Accounts for Editor and hides tabs on Budget Accounts", async () => {
 		const trackingAccount: AccountSummary = makeAccount({

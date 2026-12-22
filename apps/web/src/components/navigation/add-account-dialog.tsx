@@ -1,6 +1,11 @@
 import { Plus } from "lucide-react";
 import { useState } from "react";
 import { AccountNotesField } from "@/components/register/account-notes-field";
+import {
+	LoanTermsFields,
+	parseLoanTermsDraft,
+	toLoanTermsDraft,
+} from "@/components/register/loan-terms-fields";
 import { Button } from "@/components/ui/button";
 import {
 	Dialog,
@@ -32,10 +37,13 @@ import {
 	INVESTMENT_VALUATION_MODES,
 	type InvestmentValuationMode,
 	isInvestmentAccountType,
+	isLoanAccountType,
 	isOffBudgetOnlyAccountType,
 	isValidDay,
+	LOAN_ACCOUNT_TYPES,
 	TRACKING_ACCOUNT_TYPES,
 } from "@/lib/contracts/common";
+import { DEFAULT_LOAN_TERMS } from "@/lib/contracts/loans";
 import { useCreateAccount } from "@/lib/hooks/use-accounts";
 import { evaluateMinorExpression } from "@/lib/math-expression";
 
@@ -111,18 +119,36 @@ function AddAccountForm({
 		const today = new Date();
 		return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
 	});
+	const [termsDraft, setTermsDraft] = useState(() =>
+		toLoanTermsDraft(DEFAULT_LOAN_TERMS, currency),
+	);
 	const [validationError, setValidationError] = useState<string>();
 	const isInvestment = isInvestmentAccountType(type);
+	const isLoan = isLoanAccountType(type);
 	const isOffBudgetOnly = isOffBudgetOnlyAccountType(type);
 
 	function submit(event: React.SubmitEvent<HTMLFormElement>) {
 		event.preventDefault();
-		const openingBalance = evaluateMinorExpression(balance, currency);
+		const enteredBalance = evaluateMinorExpression(balance, currency);
 		if (!name.trim() || !isValidDay(date)) return;
-		if (openingBalance === null) {
+		if (isLoan && (enteredBalance === null || enteredBalance < 0)) {
+			setValidationError(
+				"Enter what you owe as a positive amount, such as 18500.00.",
+			);
+			return;
+		}
+		if (enteredBalance === null) {
 			setValidationError(
 				"Enter a valid opening balance, such as -25.50 or 100 + 25.",
 			);
+			return;
+		}
+		// What a loan owes is a negative balance.
+		const openingBalance =
+			isLoan && enteredBalance > 0 ? -enteredBalance : enteredBalance;
+		const loanTerms = isLoan ? parseLoanTermsDraft(termsDraft, currency) : null;
+		if (typeof loanTerms === "string") {
+			setValidationError(loanTerms);
 			return;
 		}
 		let cashSettlementBalance: number | undefined;
@@ -144,6 +170,7 @@ function AddAccountForm({
 				type,
 				onBudget: isOffBudgetOnly ? false : onBudget,
 				...(isInvestment ? { valuationMode, cashSettlementBalance } : {}),
+				...(loanTerms ? { loanTerms } : {}),
 				...(trimmedNotes ? { notes: trimmedNotes } : {}),
 				openingBalance,
 				openingDate: date,
@@ -186,6 +213,15 @@ function AddAccountForm({
 						<SelectGroup>
 							<SelectLabel>Investment Accounts</SelectLabel>
 							{INVESTMENT_ACCOUNT_TYPES.map((value) => (
+								<SelectItem key={value} value={value}>
+									{ACCOUNT_TYPE_LABELS[value]}
+								</SelectItem>
+							))}
+						</SelectGroup>
+						<SelectSeparator />
+						<SelectGroup>
+							<SelectLabel>Loan Accounts</SelectLabel>
+							{LOAN_ACCOUNT_TYPES.map((value) => (
 								<SelectItem key={value} value={value}>
 									{ACCOUNT_TYPE_LABELS[value]}
 								</SelectItem>
@@ -254,7 +290,7 @@ function AddAccountForm({
 			)}
 			<div className="space-y-2">
 				<Label htmlFor="new-account-balance">
-					Opening Balance ({currency})
+					{isLoan ? "Amount Owed" : "Opening Balance"} ({currency})
 				</Label>
 				<Input
 					id="new-account-balance"
@@ -277,6 +313,17 @@ function AddAccountForm({
 					required
 				/>
 			</div>
+			{isLoan && (
+				<LoanTermsFields
+					idPrefix="new-account"
+					draft={termsDraft}
+					currency={currency}
+					onChange={(patch) => {
+						setTermsDraft((current) => ({ ...current, ...patch }));
+						setValidationError(undefined);
+					}}
+				/>
+			)}
 			<AccountNotesField
 				id="new-account-notes"
 				value={notes}

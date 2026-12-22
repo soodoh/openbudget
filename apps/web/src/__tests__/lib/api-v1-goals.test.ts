@@ -230,6 +230,51 @@ describe("/api/v1 Goals", () => {
 		expect(revisionOf(budgetId)).toBe(before);
 	});
 
+	it("serves a Loan Account's own terms over the link's, without counting a term edit as a Goal change", async () => {
+		const budgetId = createBudget();
+		const accounts = new AccountService(db);
+		const loan = accounts.create(budgetId, {
+			name: "Mortgage",
+			type: "loan_mortgage",
+			openingBalance: -900_000,
+			loanTerms: {
+				aprBasisPoints: 600,
+				minimumPayment: 40_000,
+				monthlyEscrowFees: 5_000,
+			},
+		}).id;
+		const path = `/budgets/${budgetId}/goals`;
+
+		const created = await call("POST", path, {
+			kind: "pay_down",
+			name: "House",
+			liabilities: [
+				{ account_id: loan, apr_basis_points: 500, minimum_payment: 30_000 },
+			],
+		});
+
+		expect(created.status).toBe(201);
+		expect(created.body.data).toMatchObject({
+			monthly_planned: 40_000,
+			liabilities: [
+				{
+					account_type: "loan_mortgage",
+					has_loan_profile: true,
+					apr_basis_points: 600,
+					minimum_payment: 40_000,
+					monthly_escrow_fees: 5_000,
+				},
+			],
+		});
+
+		const cursor = revisionOf(budgetId);
+		accounts.update(budgetId, loan, { loanTerms: { aprBasisPoints: 650 } });
+		const delta = await call("GET", `${path}?since_revision=${cursor}`);
+		expect(delta.body.data).toEqual([]);
+		const full = await call("GET", path);
+		expect(full.body.data[0].liabilities[0].apr_basis_points).toBe(650);
+	});
+
 	it("answers 422 on a Zero-Based Budget and leaves its revision unchanged", async () => {
 		const budgetId = createBudget("zero_based");
 		const accountId = creditCard(budgetId);

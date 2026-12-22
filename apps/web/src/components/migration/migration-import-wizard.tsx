@@ -60,6 +60,7 @@ const COUNT_LABELS: Array<[keyof MigrationPreviewCounts, string]> = [
 	["budgetAccounts", "Budget Accounts"],
 	["trackingAccounts", "Tracking Accounts"],
 	["investmentAccounts", "Investment Accounts"],
+	["loanAccounts", "Loan Accounts"],
 	["closedAccounts", "Closed accounts"],
 	["categoryGroups", "Category Groups"],
 	["categories", "Categories"],
