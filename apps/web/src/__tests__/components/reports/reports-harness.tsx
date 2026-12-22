@@ -14,7 +14,7 @@ import { AmountsWorkspace } from "@/__tests__/components/amounts-workspace";
 import { AppShell } from "@/components/app-shell";
 import { Reports } from "@/components/reports/reports";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import type { BudgetRole } from "@/lib/contracts/common";
+import type { BudgetMode, BudgetRole } from "@/lib/contracts/common";
 import type { IncomeExpenseReport } from "@/lib/contracts/planning";
 import type { ReportDrillDown } from "@/lib/contracts/report-drill-down";
 import { ThemeProvider } from "@/lib/theme";
@@ -258,15 +258,17 @@ export const requestUrl = (report: string, query: string) =>
 /**
  * Answers every report, for May 2026 or the custom dates asked for, the lists
  * the filters offer, and the drill-down with `drillDown`. The Budget is Ana's
- * alone unless told otherwise.
+ * alone, and Zero-Based, unless told otherwise.
  */
 export function stubReports({
 	role = "editor",
 	members = [ANA],
 	showAttributionOnSolo = false,
+	mode = "zero_based",
 	drillDown = () => DRILL_DOWN,
 	incomeExpense = mayIncomeExpense(25000, 12050),
 }: {
+	mode?: BudgetMode;
 	role?: BudgetRole;
 	members?: { userId: string; name: string }[];
 	showAttributionOnSolo?: boolean;
@@ -286,7 +288,7 @@ export function stubReports({
 					id: "report-budget",
 					name: "Home",
 					currency: "USD",
-					mode: "zero_based",
+					mode,
 					timezone: "America/Los_Angeles",
 					role,
 					members,

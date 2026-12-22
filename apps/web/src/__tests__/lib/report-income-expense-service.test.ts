@@ -85,7 +85,7 @@ describe("ReportService Income vs. Expense matrix", () => {
 				{ id: "salary", groupId: "pay", name: "Salary", sortOrder: 0 },
 				{ id: "dining", groupId: "food", name: "Dining", sortOrder: 1 },
 				{ id: "groceries", groupId: "food", name: "Groceries", sortOrder: 0 },
-				{ id: "rent", groupId: "home", name: "Rent" },
+				{ id: "rent", groupId: "home", name: "Rent", flexBucket: "fixed" },
 				{ id: "idle", groupId: "unused", name: "Idle" },
 			])
 			.run();
@@ -326,6 +326,8 @@ describe("ReportService Income vs. Expense matrix", () => {
 		["forecast", {}],
 		["forecast", { exclude: { categoryIds: ["groceries"] } }],
 		["forecast", { include: { payeeIds: ["cafe", "acme"] } }],
+		["forecast", { include: { flexBuckets: ["fixed"] } }],
+		["forecast", { exclude: { flexBuckets: ["fixed"] } }],
 		["zero_based", { include: { categoryIds: [null] } }],
 		["zero_based", { exclude: { payeeIds: [null] } }],
 	] as [BudgetMode, ReportFiltersInput][])(

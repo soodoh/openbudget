@@ -1,5 +1,9 @@
 import { z } from "zod";
-import { DASHBOARD_ACCOUNT_FAMILIES, type TagFilterMode } from "./common";
+import {
+	DASHBOARD_ACCOUNT_FAMILIES,
+	FLEX_BUCKETS,
+	type TagFilterMode,
+} from "./common";
 
 /** How a line must match the included Tags: any one of them, or all of them. */
 export const REPORT_TAG_MATCH_MODES = [
@@ -16,6 +20,8 @@ const reportFilterValues = z.strictObject({
 	accountIds: z.array(z.string()).default([]),
 	categoryGroupIds: z.array(z.string()).default([]),
 	categoryIds: z.array(z.string().nullable()).default([]),
+	/** Forecast Mode only. */
+	flexBuckets: z.array(z.enum(FLEX_BUCKETS)).default([]),
 	payeeIds: z.array(z.string().nullable()).default([]),
 	tagIds: z.array(z.string()).default([]),
 	attributedUserIds: z.array(z.string().nullable()).default([]),
@@ -27,7 +33,7 @@ const reportFilterValues = z.strictObject({
  * `all` asks for every included Tag. Different dimensions must all match, and an
  * exclusion wins over an inclusion. The rules apply to each effective ledger
  * line, before refunds are netted. It checks the shape only; the server checks
- * that every ID belongs to the Budget.
+ * that every ID belongs to the Budget, and that its mode has Flex Buckets.
  */
 export const reportFiltersInput = z.strictObject({
 	include: reportFilterValues.prefault({}),
@@ -46,6 +52,7 @@ export const NO_REPORT_FILTERS: ReportFilters = reportFiltersInput.parse({});
 export const REPORT_FILTER_DIMENSION_FIELDS = {
 	account: ["accountFamilies", "accountIds"],
 	category: ["categoryGroupIds", "categoryIds"],
+	flexBucket: ["flexBuckets"],
 	payee: ["payeeIds"],
 	tag: ["tagIds"],
 	member: ["attributedUserIds"],
