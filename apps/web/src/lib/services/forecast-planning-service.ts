@@ -53,8 +53,8 @@ import {
 import { loadRolloverSettings } from "./forecast-rollover-settings";
 import { loadRolloverAdjustments } from "./forecast-rollover-store";
 import { loadForecastStructure } from "./forecast-structure";
-import { sumActiveGoalMonthlyPlanned } from "./goal-service";
 import type { LedgerQueryDb } from "./ledger-line-items";
+import { sumActiveGoalMonthlyPlanned } from "./pay-down-goals";
 import { type DbExecutor, ServiceError } from "./payee-service";
 import {
 	loadScheduledCategoryLines,
