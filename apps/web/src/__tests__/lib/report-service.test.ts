@@ -1359,7 +1359,7 @@ describe("ReportService", () => {
 				monthsReportPeriod("2026-01", "2026-03"),
 			);
 
-			expect(report.points).toEqual([
+			expect(report.points).toMatchObject([
 				// Jan: Tracking 500k + Checking 100k = 600k assets; CC -20k = 20k liabilities; NW = 580k
 				{
 					month: "2026-01",
@@ -1533,7 +1533,7 @@ describe("ReportService", () => {
 				budgetId,
 				monthsReportPeriod("2026-03", "2026-03"),
 			);
-			expect(netWorth.points).toEqual([
+			expect(netWorth.points).toMatchObject([
 				{ month: "2026-03", assets: 135000, liabilities: 0, netWorth: 135000 },
 			]);
 		});
@@ -1686,7 +1686,7 @@ describe("ReportService", () => {
 						monthsReportPeriod("2026-03", "2026-03"),
 					)
 				).points,
-			).toEqual([
+			).toMatchObject([
 				{ month: "2026-03", assets: 335000, liabilities: 0, netWorth: 335000 },
 			]);
 		});

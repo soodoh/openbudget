@@ -90,7 +90,7 @@ describe("loadOnBudgetVisibleNormalLineItems", () => {
 				createdAt: expect.any(Date),
 				categoryId: null,
 				amount: -3000,
-				isCrossBoundaryTransfer: false,
+				isTransfer: false,
 			},
 		]);
 	});

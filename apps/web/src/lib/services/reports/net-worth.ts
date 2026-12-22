@@ -1,19 +1,18 @@
-import { and, asc, eq, inArray, lte } from "drizzle-orm";
+import { and, asc, inArray, lte } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import type * as schema from "@/db/schema";
+import { accountBalanceSnapshot, transaction } from "@/db/schema";
 import {
-	accountBalanceSnapshot,
-	financialAccount,
-	transaction,
-} from "@/db/schema";
-import {
+	DASHBOARD_ACCOUNT_FAMILIES,
 	type Day,
 	lastDayOfMonth,
-	type Month,
+	type Minor,
 	monthFromDay,
 	monthRange,
 } from "@/lib/contracts/common";
+import { classifyDashboardAccountFamily } from "@/lib/contracts/dashboard";
 import { isHoldingsValuedAccount } from "@/lib/contracts/investments";
+import type { AccountSummary } from "@/lib/contracts/ledger";
 import type { NetWorthPoint, NetWorthReport } from "@/lib/contracts/planning";
 import type { ReportDateRange } from "@/lib/contracts/report-period";
 import type { InvestmentValuationResolvers } from "@/lib/investments/resolvers";
@@ -23,12 +22,12 @@ import type { ReportFilter } from "./report-filter";
 type Db = BunSQLiteDatabase<typeof schema>;
 
 /**
- * Month-end net worth over an already-resolved range, valued with the FX rates
- * cached now. The last month's point is the balance on the range's last day. A
- * Holdings-mode Investment Account counts with its latest Account Balance
- * Snapshot on or before the month's end, or its live valuation before it has one;
- * every other account counts with its ledger balance. Of the filters, only those
- * on accounts and Member Attribution apply, and they read the account's own.
+ * Net worth at each month-end inside an already-resolved range, valued with the
+ * FX rates cached now. With `today`, only months that ended before it count, and
+ * a range that includes it ends with a Today point: the live balances the
+ * sidebar shows. With `today` null, every month-end in the range counts. Of the
+ * filters, only those on accounts and Member Attribution apply, and they read
+ * the account's own.
  */
 export function computeNetWorth(
 	db: Db,
@@ -36,115 +35,82 @@ export function computeNetWorth(
 	budgetId: string,
 	{ startDate, endDate }: ReportDateRange,
 	filter: ReportFilter,
+	today: Day | null,
 ): NetWorthReport {
-	const startMonth = monthFromDay(startDate);
-	const months = monthRange(startMonth, monthFromDay(endDate));
+	const accounts = new AccountService(db, resolvers)
+		.list(budgetId)
+		.filter(({ id }) => filter.matchesAccountBalance(id));
+	const monthEnds = monthRange(monthFromDay(startDate), monthFromDay(endDate))
+		.map(lastDayOfMonth)
+		.filter((day) => day <= endDate && (today === null || day < today));
 
-	const txRows = db
+	const points = monthEndBalances(db, accounts, monthEnds).map(
+		(balances, index) => ({
+			month: monthFromDay(monthEnds[index]),
+			isToday: false,
+			...totalBalances(accounts, balances),
+		}),
+	);
+	if (today !== null && startDate <= today && today <= endDate) {
+		const live = new Map(
+			accounts.map(({ id, workingBalance }) => [id, workingBalance]),
+		);
+		points.push({
+			month: monthFromDay(today),
+			isToday: true,
+			...totalBalances(accounts, live),
+		});
+	}
+	return { startDate, endDate, points };
+}
+
+/**
+ * Each account's balance on each of `days`, which are in order. An account's
+ * latest Account Balance Snapshot on or before the day wins, plus the ledger
+ * entries dated after it. An `opening` or `adjustment` entry after the snapshot
+ * already sets the ledger to a known balance, so from then on, and before any
+ * snapshot, the balance is the ledger's. An Investment Account valued from
+ * Holdings never counts its ledger entries, and holds its live valuation until
+ * its first snapshot.
+ */
+function monthEndBalances(
+	db: Db,
+	accounts: AccountSummary[],
+	days: Day[],
+): Map<string, Minor>[] {
+	const lastDay = days.at(-1);
+	if (lastDay === undefined) return [];
+
+	const ledger = new Map<string, Minor>();
+	/** Balances carried from a snapshot; other accounts use `ledger`. */
+	const carried = new Map<string, Minor>();
+	const ledgerValued: string[] = [];
+	for (const account of accounts) {
+		if (isHoldingsValuedAccount(account)) {
+			carried.set(account.id, account.workingBalance);
+		} else {
+			ledger.set(account.id, 0);
+			ledgerValued.push(account.id);
+		}
+	}
+
+	const entries = db
 		.select({
 			accountId: transaction.accountId,
 			date: transaction.date,
 			amount: transaction.amount,
+			entryKind: transaction.entryKind,
 		})
 		.from(transaction)
-		.innerJoin(financialAccount, eq(transaction.accountId, financialAccount.id))
 		.where(
 			and(
-				eq(financialAccount.budgetId, budgetId),
-				lte(transaction.date, endDate),
+				inArray(transaction.accountId, ledgerValued),
+				lte(transaction.date, lastDay),
 			),
 		)
-		.all()
-		.filter(({ accountId }) => filter.matchesAccountBalance(accountId));
-
-	// A Holdings-mode Investment Account's balance is never a ledger sum, so
-	// its ledger entries are left out. This is its live valuation, the same
-	// `workingBalance` the sidebar shows, for months without a snapshot.
-	const holdingsValued = new Map<string, number>();
-	for (const account of new AccountService(db, resolvers).list(budgetId)) {
-		if (
-			isHoldingsValuedAccount(account) &&
-			filter.matchesAccountBalance(account.id)
-		) {
-			holdingsValued.set(account.id, account.workingBalance);
-		}
-	}
-
-	const snapshots = loadSnapshots(db, [...holdingsValued.keys()], endDate);
-
-	const runningBalance = new Map<string, number>(holdingsValued);
-	const monthlyDeltas = new Map<Month, Map<string, number>>();
-	for (const m of months) {
-		monthlyDeltas.set(m, new Map());
-	}
-
-	for (const tx of txRows) {
-		if (holdingsValued.has(tx.accountId)) continue;
-		const txMonth = monthFromDay(tx.date);
-		if (txMonth < startMonth) {
-			runningBalance.set(
-				tx.accountId,
-				(runningBalance.get(tx.accountId) ?? 0) + tx.amount,
-			);
-		} else {
-			const deltaMap = monthlyDeltas.get(txMonth);
-			if (deltaMap) {
-				deltaMap.set(
-					tx.accountId,
-					(deltaMap.get(tx.accountId) ?? 0) + tx.amount,
-				);
-			}
-		}
-	}
-
-	let nextSnapshot = 0;
-	const points: NetWorthPoint[] = months.map((month) => {
-		const deltaMap = monthlyDeltas.get(month);
-		if (deltaMap) {
-			for (const [accountId, delta] of deltaMap.entries()) {
-				runningBalance.set(
-					accountId,
-					(runningBalance.get(accountId) ?? 0) + delta,
-				);
-			}
-		}
-
-		const monthEnd = lastDayOfMonth(month);
-		while (snapshots[nextSnapshot]?.date <= monthEnd) {
-			const { accountId, balance } = snapshots[nextSnapshot];
-			runningBalance.set(accountId, balance);
-			nextSnapshot += 1;
-		}
-
-		let assets = 0;
-		let liabilities = 0;
-		for (const balance of runningBalance.values()) {
-			if (balance > 0) {
-				assets += balance;
-			} else if (balance < 0) {
-				liabilities += -balance;
-			}
-		}
-
-		return {
-			month,
-			assets,
-			liabilities,
-			netWorth: assets - liabilities,
-		};
-	});
-
-	return {
-		startDate,
-		endDate,
-		points,
-	};
-}
-
-/** The accounts' snapshots through `endDay`, oldest first. */
-function loadSnapshots(db: Db, accountIds: string[], endDay: Day) {
-	if (accountIds.length === 0) return [];
-	return db
+		.orderBy(asc(transaction.date))
+		.all();
+	const snapshots = db
 		.select({
 			accountId: accountBalanceSnapshot.accountId,
 			date: accountBalanceSnapshot.date,
@@ -153,10 +119,66 @@ function loadSnapshots(db: Db, accountIds: string[], endDay: Day) {
 		.from(accountBalanceSnapshot)
 		.where(
 			and(
-				inArray(accountBalanceSnapshot.accountId, accountIds),
-				lte(accountBalanceSnapshot.date, endDay),
+				inArray(
+					accountBalanceSnapshot.accountId,
+					accounts.map(({ id }) => id),
+				),
+				lte(accountBalanceSnapshot.date, lastDay),
 			),
 		)
 		.orderBy(asc(accountBalanceSnapshot.date))
 		.all();
+	// The sort is stable, so a day's snapshot comes after, and replaces, that
+	// day's entries.
+	const events = [...entries, ...snapshots].sort((a, b) =>
+		a.date < b.date ? -1 : a.date > b.date ? 1 : 0,
+	);
+
+	let next = 0;
+	return days.map((day) => {
+		for (; next < events.length && events[next].date <= day; next += 1) {
+			const event = events[next];
+			const { accountId } = event;
+			if ("balance" in event) {
+				carried.set(accountId, event.balance);
+				continue;
+			}
+			ledger.set(accountId, (ledger.get(accountId) ?? 0) + event.amount);
+			const balance = carried.get(accountId);
+			if (balance === undefined) continue;
+			if (event.entryKind === "normal") {
+				carried.set(accountId, balance + event.amount);
+			} else {
+				carried.delete(accountId);
+			}
+		}
+		return new Map([...ledger, ...carried]);
+	});
+}
+
+/** Totals by account family, for the families that have any of `accounts`. */
+function totalBalances(
+	accounts: AccountSummary[],
+	balances: Map<string, Minor>,
+): Omit<NetWorthPoint, "month" | "isToday"> {
+	const families = DASHBOARD_ACCOUNT_FAMILIES.flatMap((family) => {
+		const members = accounts.filter(
+			(account) => classifyDashboardAccountFamily(account) === family,
+		);
+		if (members.length === 0) return [];
+		let assets = 0;
+		let liabilities = 0;
+		for (const { id } of members) {
+			const balance = balances.get(id) ?? 0;
+			if (balance > 0) assets += balance;
+			else liabilities -= balance;
+		}
+		return [{ family, assets, liabilities }];
+	});
+	const assets = families.reduce((sum, family) => sum + family.assets, 0);
+	const liabilities = families.reduce(
+		(sum, family) => sum + family.liabilities,
+		0,
+	);
+	return { assets, liabilities, netWorth: assets - liabilities, families };
 }
