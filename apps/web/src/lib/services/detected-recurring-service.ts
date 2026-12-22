@@ -23,7 +23,10 @@ import {
 	requireWriteRole,
 	ServiceError,
 } from "./payee-service";
-import { RecurringDetectionService } from "./recurring-detection-service";
+import {
+	RecurringDetectionService,
+	scheduleFitsCadence,
+} from "./recurring-detection-service";
 import {
 	dayOfMonth,
 	ScheduledTransactionService,
@@ -118,7 +121,8 @@ export class DetectedRecurringService {
 			(tx) => {
 				const { timezone } = requireBudget(tx, budgetId);
 				const candidate = findCandidate(tx, budgetId, patternKey, now);
-				if (frequency !== candidate.frequency) {
+				const schedule = { frequency, intervalDays: null };
+				if (!scheduleFitsCadence(schedule, candidate.frequency)) {
 					insertDismissal(tx, budgetId, candidate, actorUserId);
 				}
 				const latest = candidate.history[candidate.history.length - 1];

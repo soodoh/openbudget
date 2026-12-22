@@ -588,6 +588,117 @@ describe("RecurringDetectionService", () => {
 			},
 		);
 
+		it.each([
+			{
+				name: "bills on the 31st",
+				bills: [
+					"2025-10-31",
+					"2025-11-30",
+					"2025-12-31",
+					"2026-01-31",
+					"2026-02-28",
+					"2026-03-31",
+				],
+				oneOff: "2026-03-28",
+				today: "2026-04-01",
+			},
+			{
+				name: "bills on the 31st, once the next one arrived",
+				bills: [
+					"2025-10-31",
+					"2025-11-30",
+					"2025-12-31",
+					"2026-01-31",
+					"2026-02-28",
+					"2026-03-31",
+					"2026-04-30",
+				],
+				oneOff: "2026-03-28",
+				today: "2026-05-01",
+			},
+			{
+				name: "bills on the 30th",
+				bills: [
+					"2025-10-30",
+					"2025-11-30",
+					"2025-12-30",
+					"2026-01-30",
+					"2026-02-28",
+					"2026-03-30",
+				],
+				oneOff: "2026-03-28",
+				today: "2026-04-01",
+			},
+			{
+				name: "bills on the 31st, the first in a short month",
+				bills: [
+					"2025-02-28",
+					"2025-03-31",
+					"2025-04-30",
+					"2025-05-31",
+					"2025-06-30",
+					"2025-07-31",
+				],
+				oneOff: "2025-03-28",
+				today: "2025-08-05",
+			},
+		])(
+			"keeps the month-end bill, not a one-off row on the 28th: $name",
+			({ bills, oneOff, today }) => {
+				for (const [index, date] of bills.entries()) {
+					ledgerRow({ payeeId: "power", date, amount: -9_000 - index * 100 });
+				}
+				fee(oneOff);
+				const [candidate] = detect(new Date(`${today}T12:00:00Z`));
+				expect(candidate.history.map(({ date }) => date)).toEqual(bills);
+				expect(candidate.maxAmount).toBe(-9_000);
+			},
+		);
+
+		it.each([
+			{ billId: "a", feeId: "b" },
+			{ billId: "b", feeId: "a" },
+		])(
+			"keeps the bill whose amount fits, not a one-off row of the same date (ids $billId, $feeId)",
+			({ billId, feeId }) => {
+				seedBills(6);
+				db.update(schema.transaction)
+					.set({ id: billId })
+					.where(eq(schema.transaction.date, "2026-03-05"))
+					.run();
+				ledgerRow({
+					id: feeId,
+					payeeId: "power",
+					date: "2026-03-05",
+					amount: -2_500,
+				});
+				expect(detect()).toMatchObject([
+					{ amount: -9_500, minAmount: -9_500, maxAmount: -9_000 },
+				]);
+			},
+		);
+
+		it.each([
+			{ largerId: "a", smallerId: "b" },
+			{ largerId: "b", smallerId: "a" },
+		])(
+			"keeps the larger of two same-date rows that fit equally well (ids $largerId, $smallerId)",
+			({ largerId, smallerId }) => {
+				// The five bills before it end at -9,400: both rows are 100 away.
+				seedBills(6);
+				db.delete(schema.transaction)
+					.where(eq(schema.transaction.date, "2026-03-05"))
+					.run();
+				for (const [id, amount] of [
+					[largerId, -9_500],
+					[smallerId, -9_300],
+				] as const) {
+					ledgerRow({ id, payeeId: "power", date: "2026-03-05", amount });
+				}
+				expect(detect()).toMatchObject([{ amount: -9_500 }]);
+			},
+		);
+
 		it("stops proposing the stream once overdue, even after a later one-off row", () => {
 			seedBills(6);
 			fee("2026-04-14");

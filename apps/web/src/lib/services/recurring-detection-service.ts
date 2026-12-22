@@ -34,9 +34,11 @@ import {
 	advanceScheduledDate,
 	averageIntervalDays,
 	getTodayInTimezone,
+	keepAnchorDay,
 } from "../planning/occurrences";
 import { liveLink } from "./occurrence-state";
 import { type DbExecutor, requireBudget } from "./payee-service";
+import { dayOfMonth } from "./scheduled-transaction-service";
 
 /** A stream needs at least this many transactions to be proposed. */
 const MIN_DETECTED_TRANSACTIONS = 3;
@@ -96,22 +98,17 @@ const CADENCES: Record<
 	},
 };
 
-/** The cadence whose gaps hold a schedule's interval, if any does. */
-function scheduleCadence({
-	frequency,
-	intervalDays,
-}: {
-	frequency: ScheduleFrequency;
-	intervalDays: number | null;
-}): DetectedRecurringFrequency | null {
-	const days = averageIntervalDays(frequency, intervalDays);
-	if (days === null) return null;
-	return (
-		DETECTED_RECURRING_FREQUENCIES.find(
-			(cadence) =>
-				days >= CADENCES[cadence].minGap && days <= CADENCES[cadence].maxGap,
-		) ?? null
-	);
+/**
+ * Whether a schedule's interval falls within a stream's cadence, which it
+ * takes to cover that stream.
+ */
+export function scheduleFitsCadence(
+	schedule: { frequency: ScheduleFrequency; intervalDays: number | null },
+	cadence: DetectedRecurringFrequency,
+): boolean {
+	const days = averageIntervalDays(schedule.frequency, schedule.intervalDays);
+	const { minGap, maxGap } = CADENCES[cadence];
+	return days !== null && days >= minGap && days <= maxGap;
 }
 
 type DetectionRow = ReturnType<typeof loadDetectionRows>[number];
@@ -282,25 +279,32 @@ interface CadenceChain {
 	skipped: number;
 	/** Total days its rows fall from the dates the cadence expects. */
 	drift: number;
+	/** Total change in amount from each of its rows to the next. */
+	amountChange: number;
+	/** The day of month it is due on, kept where a short month clamps it. */
+	anchorDay: number;
 }
 
-/** The chain leaving out the fewest rows, then the one drifting least. */
+/**
+ * The chain leaving out the fewest rows, then the one drifting least, then
+ * the one whose amounts change least, then the first.
+ */
 function steadiest(chains: CadenceChain[]): CadenceChain | null {
-	return chains.reduce<CadenceChain | null>(
-		(best, chain) =>
-			best === null ||
-			chain.skipped < best.skipped ||
-			(chain.skipped === best.skipped && chain.drift < best.drift)
-				? chain
-				: best,
-		null,
-	);
+	return chains.reduce<CadenceChain | null>((best, chain) => {
+		if (best === null) return chain;
+		const difference =
+			chain.skipped - best.skipped ||
+			chain.drift - best.drift ||
+			chain.amountChange - best.amountChange;
+		return difference < 0 ? chain : best;
+	}, null);
 }
 
 /**
  * The steadiest way to read `rows` (oldest first) as one stream on
  * `frequency` that isn't overdue today, leaving out only isolated rows: never
- * two in a row. The caller decides how many it may leave out.
+ * two in a row. The caller decides how many it may leave out. Between rows
+ * that fit equally well, the later in `rows` stays.
  */
 function findCadenceChain(
 	rows: DetectionRow[],
@@ -313,20 +317,40 @@ function findCadenceChain(
 	for (const [index, row] of rows.entries()) {
 		const chains: CadenceChain[] = [];
 		if (index <= 1) {
-			chains.push({ row, previous: null, skipped: index, drift: 0 });
+			chains.push({
+				row,
+				previous: null,
+				skipped: index,
+				drift: 0,
+				amountChange: 0,
+				anchorDay: dayOfMonth(row.date),
+			});
 		}
 		for (const skipped of [0, 1]) {
 			const previous = endingAt[index - 1 - skipped];
 			if (!previous) continue;
 			const gap = dayDistance(previous.row.date, row.date);
 			if (gap < minGap || gap > maxGap) continue;
-			const expected = advanceScheduledDate(previous.row.date, frequency);
+			// A first row on a short month's last day may be a clamped one, so the
+			// second row settles the day of month.
+			const anchorDay = previous.previous
+				? previous.anchorDay
+				: keepAnchorDay(frequency, previous.row.date, dayOfMonth(row.date));
+			const expected = advanceScheduledDate(
+				previous.row.date,
+				frequency,
+				null,
+				anchorDay,
+			);
 			chains.push({
 				row,
 				previous,
 				skipped: previous.skipped + skipped,
 				drift:
 					previous.drift + (expected ? dayDistance(expected, row.date) : 0),
+				amountChange:
+					previous.amountChange + Math.abs(row.amount - previous.row.amount),
+				anchorDay: keepAnchorDay(frequency, row.date, anchorDay),
 			});
 		}
 		endingAt.push(steadiest(chains));
@@ -405,8 +429,13 @@ function findStreams(sign: number, rows: DetectionRow[], today: Day): Stream[] {
 		if (found) streams.push({ ...found, bucket: { kind: "exact", amount } });
 		else leftover.push(...list);
 	}
+	// Of two same-date rows that fit equally well the later stays: the larger,
+	// since a one-off is more often a small fee.
 	leftover.sort(
-		(a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id),
+		(a, b) =>
+			a.date.localeCompare(b.date) ||
+			Math.abs(a.amount) - Math.abs(b.amount) ||
+			a.id.localeCompare(b.id),
 	);
 	const varying = findCadence(leftover, today, varyingMaySkip);
 	if (varying) streams.push({ ...varying, bucket: { kind: "varying", sign } });
@@ -430,7 +459,7 @@ function withoutScheduled(
 	);
 	return streams.filter(({ frequency, bucket, rows }) => {
 		const scheduleAmounts = schedules
-			.filter((schedule) => scheduleCadence(schedule) === frequency)
+			.filter((schedule) => scheduleFitsCadence(schedule, frequency))
 			.map(({ amount }) => amount);
 		if (bucket.kind === "exact") {
 			return !scheduleAmounts.includes(bucket.amount);
