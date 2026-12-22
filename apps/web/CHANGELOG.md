@@ -1,5 +1,11 @@
 # web
 
+## 0.67.0
+
+### Minor Changes
+
+- 3775f76: Forecast Mode reports can be filtered by Goal, and can include Spend from Goal purchases as spending. Saved Reports keep both settings, and the drill-down marks rows linked to a Goal.
+
 ## 0.66.1
 
 ### Patch Changes
