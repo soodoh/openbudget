@@ -25,6 +25,7 @@ changed() {
 }
 range="$1...$2"
 
+# shellcheck disable=SC2310 # changed is a single command, and its failure is the condition.
 shipped=$(changed "$range" -- apps/web/src apps/web/drizzle \
 	':(exclude,glob)apps/web/**/__tests__/**' ':(exclude,glob)apps/web/**/*.test.*') ||
 	fail 'could not determine which paths changed'
@@ -33,6 +34,7 @@ if [[ -z $shipped ]]; then
 	exit 0
 fi
 
+# shellcheck disable=SC2310 # As above.
 added=$(changed --diff-filter=A "$range" -- ':(glob).changeset/*.md' ':(exclude).changeset/README.md') ||
 	fail 'could not determine which changesets were added'
 if [[ -n $added ]]; then
@@ -40,8 +42,9 @@ if [[ -n $added ]]; then
 	exit 0
 fi
 
-bump=patch
+bump='patch'
 [[ $type != feat ]] || bump=minor
+# shellcheck disable=SC2016 # The backticks in the message are literal text.
 {
 	printf 'changesets: this %s PR changes shipped web code, so add a changeset:\n' "$type"
 	printf '%s\n' "$shipped" | sed 's/^/  /'

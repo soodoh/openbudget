@@ -40,6 +40,7 @@ skill_hash() {
 				[[ $target == "$limit"/* ]] || continue
 				# Like the CLI, match .git against the path inside the limit, ignoring case.
 				[[ /${target#"$limit"/}/ != */.[Gg][Ii][Tt]/* ]] || continue
+				# shellcheck disable=SC2094 # Both ends of the pipeline only read the file.
 				if tr -d '\000' < "$path" | cmp -s - "$path"; then
 					length=$(perl -0777 -pe 's/\r\n/\n/g' "$path" | wc -c)
 					printf '%s\0%d\0' "$path" "$length"
