@@ -235,7 +235,8 @@ export function PayDownGoalFormDialog({
 						<legend className="text-sm font-medium">Liability accounts</legend>
 						{drafts.length === 0 && (
 							<p className="text-xs text-muted-foreground">
-								Add a credit card or Other Liability account to pay down first.
+								Add a credit card, Loan Account or Other Liability account to
+								pay down first.
 							</p>
 						)}
 						{drafts.map((draft) => (
@@ -327,7 +328,9 @@ function LiabilityFields({
 						<p className="text-muted-foreground sm:col-span-3">
 							From its Loan Account:{" "}
 							{(loanTerms.aprBasisPoints / 100).toFixed(2)}% APR,{" "}
-							{formatAmount(loanTerms.minimumPayment, currency)}/mo minimum.
+							{formatAmount(loanTerms.minimumPayment, currency)}/mo minimum,
+							including {formatAmount(loanTerms.monthlyEscrowFees, currency)}{" "}
+							escrow and fees.
 						</p>
 					) : (
 						<>

@@ -695,6 +695,29 @@ export const financialAccount = sqliteTable(
 	],
 );
 
+/**
+ * A **Loan Account**'s terms, 1:1 with its `loan_*` account: every one has a
+ * row and no other account does (`saveLoanTerms`).
+ */
+export const loanAccountProfile = sqliteTable("loan_account_profile", {
+	accountId: text("account_id")
+		.primaryKey()
+		.references(() => financialAccount.id, { onDelete: "cascade" }),
+	aprBasisPoints: integer("apr_basis_points").notNull().default(0),
+	/** Everything due each month, `monthlyEscrowFees` included. */
+	minimumPayment: integer("minimum_payment").notNull().default(0),
+	monthlyEscrowFees: integer("monthly_escrow_fees").notNull().default(0),
+	/** Day of the month, 1 to 31. */
+	paymentDueDay: integer("payment_due_day").notNull().default(1),
+	createdAt: integer("created_at", { mode: "timestamp_ms" })
+		.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+		.notNull(),
+	updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+		.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+		.$onUpdate(() => new Date())
+		.notNull(),
+});
+
 export const userStarredAccount = sqliteTable(
 	"user_starred_account",
 	{

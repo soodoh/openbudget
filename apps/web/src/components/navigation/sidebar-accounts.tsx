@@ -28,6 +28,7 @@ import { showsAttribution } from "@/lib/budget-groups";
 import type { BudgetSummary } from "@/lib/contracts/budget";
 import {
 	isInvestmentAccountType,
+	isLoanAccountType,
 	SHARED_ATTRIBUTION_FILTER,
 } from "@/lib/contracts/common";
 import type { AccountSummary } from "@/lib/contracts/ledger";
@@ -94,6 +95,9 @@ export function SidebarAccounts({
 		},
 	};
 	const openAccounts = visibleAccounts.filter((account) => !account.closed);
+	const loans = openAccounts.filter((account) =>
+		isLoanAccountType(account.type),
+	);
 	const groups: AccountSection[] =
 		groupByAttribution && attribution
 			? [
@@ -118,11 +122,18 @@ export function SidebarAccounts({
 							isInvestmentAccountType(account.type),
 						),
 					},
+					// Only Budgets with loans show the group, like the Dashboard's
+					// Loans family.
+					...(loans.length > 0
+						? [{ title: "Loan Accounts", accounts: loans }]
+						: []),
 					{
 						title: "Tracking Accounts",
 						accounts: openAccounts.filter(
 							(account) =>
-								!account.onBudget && !isInvestmentAccountType(account.type),
+								!account.onBudget &&
+								!isInvestmentAccountType(account.type) &&
+								!isLoanAccountType(account.type),
 						),
 					},
 					closedSection,

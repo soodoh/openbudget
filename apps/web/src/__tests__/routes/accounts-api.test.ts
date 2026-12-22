@@ -107,6 +107,64 @@ describe("/api/budgets/$budgetId/accounts routes RBAC & typed Tracking Accounts"
 		};
 	}
 
+	it("lets an Editor create and edit a Loan Account's terms, and answers 422 and 403 for what isn't allowed", async () => {
+		const { createHandler, patchHandler, getHandler, setRole } =
+			await loadHandlers("editor");
+		const url = `http://localhost/api/budgets/${budgetId}/accounts`;
+		const create = async (body: object) =>
+			(await createHandler({
+				request: new Request(url, {
+					method: "POST",
+					body: JSON.stringify({ name: "Car", type: "loan_auto", ...body }),
+				}),
+				params: { budgetId },
+			} as Parameters<typeof createHandler>[0])) as Response;
+		const patch = async (accountId: string, body: object) =>
+			(await patchHandler({
+				request: new Request(`${url}/${accountId}`, {
+					method: "PATCH",
+					body: JSON.stringify(body),
+				}),
+				params: { budgetId, accountId },
+			} as Parameters<typeof patchHandler>[0])) as Response;
+		const loanTerms = {
+			aprBasisPoints: 499,
+			minimumPayment: 30_000,
+			monthlyEscrowFees: 0,
+			paymentDueDay: 12,
+		};
+
+		const created = await create({ openingBalance: -900_000, loanTerms });
+		expect(created.status).toBe(201);
+		const loan = await created.json();
+		expect(loan).toMatchObject({ onBudget: false, loanTerms });
+
+		const patched = await patch(loan.id, { loanTerms: { paymentDueDay: 31 } });
+		expect(patched.status).toBe(200);
+		expect(await patched.json()).toMatchObject({
+			loanTerms: { ...loanTerms, paymentDueDay: 31 },
+		});
+
+		expect((await create({ onBudget: true })).status).toBe(422);
+		expect((await create({ type: "checking", loanTerms })).status).toBe(422);
+		const badDay = await patch(loan.id, { loanTerms: { paymentDueDay: 32 } });
+		expect(badDay.status).toBe(400);
+		expect((await badDay.json()).error).toContain(
+			"Payment due day must be from 1 to 31",
+		);
+
+		setRole("viewer");
+		expect((await create({ loanTerms })).status).toBe(403);
+		expect((await patch(loan.id, { loanTerms })).status).toBe(403);
+		const read = (await getHandler({
+			request: new Request(`${url}/${loan.id}`),
+			params: { budgetId, accountId: loan.id },
+		} as Parameters<typeof getHandler>[0])) as Response;
+		expect(await read.json()).toMatchObject({
+			loanTerms: { ...loanTerms, paymentDueDay: 31 },
+		});
+	});
+
 	it("allows Owner and Editor to create typed Tracking Accounts, switch subtypes, and edit notes while Viewer is strictly read-only", async () => {
 		const {
 			listHandler,

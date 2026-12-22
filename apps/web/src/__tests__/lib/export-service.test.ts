@@ -954,6 +954,20 @@ describe("ExportService", () => {
 						manualPrice: 100,
 					})
 					.run();
+				const loanAccountId = generateId();
+				db.insert(schema.financialAccount)
+					.values({
+						id: loanAccountId,
+						budgetId,
+						name: "Mortgage",
+						type: "loan_mortgage",
+						onBudget: false,
+						sortOrder: 2,
+					})
+					.run();
+				db.insert(schema.loanAccountProfile)
+					.values({ accountId: loanAccountId })
+					.run();
 				db.insert(schema.investmentTransaction)
 					.values({
 						id: generateId(),
@@ -1112,7 +1126,7 @@ describe("ExportService", () => {
 				const tables = Object.entries(backup).filter(([, value]) =>
 					Array.isArray(value),
 				);
-				expect(tables).toHaveLength(28);
+				expect(tables).toHaveLength(29);
 				for (const [key, rows] of tables) {
 					expect(rows, key).not.toHaveLength(0);
 					for (const row of rows as object[]) check(key, row);

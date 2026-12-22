@@ -428,6 +428,13 @@
       "when": 1797964334076,
       "tag": "0060_pay_down_goals",
       "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "6",
+      "when": 1797971858740,
+      "tag": "0061_loan_account_profile",
+      "breakpoints": true
     }
   ]
 }
