@@ -163,9 +163,14 @@ describe("in-app report routes", () => {
 				);
 
 			const filtered = await request(
-				'{"include":{"accountFamilies":["cash"],"categoryIds":[null]},"exclude":{"accountIds":["shared-checking"],"payeeIds":[null]}}',
+				'{"include":{"accountFamilies":["cash"],"categoryIds":[null],"attributedUserIds":[null]},"exclude":{"accountIds":["shared-checking"],"payeeIds":[null]},"tagMatch":"all"}',
 			);
 			expect(filtered.status).toBe(200);
+			// Attribution slices results; it never limits which member can ask.
+			const others = await request(
+				JSON.stringify({ include: { attributedUserIds: [ownerId] } }),
+			);
+			expect(others.status).toBe(200);
 
 			for (const malformed of [
 				"",
@@ -173,6 +178,8 @@ describe("in-app report routes", () => {
 				"null",
 				'{"include":{"accountFamilies":["wallets"]}}',
 				'{"include":{"payees":["x"]}}',
+				'{"include":{"tagIds":[null]}}',
+				'{"tagMatch":"exclude"}',
 			]) {
 				const response = await request(malformed);
 				expect(response.status, malformed).toBe(400);

@@ -14,6 +14,7 @@ const recurring = (budgetId: string) => ["recurring", budgetId] as const;
 const dashboards = (budgetId: string) => ["dashboard", budgetId] as const;
 const transactionRules = (budgetId: string) =>
 	["transaction-rules", budgetId] as const;
+const goals = (budgetId: string) => ["goals", budgetId] as const;
 const investments = (budgetId: string) => ["investments", budgetId] as const;
 
 export const queryKeys = {
@@ -83,6 +84,7 @@ export const queryKeys = {
 	transactionList: (budgetId: string, filter: TransactionListFilter = {}) =>
 		[...transactions(budgetId), filter] as const,
 	targets: (budgetId: string) => ["targets", budgetId] as const,
+	goals,
 	focusedViews: (budgetId: string) => ["focused-views", budgetId] as const,
 	scheduledTransactions: (budgetId: string) =>
 		["scheduled-transactions", budgetId] as const,
@@ -176,6 +178,7 @@ export async function invalidateBudgetFinancialQueries(
 		queryKeys.tags(budgetId),
 		queryKeys.transactions(budgetId),
 		queryKeys.targets(budgetId),
+		queryKeys.goals(budgetId),
 		queryKeys.scheduledTransactions(budgetId),
 		queryKeys.recurring(budgetId),
 		queryKeys.reports(budgetId),

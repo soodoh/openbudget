@@ -1,5 +1,18 @@
 # web
 
+## 0.40.1
+
+### Patch Changes
+
+- b99536f: Refuse to change a Holding's quote currency unless its manual price and average cost basis are restated, so an amount is never read in the wrong currency. Holdings CSV import and direct Holding updates now follow the same rule.
+
+## 0.40.0
+
+### Minor Changes
+
+- 82e8a65: Plan Save Up Goals in Forecast Mode. The new **Goals** workspace lets Owners and Editors create, edit, reorder, complete and archive Goals with a target amount, optional target date, Monthly Planned amount and optional expected annual growth. Each Goal shows a compounding projection curve and an Ahead, On track or At risk status. Active Goals count as Planned Goals and reduce Left to Budget in the Forecast month and the yearly Budget Calendar.
+- 3faa998: Narrow every report with Include and Exclude filters on accounts, account families, Category Groups, Categories (or Uncategorized) and Payees (or No Payee), from a searchable Filters popover in the Reports command bar.
+
 ## 0.39.0
 
 ### Minor Changes

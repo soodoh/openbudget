@@ -27,6 +27,15 @@ import {
 	rolloverAppliesIn,
 } from "./forecast-rollover";
 
+/** Left to Budget: expected income minus planned expenses and planned Goals. */
+export function leftToBudget(
+	expectedIncome: Minor,
+	plannedExpenses: Minor,
+	plannedGoals: Minor,
+): Minor {
+	return expectedIncome - plannedExpenses - plannedGoals;
+}
+
 /** Category Groups in display order. */
 export interface ForecastEngineGroup {
 	id: string;
@@ -199,6 +208,8 @@ export interface ForecastMonthsInput {
 		settings: ReadonlyMap<string, RolloverSettings>;
 		adjustments?: RolloverAdjustments;
 	};
+	/** Total monthly Planned across active Forecast Mode Goals; defaults to `0`. */
+	plannedGoals?: Minor;
 }
 
 const EMPTY_MONTH_ACTUALS: Omit<ForecastMonthActuals, "month"> = {
@@ -388,7 +399,7 @@ export function computeForecastMonths(
 			else plannedExpenses += planned;
 		}
 
-		const plannedGoals: Minor = 0;
+		const plannedGoals: Minor = input.plannedGoals ?? 0;
 		const actualIncome = monthActuals.totalIncomeActual;
 		const actualExpenses = monthActuals.totalExpenseActual;
 		return {
@@ -404,7 +415,11 @@ export function computeForecastMonths(
 				expectedIncome,
 				plannedExpenses,
 				plannedGoals,
-				leftToBudget: expectedIncome - plannedExpenses - plannedGoals,
+				leftToBudget: leftToBudget(
+					expectedIncome,
+					plannedExpenses,
+					plannedGoals,
+				),
 				actualIncome,
 				actualExpenses,
 				actualCashFlow: actualIncome - actualExpenses,

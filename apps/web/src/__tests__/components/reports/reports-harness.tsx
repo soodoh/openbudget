@@ -63,6 +63,13 @@ const GROUPS = [
 		categories: [category("rent", "Rent")],
 	},
 ];
+const TAGS = [
+	{ id: "vacation", name: "Vacation", isArchived: false },
+	{ id: "reimbursable", name: "Reimbursable", isArchived: false },
+	{ id: "work", name: "Work", isArchived: true },
+];
+export const ANA = { userId: "ana", name: "Ana" };
+export const BEN = { userId: "ben", name: "Ben" };
 const PAYEES = [
 	{ id: "cafe", name: "Cafe", isHidden: false },
 	{ id: "store-b", name: "Store B", isHidden: true },
@@ -215,13 +222,18 @@ export const requestUrl = (report: string, query: string) =>
 
 /**
  * Answers every report, for May 2026 or the custom dates asked for, the lists
- * the filters offer, and the drill-down with `drillDown`.
+ * the filters offer, and the drill-down with `drillDown`. The Budget is Ana's
+ * alone unless told otherwise.
  */
 export function stubReports({
 	role = "editor",
+	members = [ANA],
+	showAttributionOnSolo = false,
 	drillDown = () => DRILL_DOWN,
 }: {
 	role?: BudgetRole;
+	members?: { userId: string; name: string }[];
+	showAttributionOnSolo?: boolean;
 	drillDown?: (params: URLSearchParams) => ReportDrillDown;
 } = {}) {
 	const requests = vi.fn(async (url: string) => {
@@ -240,6 +252,8 @@ export function stubReports({
 					mode: "zero_based",
 					timezone: "America/Los_Angeles",
 					role,
+					members,
+					showAttributionOnSolo,
 				},
 			]);
 		if (path.endsWith("/drill-down")) return Response.json(drillDown(params));
@@ -273,6 +287,7 @@ export function stubReports({
 		if (path.endsWith("/accounts")) return Response.json(ACCOUNTS);
 		if (path.endsWith("/grid")) return Response.json({ groups: GROUPS });
 		if (path.endsWith("/payees")) return Response.json(PAYEES);
+		if (path.endsWith("/tags")) return Response.json(TAGS);
 		throw new Error(`Unexpected request ${url}`);
 	});
 	vi.stubGlobal("fetch", requests);

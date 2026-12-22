@@ -1,6 +1,8 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import {
+	ANA,
+	BEN,
 	renderReports,
 	renderReportsPage,
 	stubReports,
@@ -187,7 +189,7 @@ it("shows Category and Payee filters as not applicable to Net Worth, and keeps t
 	await expect.element(button("Payees")).not.toBeInTheDocument();
 	expect(
 		page.getByText("Not applicable to Net Worth", { exact: true }).elements(),
-	).toHaveLength(3);
+	).toHaveLength(4);
 
 	await closeFilters();
 	await page.getByRole("tab", { name: "Income vs. Expense" }).click();
@@ -200,6 +202,124 @@ it("shows Category and Payee filters as not applicable to Net Worth, and keeps t
 			include: { categoryIds: [null] },
 			exclude: { accountIds: ["visa"] },
 		});
+});
+
+const selectedChips = () =>
+	page
+		.getByRole("list", { name: "Selected filters" })
+		.getByRole("listitem")
+		.elements()
+		.map((item) => item.textContent);
+
+it("switches included Tags between Any and All, and keeps a separate exclude list", async () => {
+	const { urls } = stubReports();
+	await renderReports();
+	await openFilters();
+	await button("Tags").click();
+	await expect.element(button("Any")).toHaveAttribute("aria-pressed", "true");
+	await expect
+		.element(page.getByRole("list", { name: "Tags" }))
+		.toMatchTextContent(/Work\s*Archived/);
+
+	await button("Include Tag Vacation").click();
+	await button("Include Tag Work").click();
+	await button("Exclude Tag Reimbursable").click();
+	await expect
+		.poll(() => lastFilters(urls(), "spending-breakdown"))
+		.toEqual({
+			include: { tagIds: ["vacation", "work"] },
+			exclude: { tagIds: ["reimbursable"] },
+		});
+
+	await button("All").click();
+	await expect.element(button("All")).toHaveAttribute("aria-pressed", "true");
+	await expect.element(button("Any")).toHaveAttribute("aria-pressed", "false");
+	await expect
+		.poll(() => lastFilters(urls(), "spending-breakdown"))
+		.toEqual({
+			include: { tagIds: ["vacation", "work"] },
+			exclude: { tagIds: ["reimbursable"] },
+			tagMatch: "all",
+		});
+	expect(selectedChips()).toEqual([
+		"Tag is Vacation",
+		"Tag is Work",
+		"Tag is not Reimbursable",
+	]);
+
+	await button("Any").click();
+	await expect
+		.poll(() => lastFilters(urls(), "spending-breakdown"))
+		.toEqual({
+			include: { tagIds: ["vacation", "work"] },
+			exclude: { tagIds: ["reimbursable"] },
+		});
+});
+
+it("offers no Member Attribution filter in a solo Budget", async () => {
+	stubReports();
+	await renderReports();
+	await openFilters();
+	await expect.element(button("Tags")).toBeVisible();
+	await expect.element(button("Member Attribution")).not.toBeInTheDocument();
+	await closeFilters();
+	await page.getByRole("tab", { name: "Net Worth" }).click();
+	await openFilters();
+	await expect.element(page.getByText("Tags", { exact: true })).toBeVisible();
+	expect(page.getByText("Member Attribution").elements()).toHaveLength(0);
+});
+
+it.each([
+	{ budget: "a household", members: [ANA, BEN], showAttributionOnSolo: false },
+	{
+		budget: "a solo Budget that shows attribution",
+		members: [ANA],
+		showAttributionOnSolo: true,
+	},
+])("offers Shared and each member in $budget", async (options) => {
+	const { urls } = stubReports(options);
+	await renderReports();
+	await openFilters();
+	await button("Member Attribution").click();
+	await button("Include Member Attribution Ana").click();
+	await button("Exclude Shared").click();
+	expect(button("Include Member Attribution Ben").elements()).toHaveLength(
+		options.members.length - 1,
+	);
+	await expect
+		.poll(() => lastFilters(urls(), "spending-breakdown"))
+		.toEqual({
+			include: { attributedUserIds: ["ana"] },
+			exclude: { attributedUserIds: [null] },
+		});
+	expect(selectedChips()).toEqual([
+		"Member Attribution is Ana",
+		"Member Attribution is not Shared",
+	]);
+});
+
+it("applies Member Attribution, but not Tags, to Net Worth", async () => {
+	const { urls } = stubReports({ members: [ANA, BEN] });
+	await renderReports();
+	await openFilters();
+	await button("Tags").click();
+	await button("Include Tag Vacation").click();
+	await button("Member Attribution").click();
+	await button("Include Member Attribution Ana").click();
+	await closeFilters();
+	await page.getByRole("tab", { name: "Net Worth" }).click();
+
+	await page.getByRole("button", { name: "Filters 1 active" }).click();
+	await expect
+		.element(page.getByRole("list", { name: "Selected filters" }))
+		.toMatchTextContent(
+			/^Tag is VacationNot applicable to Net WorthMember Attribution is Ana$/,
+		);
+	await expect.element(button("Member Attribution 1 selected")).toBeVisible();
+	await expect.element(button("Tags")).not.toBeInTheDocument();
+	await expect
+		.poll(() => lastFilters(urls(), "net-worth")?.include)
+		.toEqual({ tagIds: ["vacation"], attributedUserIds: ["ana"] });
 });
 
 it("explains a report that the filters leave empty", async () => {

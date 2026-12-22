@@ -41,7 +41,7 @@ const reportTabs = [
 		id: "net-worth",
 		label: "Net Worth",
 		View: NetWorth,
-		dimensions: ["account"],
+		dimensions: ["account", "member"],
 		budgetAccountsOnly: false,
 	},
 ] as const satisfies (ReportFilterScope & {
