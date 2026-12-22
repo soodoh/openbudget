@@ -376,6 +376,9 @@ it("previews same-mode and cross-mode conversions when converting from Zero-Base
 
 	// Same-mode Zero-Based preview
 	await expect
+		.element(preview.getByText(/^Saved Reports\..*closed accounts/))
+		.toBeVisible();
+	await expect
 		.element(preview.getByText(/Credit Card Payment Categories.*Targets/i))
 		.toBeVisible();
 	await expect
@@ -679,6 +682,9 @@ it("defaults Fresh Start to Forecast Mode for Forecast budgets and previews conv
 
 	// Same-mode Forecast preview, followed by the Rollover balances step
 	await expect
+		.element(preview.getByText(/^Saved Reports\..*closed accounts/))
+		.toBeVisible();
+	await expect
 		.element(preview.getByText(/Income Category Groups and Categories/i))
 		.toBeVisible();
 	await expect
@@ -691,6 +697,13 @@ it("defaults Fresh Start to Forecast Mode for Forecast budgets and previews conv
 	await expect
 		.element(dialog.getByRole("button", { name: "Next" }))
 		.not.toBeInTheDocument();
+	await expect
+		.element(
+			preview.getByText(
+				/Flex Bucket and income Category filters.*Saved Reports/,
+			),
+		)
+		.toBeVisible();
 	await expect
 		.element(preview.getByText(/Drops Income Category Groups/i))
 		.toBeVisible();
@@ -1299,6 +1312,9 @@ it("offers Reset account Member Attribution to Shared on a solo Budget when show
 		)
 		.toBeVisible();
 	await reset.click();
+	await expect
+		.element(dialog.getByText(/Saved Reports lose their filters for members/))
+		.toBeVisible();
 	await dialog.getByLabelText("New Budget Name").fill(fresh.name);
 	await dialog.getByLabelText("Start Month").fill("2026-09");
 	await dialog.getByRole("button", { name: "Create Fresh Budget" }).click();

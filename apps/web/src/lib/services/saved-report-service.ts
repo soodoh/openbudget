@@ -1,8 +1,9 @@
 import { and, desc, eq } from "drizzle-orm";
 import { savedReport } from "@/db/schema";
-import type { BudgetRole } from "@/lib/contracts/common";
+import type { BudgetMode, BudgetRole } from "@/lib/contracts/common";
 import {
 	mapReportFilterReferences,
+	type ReportFilterIdField,
 	reportFiltersInput,
 } from "@/lib/contracts/report-filters";
 import {
@@ -10,6 +11,7 @@ import {
 	reportDateRangeError,
 	reportPeriodInput,
 } from "@/lib/contracts/report-period";
+import { effectiveReportGrouping } from "@/lib/contracts/report-types";
 import {
 	type ReportSetup,
 	reportSetupRefusal,
@@ -145,6 +147,80 @@ export function repointSavedReportPayees(
 		tx.update(savedReport)
 			.set({ filters })
 			.where(eq(savedReport.id, row.id))
+			.run();
+	}
+}
+
+/** What Fresh Start carried into the new Budget, for copying Saved Reports. */
+export interface SavedReportCloneContext {
+	sourceBudgetId: string;
+	targetBudgetId: string;
+	targetMode: BudgetMode;
+	/** The members carried over, by user ID. */
+	carriedMembers: ReadonlyMap<string, unknown>;
+	/** False when the Fresh Start reset Member Attribution to Shared. */
+	keepMemberAttribution: boolean;
+	accountIds: ReadonlyMap<string, string>;
+	groupIds: ReadonlyMap<string, string>;
+	categoryIds: ReadonlyMap<string, string>;
+	payeeIds: ReadonlyMap<string, string>;
+	tagIds: ReadonlyMap<string, string>;
+}
+
+/**
+ * Copies the source Budget's Saved Reports into a Fresh Start, in their order
+ * and with their creators. Filters point at the copied records and lose what
+ * was not carried over or what the new Budget Mode does not support; a report
+ * stays even when that leaves it unfiltered. Runs inside the Fresh Start
+ * transaction.
+ */
+export function cloneSavedReports(
+	tx: DbExecutor,
+	context: SavedReportCloneContext,
+): void {
+	const { targetBudgetId, targetMode, carriedMembers } = context;
+	const copiedIds: Record<
+		ReportFilterIdField,
+		(id: string) => string | undefined
+	> = {
+		accountIds: (id) => context.accountIds.get(id),
+		categoryGroupIds: (id) => context.groupIds.get(id),
+		categoryIds: (id) => context.categoryIds.get(id),
+		payeeIds: (id) => context.payeeIds.get(id),
+		tagIds: (id) => context.tagIds.get(id),
+		// A member keeps their ID; after a reset nothing is attributed to one.
+		attributedUserIds: (id) =>
+			context.keepMemberAttribution && carriedMembers.has(id) ? id : undefined,
+	};
+	const rows = tx
+		.select()
+		.from(savedReport)
+		.where(eq(savedReport.budgetId, context.sourceBudgetId))
+		.orderBy(savedReport.sortOrder, savedReport.id)
+		.all();
+	// Renumbered, so tied rows can't swap places under their new IDs.
+	for (const [sortOrder, row] of rows.entries()) {
+		const { filters } = mapReportFilterReferences(
+			reportFiltersInput.parse(row.filters),
+			(field, id) => copiedIds[field](id),
+		);
+		if (targetMode !== "forecast") {
+			filters.include.flexBuckets = [];
+			filters.exclude.flexBuckets = [];
+		}
+		tx.insert(savedReport)
+			.values({
+				...row,
+				id: generateId(),
+				budgetId: targetBudgetId,
+				groupingMode:
+					row.groupingMode &&
+					effectiveReportGrouping(row.reportType, targetMode, row.groupingMode),
+				filters,
+				sortOrder,
+				createdAt: undefined,
+				updatedAt: undefined,
+			})
 			.run();
 	}
 }
