@@ -240,6 +240,27 @@ describe("Loan Account auto-interest", () => {
 			expect(postedDates(loan)).toEqual(dates);
 		});
 
+		it("posts this month for a new loan moved off a due day that had passed", () => {
+			on("2026-01-10");
+			const loan = openLoan({ loanTerms: { ...TERMS, paymentDueDay: 1 } });
+
+			edit(loan, { loanTerms: { paymentDueDay: 25 } });
+
+			on("2026-01-25");
+			expect(postedDates(loan)).toEqual(["2026-01-25"]);
+		});
+
+		it("posts this month after a due day is corrected back before it arrives", () => {
+			const loan = openLoan();
+			on("2026-03-10");
+
+			edit(loan, { loanTerms: { paymentDueDay: 5 } });
+			edit(loan, { loanTerms: { paymentDueDay: 15 } });
+
+			on("2026-03-15");
+			expect(postedDates(loan)).toEqual(["2026-02-15", "2026-03-15"]);
+		});
+
 		it("posts what was already due on the old terms first", () => {
 			const loan = openLoan();
 			on("2026-02-20");
@@ -455,6 +476,20 @@ describe("Loan Account auto-interest", () => {
 				expect(postings(accountId)).toEqual([["2026-04-15", -11_000]]);
 			},
 		);
+
+		it("posts this month for a linked loan given a due day and turned on that day", async () => {
+			on("2026-01-10");
+			const { accountId } = await link("balance_only");
+
+			edit(accountId, { loanTerms: TERMS });
+			edit(accountId, {
+				loanTerms: { paymentDueDay: 25 },
+				autoInterestEnabled: true,
+			});
+
+			on("2026-01-25");
+			expect(postedDates(accountId)).toEqual(["2026-01-25"]);
+		});
 
 		it.each([true, false])(
 			"changing the Sync Mode leaves the toggle at %s",

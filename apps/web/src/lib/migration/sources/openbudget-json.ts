@@ -465,6 +465,7 @@ const backupSchema = z.object({
 			monthlyEscrowFees: minor,
 			paymentDueDay: z.number(),
 			autoInterestEnabled: z.boolean(),
+			interestStartsAfter: day.nullable(),
 			lastInterestPostedMonth: optionalMonth,
 		}),
 	),
@@ -613,6 +614,7 @@ function normalize(backup: Backup): NormalizedBudgetImport {
 			({
 				accountId,
 				autoInterestEnabled,
+				interestStartsAfter,
 				lastInterestPostedMonth,
 				...loanTerms
 			}) => [
@@ -621,6 +623,7 @@ function normalize(backup: Backup): NormalizedBudgetImport {
 					loanTerms,
 					autoInterest: {
 						enabled: autoInterestEnabled,
+						startsAfter: interestStartsAfter,
 						lastPostedMonth: lastInterestPostedMonth,
 					},
 				},
@@ -1242,6 +1245,7 @@ function upgradeFromVersion12(
 		loanAccountProfiles: mapRows(record.loanAccountProfiles, (row) => ({
 			...row,
 			autoInterestEnabled: DEFAULT_AUTO_INTEREST_ENABLED,
+			interestStartsAfter: null,
 			lastInterestPostedMonth: null,
 		})),
 		formatVersion: 13,

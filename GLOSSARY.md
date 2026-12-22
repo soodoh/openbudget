@@ -299,7 +299,7 @@ An optional ownership tag (`Shared` or a specific **Budget** member) on an accou
 _Avoid_: Account owner, transaction owner, shared view tag
 
 **Review Queue**:
-The unified workspace inbox of transactions marked `Needs Review` — covering bank-synced imports, **Transaction Matches**, auto-posted **Scheduled Transactions**, uncategorized entries, and partner-flagged items — awaiting explicit confirmation.
+The unified workspace inbox of transactions marked `Needs Review` — covering bank-synced imports, **Transaction Matches**, auto-posted **Scheduled Transactions** and **Loan Account** interest, uncategorized entries, and partner-flagged items — awaiting explicit confirmation.
 _Avoid_: Approval queue, unapproved list, inbox
 
 **Reviewer**:

@@ -28,10 +28,10 @@ export class LoanInterestService {
 	constructor(private readonly db: LedgerDb) {}
 
 	/**
-	 * One transaction for each due date since the loan's
-	 * `lastInterestPostedMonth`, up to today in the Budget's timezone. That
-	 * month moves on even when nothing is owed or a posting is later edited or
-	 * deleted, so no month is ever posted twice.
+	 * One transaction for each due date after both the loan's
+	 * `interestStartsAfter` day and its `lastInterestPostedMonth`, up to today
+	 * in the Budget's timezone. That month moves on even when nothing is owed or
+	 * a posting is later edited or deleted, so no month is ever posted twice.
 	 */
 	catchUp(budgetId: string, now = new Date()): void {
 		this.db.transaction(
@@ -54,6 +54,7 @@ function selectDueLoans(db: DbExecutor, budgetId: string, today: Day) {
 			budgetId: financialAccount.budgetId,
 			accountId: financialAccount.id,
 			attributedUserId: financialAccount.attributedUserId,
+			interestStartsAfter: loanAccountProfile.interestStartsAfter,
 			lastInterestPostedMonth: loanAccountProfile.lastInterestPostedMonth,
 			updatedAt: loanAccountProfile.updatedAt,
 			...loanTermsColumns,
@@ -83,22 +84,25 @@ function postDueMonths(
 	today: Day,
 	policy: ReviewPolicy,
 ): void {
-	// Only a loan from before auto-interest has no month yet: the upgrade
+	// Only a loan from before auto-interest has no start day: the upgrade
 	// stamped its `updatedAt`, and it starts after that day.
-	let posted =
-		loan.lastInterestPostedMonth ??
-		lastDueMonth(
-			budgetValuationDate(tx, loan.budgetId, loan.updatedAt),
-			loan.paymentDueDay,
-		);
+	const startsAfter =
+		loan.interestStartsAfter ??
+		budgetValuationDate(tx, loan.budgetId, loan.updatedAt);
+	const beforeStart = lastDueMonth(startsAfter, loan.paymentDueDay);
+	const last = loan.lastInterestPostedMonth;
+	let handled = last && last > beforeStart ? last : beforeStart;
 	const through = lastDueMonth(today, loan.paymentDueDay);
-	while (posted < through) {
-		posted = addMonths(posted, 1);
-		postMonth(tx, loan, clampDayToMonth(posted, loan.paymentDueDay), policy);
+	if (handled >= through) return;
+	while (handled < through) {
+		handled = addMonths(handled, 1);
+		postMonth(tx, loan, clampDayToMonth(handled, loan.paymentDueDay), policy);
 	}
-	if (posted === loan.lastInterestPostedMonth) return;
 	tx.update(loanAccountProfile)
-		.set({ lastInterestPostedMonth: posted })
+		.set({
+			interestStartsAfter: startsAfter,
+			lastInterestPostedMonth: handled,
+		})
 		.where(eq(loanAccountProfile.accountId, loan.accountId))
 		.run();
 }

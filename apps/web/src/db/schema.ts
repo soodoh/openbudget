@@ -714,9 +714,13 @@ export const loanAccountProfile = sqliteTable("loan_account_profile", {
 		.notNull()
 		.default(true),
 	/**
-	 * `YYYY-MM`: the last month whose due date needs no posting, whether it was
-	 * posted, had no debt or came before interest started. Null only for a loan
+	 * `YYYY-MM-DD`: only due dates after this day post. Null only for a loan
 	 * older than this column, which starts after the day of `updatedAt`.
+	 */
+	interestStartsAfter: text("interest_starts_after"),
+	/**
+	 * `YYYY-MM`: the last month catch-up handled, by posting or by finding
+	 * nothing to post. It is never posted again. Null until the first one.
 	 */
 	lastInterestPostedMonth: text("last_interest_posted_month"),
 	createdAt: integer("created_at", { mode: "timestamp_ms" })

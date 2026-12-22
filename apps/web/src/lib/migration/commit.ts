@@ -43,7 +43,6 @@ import type { MigrationCommitResult } from "@/lib/contracts/migration";
 import { generateId } from "@/lib/id";
 import { normalizeDecimalString } from "@/lib/investments/decimal";
 import { budgetValuationDate } from "@/lib/market-data/budget-valuation-date";
-import { lastDueMonth } from "@/lib/planning/loan-interest";
 import { insertBudget } from "@/lib/services/budget-service";
 import { planTargetColumnValues } from "@/lib/services/forecast-plan-store";
 import type { DbExecutor } from "@/lib/services/payee-service";
@@ -220,9 +219,8 @@ export function commitNormalizedImport(
 									...loanTerms,
 									autoInterestEnabled:
 										autoInterest?.enabled ?? DEFAULT_AUTO_INTEREST_ENABLED,
-									lastInterestPostedMonth:
-										autoInterest?.lastPostedMonth ??
-										lastDueMonth(today, loanTerms.paymentDueDay),
+									interestStartsAfter: autoInterest?.startsAfter ?? today,
+									lastInterestPostedMonth: autoInterest?.lastPostedMonth,
 								},
 							]
 						: [],

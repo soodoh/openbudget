@@ -3240,6 +3240,7 @@ describe("Migration Import: Scheduled Transactions and Account Balance Snapshots
 				).map(
 					({
 						autoInterestEnabled: _enabled,
+						interestStartsAfter: _startsAfter,
 						lastInterestPostedMonth: _month,
 						...row
 					}) => row,

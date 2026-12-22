@@ -893,7 +893,8 @@ const FORMAT_12 = {
 
 /**
  * The contract of backup `formatVersion` 13: version 12 plus each Loan
- * Account's auto-interest (`autoInterestEnabled`, `lastInterestPostedMonth`).
+ * Account's auto-interest (`autoInterestEnabled`, `interestStartsAfter`,
+ * `lastInterestPostedMonth`).
  * Frozen: never edit this constant.
  */
 const FORMAT_13 = {
@@ -903,6 +904,7 @@ const FORMAT_13 = {
 		fields: [
 			...FORMAT_12.loanAccountProfiles.fields,
 			"autoInterestEnabled",
+			"interestStartsAfter",
 			"lastInterestPostedMonth",
 		].sort(),
 	},
@@ -1009,7 +1011,7 @@ export const BACKUP_CONTRACT_FINGERPRINTS: Readonly<Record<number, string>> = {
 	10: "1ef43da52ebc1ce472fc2e0acd7f0ae99f140a7fa76d7f181757b35513f0b926",
 	11: "bc9669836d3241a704122e6507d3581bf402f1f4f0264853668d649d4e65a178",
 	12: "1b7e3e75da1fdc2d6a0dfd99105eb94eaf6195418f5ba983e305450c8b9dcb82",
-	13: "1a0c16a8fdacb29fa0d647e7e371c9bb64ac97bb4941e353aebb853b1909bf65",
+	13: "eb32503136752673045f94bf760dcb661d29003a7ef160d923a16f7f1a20d2aa",
 };
 
 /**

@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "d3150c43-1bb9-4de4-9b3e-86d1cd6d9837",
+  "id": "da55f739-9c38-465b-9a27-dc3663c39c14",
   "prevId": "dcdc462c-ba67-48e2-8047-20ffb787f24d",
   "tables": {
     "account": {
@@ -3267,6 +3267,13 @@
           "notNull": true,
           "autoincrement": false,
           "default": true
+        },
+        "interest_starts_after": {
+          "name": "interest_starts_after",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
         },
         "last_interest_posted_month": {
           "name": "last_interest_posted_month",
