@@ -1,5 +1,5 @@
-import { getTableColumns } from "drizzle-orm";
-import type { SQLiteTable } from "drizzle-orm/sqlite-core";
+import { getTableColumns, getTableName, is } from "drizzle-orm";
+import { SQLiteTable, sqliteTable, text } from "drizzle-orm/sqlite-core";
 import { describe, expect, expectTypeOf, it } from "vitest";
 import { z } from "zod";
 import * as schema from "@/db/schema";
@@ -93,6 +93,113 @@ const SECTION_TABLES: Record<
 	focusedViewCategories: schema.focusedViewCategory,
 	importMappings: schema.importMapping,
 };
+
+/**
+ * Tables no section is read from, each with the reason. A table in
+ * `@/db/schema` must be here or in `SECTION_TABLES`.
+ */
+const EXCLUDED_TABLES = new Map<SQLiteTable, string>([
+	[schema.user, "Auth: this instance's user accounts, not the Budget's data."],
+	[schema.session, "Auth: sign-in sessions and their tokens."],
+	[schema.account, "Auth: sign-in passwords and identity provider tokens."],
+	[schema.verification, "Auth: short-lived verification values."],
+	[
+		schema.personalAccessToken,
+		"Auth: a user's Personal Access Tokens for this instance.",
+	],
+	[
+		schema.personalAccessTokenBudget,
+		"Auth: the Budgets a Personal Access Token reaches.",
+	],
+	[schema.budgetMember, "A Budget Backup leaves out memberships."],
+	[
+		schema.budgetInvite,
+		"Memberships: single-use invite links into this instance.",
+	],
+	[
+		schema.budgetMoveLog,
+		"History naming this instance's users and tokens; the resulting assigned amounts are backed up. No ticket covers it.",
+	],
+	[
+		schema.userStarredAccount,
+		"A member's own starred accounts, keyed by this instance's user ids. No ticket covers it.",
+	],
+	[
+		schema.userBudgetDashboardPref,
+		"A member's own Dashboard layout, keyed by this instance's user ids. No ticket covers it.",
+	],
+	[
+		schema.savedReport,
+		"Saved Reports (#479) are not backed up. No ticket covers backing them up.",
+	],
+	[
+		schema.recurringDetectionDismissal,
+		"Dismissed Detected Recurring patterns are not backed up. No ticket covers it.",
+	],
+	[
+		schema.goal,
+		"A backup has no Goals (see export-service.ts). No ticket covers it.",
+	],
+	[schema.goalFundAllocation, "Part of a Goal, which a backup doesn't have."],
+	[schema.investmentTransaction, "Not backed up yet: tracked in #373."],
+	[
+		schema.transactionAttachment,
+		"A Budget Backup leaves out Attachments; the files live in AttachmentStorage (ADR-0003).",
+	],
+	[
+		schema.attachmentStorageDeletion,
+		"This instance's queue of Attachment files still to delete.",
+	],
+	[
+		schema.transactionRuleApplyBatch,
+		"Expiring Undo snapshot of the latest retroactive Transaction Rule apply.",
+	],
+	[
+		schema.bankConnection,
+		"A Budget Backup leaves out Bank Connections and their encrypted credentials.",
+	],
+	[schema.bankAccountLink, "Part of a Bank Connection."],
+	[
+		schema.pendingTransaction,
+		"Unsettled Bank Connection authorizations, never ledger rows.",
+	],
+	[schema.syncTombstone, "Delta Sync state of this instance (ADR-0008)."],
+	[schema.fxRateCache, "Cache of fetched FX rates."],
+	[schema.marketPriceCache, "Cache of fetched prices, shared by every Budget."],
+	[
+		schema.marketDataProviderConfig,
+		"Secrets: a Budget's encrypted Market Data API keys.",
+	],
+	[
+		schema.budgetMarketDataSetting,
+		"The Budget's Frankfurter server URL and price refresh state. No ticket covers it.",
+	],
+]);
+
+/** Every table `@/db/schema` exports. */
+function schemaTables(): SQLiteTable[] {
+	return Object.values(schema).filter((value) => is(value, SQLiteTable));
+}
+
+/** The tables that are not in exactly one of the two lists, or lack a reason. */
+function tableCoverageProblems(tables: SQLiteTable[]): string[] {
+	const backedUp = new Set(Object.values(SECTION_TABLES));
+	return tables.flatMap((table) => {
+		const name = getTableName(table);
+		const reason = EXCLUDED_TABLES.get(table);
+		if (reason === undefined)
+			return backedUp.has(table)
+				? []
+				: [
+						`Table "${name}" is neither backed up nor excluded: add a backup section for it (SECTION_TABLES), or exclude it in EXCLUDED_TABLES with a reason or ticket number`,
+					];
+		if (backedUp.has(table))
+			return [
+				`Table "${name}" is both backed up and excluded: remove it from EXCLUDED_TABLES`,
+			];
+		return reason.trim() ? [] : [`Table "${name}" needs an exclusion reason`];
+	});
+}
 
 /** A backup with at least one row in every section, so no section is judged by an empty array. */
 function exportFullBackup(): BudgetBackup {
@@ -527,6 +634,22 @@ describe("backup format contract", () => {
 			(key) => !(ENVELOPE_KEYS as readonly string[]).includes(key),
 		);
 		expect(sections.sort()).toEqual(Object.keys(SECTION_TABLES).sort());
+	});
+
+	it("backs up or explicitly excludes every table in the schema", () => {
+		const problems = tableCoverageProblems(schemaTables());
+		if (problems.length > 0)
+			throw new Error(
+				`The Budget Backup doesn't account for every table:\n- ${problems.join("\n- ")}`,
+			);
+	});
+
+	it("names a new table that is neither backed up nor excluded", () => {
+		const added = sqliteTable("added_table", { id: text("id") });
+
+		expect(tableCoverageProblems([schema.payee, added])).toEqual([
+			'Table "added_table" is neither backed up nor excluded: add a backup section for it (SECTION_TABLES), or exclude it in EXCLUDED_TABLES with a reason or ticket number',
+		]);
 	});
 
 	it("records every enum the OpenBudget JSON adapter validates", () => {

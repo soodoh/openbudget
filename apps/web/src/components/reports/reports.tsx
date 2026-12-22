@@ -16,6 +16,8 @@ import {
 } from "@/components/reports/report-filters-popover";
 import type { ReportProps } from "@/components/reports/report-layout";
 import {
+	RemovedFiltersNotice,
+	SaveChangesControl,
 	SavedReportsMenu,
 	SaveReportControl,
 } from "@/components/reports/saved-reports";
@@ -97,6 +99,11 @@ export function Reports({
 		period,
 		filters: applicableReportFilters(filters, tab.type),
 	};
+	// A report loaded without some filters differs from its saved copy.
+	const modified =
+		savedReport !== null &&
+		(savedReport.removedFilters.length > 0 ||
+			!isSameReportSetup(savedReport, setup));
 	/** The figure in the drawer; `opening` tells apart two clicks on one. */
 	const [drillDown, setDrillDown] = useState<{
 		figure: ReportFigureSource;
@@ -160,19 +167,40 @@ export function Reports({
 						budgetId={budgetId}
 						reportTypes={REPORT_TAB_TYPES}
 						loaded={savedReport}
-						modified={
-							savedReport !== null && !isSameReportSetup(savedReport, setup)
-						}
+						modified={modified}
 						onLoad={loadReport}
+						readOnly={readOnly}
+						onRenamed={({ id, name }) =>
+							setSavedReport((loaded) =>
+								loaded?.id === id ? { ...loaded, name } : loaded,
+							)
+						}
+						// The page keeps its setup, no longer tied to a Saved Report.
+						onDeleted={(id) =>
+							setSavedReport((loaded) => (loaded?.id === id ? null : loaded))
+						}
 					/>
 				}
 				saveReport={
 					!readOnly && (
-						<SaveReportControl
-							budgetId={budgetId}
-							setup={setup}
-							onSaved={setSavedReport}
-						/>
+						<>
+							{savedReport && (
+								<SaveChangesControl
+									// A load clears the last save's error.
+									key={loads}
+									budgetId={budgetId}
+									reportId={savedReport.id}
+									setup={setup}
+									modified={modified}
+									onSaved={setSavedReport}
+								/>
+							)}
+							<SaveReportControl
+								budgetId={budgetId}
+								setup={setup}
+								onSaved={setSavedReport}
+							/>
+						</>
 					)
 				}
 				filters={
@@ -201,6 +229,7 @@ export function Reports({
 					/>
 				}
 			/>
+			{savedReport && <RemovedFiltersNotice report={savedReport} />}
 			<Tabs.Root
 				value={tab.type}
 				onValueChange={(type) => {

@@ -54,7 +54,8 @@ const DIMENSION_LABELS: Record<ReportFilterDimension, string> = {
 	tag: "Tags",
 	member: "Member Attribution",
 };
-const FIELD_LABELS: Record<ReportFilterField, string> = {
+/** What each kind of filter value is called. */
+export const FIELD_LABELS: Record<ReportFilterField, string> = {
 	accountFamilies: "Account family",
 	accountIds: "Account",
 	categoryGroupIds: "Category Group",

@@ -72,6 +72,7 @@ function getConversionPreview(
 	const sharedCarryOver = [
 		"Currency, timezone, and open Budget Accounts & Tracking Accounts (non-zero net balances become opening balances on the start month).",
 		"Expense Category Groups and Categories (including notes and hidden state), Tags, Payees, active Scheduled Transactions, and Import Mappings.",
+		"Saved Reports. Filters on anything that doesn't carry over, such as closed accounts, are removed.",
 	];
 
 	if (sourceMode === "zero_based" && targetMode === "zero_based") {
@@ -116,6 +117,7 @@ function getConversionPreview(
 			"Drops Income Category Groups and Forecast-only metadata.",
 			"Auto-creates 1:1 linked Credit Card Payment Categories for open credit card Budget Accounts.",
 			"Positive cash opening balances route to Ready to Assign.",
+			"Removes Flex Bucket and income Category filters from Saved Reports, and groups Income vs. Expense reports by Payee.",
 		],
 		staysArchived: `Transaction history, Income Category Groups, Forecast-only metadata, and closed accounts stay archived in ${budgetName}.`,
 	};
@@ -132,9 +134,9 @@ export function FreshStartSettings({ budget }: { budget: BudgetSummary }) {
 				<CardDescription>
 					Create a new budget in the same Budget Mode or convert to the other
 					mode with your open accounts, categories, tags, payees, active
-					scheduled transactions, and import mappings. Current account balances
-					become opening balances in the new budget. Your original budget stays
-					untouched.
+					scheduled transactions, Saved Reports, and import mappings. Current
+					account balances become opening balances in the new budget. Your
+					original budget stays untouched.
 				</CardDescription>
 			</CardHeader>
 			<CardContent>
@@ -452,7 +454,7 @@ function ResetMemberAttributionOption({
 			</Label>
 			<p className="text-sm text-muted-foreground">
 				{checked
-					? "Every account starts Shared. Transaction Rules that name a member's attribution are turned off with a warning."
+					? "Every account starts Shared. Transaction Rules that name a member's attribution are turned off with a warning, and Saved Reports lose their filters for members."
 					: memberCount > 1
 						? `All ${memberCount} members and their roles carry over, and each open account keeps its Member Attribution.`
 						: "Each open account keeps its Member Attribution."}
