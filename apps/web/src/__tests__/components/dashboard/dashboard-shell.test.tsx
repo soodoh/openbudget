@@ -1305,6 +1305,8 @@ describe("Dashboard activity bands", () => {
 		page.getByRole("region", { name: "Upcoming Recurring" });
 	const recentBand = () =>
 		page.getByRole("region", { name: "Recent Transactions" });
+	const { innerWidth, innerHeight } = window;
+	afterEach(() => page.viewport(innerWidth, innerHeight));
 
 	function stubActivity(budget: BudgetSummary) {
 		return createFakeDashboardApi({
@@ -1471,6 +1473,73 @@ describe("Dashboard activity bands", () => {
 		await expect
 			.element(page.getByRole("button", { name: /as reviewed/ }))
 			.toBeVisible();
+	});
+
+	it("shows each schedule's payee, account and category in full at desktop width", async () => {
+		// The content width the app leaves beside its sidebar at 1280x800.
+		await page.viewport(976, 800);
+		createFakeDashboardApi({
+			budget: zeroBasedBudget,
+			budgetSnapshot: zeroBasedSnapshot,
+			upcomingRecurring: {
+				through: "2026-04-14",
+				totalDue: 190_400,
+				occurrences: [
+					makeOccurrence({
+						scheduleId: "rent",
+						dueDate: "2026-03-01",
+						payeeName: "Parkside Apartments",
+						accountName: "Everyday Checking",
+						categoryName: "Rent",
+						expectedAmount: -185_000,
+						status: "missed",
+					}),
+					makeOccurrence({
+						scheduleId: "internet",
+						dueDate: "2026-03-14",
+						payeeName: "Fibre Internet",
+						accountName: "Everyday Checking",
+						categoryName: "Utilities",
+						expectedAmount: -5_400,
+						awaitingConfirmation: true,
+						resolution: {
+							transactionId: "internet",
+							accountId: "checking",
+							date: "2026-03-14",
+							amount: -5_400,
+							via: "schedule",
+						},
+					}),
+				],
+			},
+		});
+		await renderDashboardApp({ budget: zeroBasedBudget });
+
+		const upcoming = upcomingBand();
+		for (const text of [
+			"Parkside Apartments",
+			"Everyday Checking · Rent",
+			"Fibre Internet",
+			"Everyday Checking · Utilities",
+		]) {
+			await expect.element(upcoming.getByText(text)).toBeVisible();
+			const element = upcoming.getByText(text).element();
+			expect(element.scrollWidth, text).toBeLessThanOrEqual(
+				element.clientWidth,
+			);
+		}
+
+		// Enter Now shares its line with the status badge, not one of its own.
+		const badge = upcoming
+			.getByText("Missed / Past due")
+			.element()
+			.getBoundingClientRect();
+		const enterNow = upcoming
+			.getByRole("button", { name: /^Enter Now Parkside/ })
+			.element()
+			.getBoundingClientRect();
+		expect(enterNow.top).toBeLessThan(badge.bottom);
+		expect(enterNow.bottom).toBeGreaterThan(badge.top);
 	});
 
 	it("opens All Accounts from the reviewStatus search param with the Needs Review filter active", async () => {
