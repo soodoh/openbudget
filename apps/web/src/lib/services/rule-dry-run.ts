@@ -86,6 +86,8 @@ function loadRuleSubjects(
 			reviewStatus: transaction.reviewStatus,
 			reviewerId: transaction.reviewerId,
 			attributedUserId: transaction.attributedUserId,
+			goalId: transaction.goalId,
+			goalLinkKind: transaction.goalLinkKind,
 			entryKind: transaction.entryKind,
 			isHidden: transaction.isHidden,
 			updatedAt: transaction.updatedAt,
@@ -156,6 +158,8 @@ function loadRuleSubjects(
 				reviewStatus: row.reviewStatus,
 				reviewerId: row.reviewerId,
 				attributedUserId: row.attributedUserId,
+				goalId: row.goalId,
+				goalLinkKind: row.goalLinkKind,
 				entryKind: row.entryKind,
 			},
 		};

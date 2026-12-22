@@ -1,17 +1,19 @@
 import { createHash } from "node:crypto";
 import { asc, eq, inArray } from "drizzle-orm";
 import {
+	goal,
 	transaction,
 	transactionSplit,
 	transactionSplitTag,
 	transactionTag,
 } from "@/db/schema";
-import { goalLinkOf } from "@/lib/contracts/goals";
+import { type GoalLinkFields, goalLinkOf } from "@/lib/contracts/goals";
 import type {
 	RuleApplyBatchSnapshot,
 	RuleApplyRowState,
 	RuleApplySplitState,
 } from "@/lib/contracts/transaction-rules";
+import { goalLinkColumns } from "@/lib/services/goal-links";
 import { clearNonMemberAttribution } from "@/lib/services/member-attribution";
 import type { DbExecutor } from "@/lib/services/payee-service";
 import { clearIneligibleReviewers } from "@/lib/services/review-policy";
@@ -203,6 +205,7 @@ export function changedSinceApply(
  * Puts every row back as the batch found it and deletes rows it inserted.
  * Members demoted or removed since the apply are not brought back: an open
  * Reviewer assignment falls back to Anyone and Member Attribution to Shared.
+ * A link to a Goal deleted since is not brought back either.
  */
 export function restoreRuleApplyBatch(
 	db: DbExecutor,
@@ -210,10 +213,23 @@ export function restoreRuleApplyBatch(
 	snapshot: RuleApplyBatchSnapshot,
 ): void {
 	const now = new Date();
+	const goalIds = new Set(
+		db
+			.select({ id: goal.id })
+			.from(goal)
+			.where(eq(goal.budgetId, budgetId))
+			.all()
+			.map(({ id }) => id),
+	);
+	// Unlinked states have no link fields, so name both columns to clear them.
+	const linkColumns = (fields: GoalLinkFields) => {
+		const link = goalLinkOf(fields);
+		return goalLinkColumns(link && goalIds.has(link.goalId) ? link : null);
+	};
 	for (const { before } of snapshot.rows) {
 		const { id, tagIds, splits, ...fields } = before;
 		db.update(transaction)
-			.set({ ...fields, updatedAt: now })
+			.set({ ...fields, ...linkColumns(fields), updatedAt: now })
 			.where(eq(transaction.id, id))
 			.run();
 		db.delete(transactionTag).where(eq(transactionTag.transactionId, id)).run();
@@ -227,7 +243,7 @@ export function restoreRuleApplyBatch(
 			.run();
 		for (const { tagIds: lineTagIds, ...line } of splits) {
 			db.insert(transactionSplit)
-				.values({ ...line, transactionId: id })
+				.values({ ...line, ...linkColumns(line), transactionId: id })
 				.run();
 			if (lineTagIds.length > 0) {
 				db.insert(transactionSplitTag)

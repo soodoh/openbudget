@@ -15,34 +15,21 @@ import {
 	SelectTrigger,
 	SelectValue,
 } from "@/components/ui/select";
+import { GOAL_LINK_KINDS, type Minor } from "@/lib/contracts/common";
 import {
-	GOAL_LINK_KIND_LABELS,
-	GOAL_LINK_KINDS,
-	type Minor,
-} from "@/lib/contracts/common";
-import {
-	type GoalDto,
 	type GoalLink,
 	type GoalLinkFields,
 	goalLinkAmountRefusal,
 	goalLinkGoalRefusal,
+	goalLinkLabel,
 	goalLinkOf,
+	type LinkableGoal,
 } from "@/lib/contracts/goals";
-
-/** What the Goal link controls need to know about each of the Budget's Goals. */
-export type LinkableGoal = Pick<GoalDto, "id" | "name" | "kind" | "isArchived">;
 
 const NO_GOAL = "__none__";
 const NO_GOAL_LABEL = "No Goal";
 
 const linkKey = (link: GoalLink) => `${link.goalLinkKind}:${link.goalId}`;
-
-/** "Spend from Goal: Japan Trip", or just the kind while the Goal is unknown. */
-function goalLinkLabel(link: GoalLink, goals: readonly LinkableGoal[]): string {
-	const kind = GOAL_LINK_KIND_LABELS[link.goalLinkKind];
-	const name = goals.find(({ id }) => id === link.goalId)?.name;
-	return name ? `${kind}: ${name}` : kind;
-}
 
 /** Every link a new choice can make: each active Goal with each kind it takes. */
 function goalLinkChoices(goals: readonly LinkableGoal[]): GoalLink[] {

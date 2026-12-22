@@ -1117,6 +1117,17 @@ function upgradeFromVersion8(
 	return { ...record, formatVersion: 9 };
 }
 
+/**
+ * Reads a formatVersion 9 file as version 10. Version 10 adds the optional
+ * `goalLinkKind` that goes with a Transaction Rule's `linkGoalId`; no version 9
+ * rule could be saved with a Link to Goal action.
+ */
+function upgradeFromVersion9(
+	record: Record<string, unknown>,
+): Record<string, unknown> {
+	return { ...record, formatVersion: 10 };
+}
+
 type KnownRowIds = Record<RuleRowReferenceKind, ReadonlySet<string>>;
 
 function missingRowReferencesWarning(dead: readonly RuleReference[]): string {
@@ -1138,7 +1149,7 @@ function missingRowReferencesWarning(dead: readonly RuleReference[]): string {
 /**
  * Reconciles Transaction Rules that name a Payee, Category, Tag or account
  * missing from the backup (for example a row deleted before the backup or
- * omitted by Fresh Start):
+ * omitted by Fresh Start), or a Goal, which backups never include:
  *
  * - Lossless dead references (`is` / `has_any` criteria with at least one
  *   surviving ID, `removeTagIds`, and optional Auto-Split line `payeeId` /
@@ -1146,7 +1157,8 @@ function missingRowReferencesWarning(dead: readonly RuleReference[]): string {
  *   state intact.
  * - Non-lossless dead references (widening criteria `is_not` / `has_none` /
  *   `has_all`, emptied `is` / `has_any` criteria, `setPayeeId`, `setCategory`,
- *   `convertToTransfer`, `addTagIds`, and Auto-Split line `categoryId`) are
+ *   `convertToTransfer`, `linkGoalId`, `addTagIds`, and Auto-Split line
+ *   `categoryId`) are
  *   converted to disabled+warned unresolved rules with zero source IDs
  *   surviving, instead of dropping the rule.
  * - Rules that already hold invalid blank slots (enabled or unwarned) are left
@@ -1161,6 +1173,7 @@ function reconcileRulesWithMissingReferences(backup: Backup): {
 		category: new Set(backup.categories.map(({ id }) => id)),
 		tag: new Set(backup.tags.map(({ id }) => id)),
 		account: new Set(backup.accounts.map(({ id }) => id)),
+		goal: new Set(),
 	};
 	const isDead = (reference: { kind: string; id: string }) => {
 		if (
@@ -1255,7 +1268,7 @@ function reconcileRulesWithMissingReferences(backup: Backup): {
 			...memberWarnings,
 			{
 				code: "transaction_rules_disabled",
-				message: `${one ? "A Transaction Rule was" : `${disabled.length} Transaction Rules were`} restored disabled in Needs Attention: ${names} named a Payee, Category, Tag or account missing from the backup. Review and fix ${one ? "it" : "them"} in Settings > Rules.`,
+				message: `${one ? "A Transaction Rule was" : `${disabled.length} Transaction Rules were`} restored disabled in Needs Attention: ${names} named a Payee, Category, Tag, account or Goal missing from the backup. Review and fix ${one ? "it" : "them"} in Settings > Rules.`,
 			},
 		],
 	};
@@ -1453,6 +1466,7 @@ export function parseOpenBudgetBackup(contents: string): MigrationParseResult {
 	if (formatVersion <= 6) upgraded = upgradeFromVersion6(upgraded);
 	if (formatVersion <= 7) upgraded = upgradeFromVersion7(upgraded);
 	if (formatVersion <= 8) upgraded = upgradeFromVersion8(upgraded);
+	if (formatVersion <= 9) upgraded = upgradeFromVersion9(upgraded);
 	const parsed = backupSchema.safeParse(upgraded);
 	if (!parsed.success)
 		return { ok: false, errors: [describeSchemaError(parsed.error)] };

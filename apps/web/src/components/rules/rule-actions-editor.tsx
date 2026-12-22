@@ -3,12 +3,16 @@ import { MemberAttributionSelect } from "@/components/member-attribution-control
 import { ReviewerSelect } from "@/components/reviewer-select";
 import { Input } from "@/components/ui/input";
 import {
+	GOAL_LINK_KIND_LABELS,
+	GOAL_LINK_KINDS,
+	type GoalLinkKind,
 	RULE_MEMO_MODE_LABELS,
 	RULE_MEMO_MODES,
 	type RuleMemoMode,
 	TRANSACTION_HIDE_ACTION_LABELS,
 	TRANSACTION_UNHIDE_ACTION_LABELS,
 } from "@/lib/contracts/common";
+import { goalLinkGoalRefusal } from "@/lib/contracts/goals";
 import type {
 	RuleActions,
 	RuleClassification,
@@ -16,6 +20,7 @@ import type {
 } from "@/lib/contracts/transaction-rules";
 import {
 	canShowRuleAttribution,
+	canShowRuleGoalLink,
 	type RuleNames,
 } from "@/lib/transaction-rule-summary";
 import { AutoSplitEditor, newAutoSplit } from "./auto-split-editor";
@@ -163,6 +168,15 @@ export function RuleActionsEditor({
 				readOnly={readOnly}
 				onChange={(next) => patch({ classification: next })}
 			/>
+
+			{canShowRuleGoalLink(names) && (
+				<RuleGoalLinkAction
+					actions={actions}
+					names={names}
+					readOnly={readOnly}
+					onChange={onChange}
+				/>
+			)}
 
 			<ActionRow label="Add Tags">
 				<IdListPicker
@@ -374,6 +388,91 @@ function RuleTransferAction({
 					</option>
 				))}
 			</select>
+		</ActionRow>
+	);
+}
+
+/**
+ * Link to Goal: the Goal, then how rows link to it. Choosing a Goal starts as
+ * a **Contribution**, which every Goal takes, so the two are always set together.
+ */
+function RuleGoalLinkAction({
+	actions,
+	names,
+	readOnly,
+	onChange,
+}: {
+	actions: RuleActions;
+	names: RuleNames;
+	readOnly: boolean;
+	onChange: (actions: RuleActions) => void;
+}) {
+	const { linkGoalId, goalLinkKind = "contribution", ...rest } = actions;
+	const goals = names.goals ?? [];
+	const selected = goals.find(({ id }) => id === linkGoalId);
+	return (
+		<ActionRow label="Link to Goal" htmlFor="rule-link-goal">
+			<select
+				id="rule-link-goal"
+				value={linkGoalId ?? LEAVE}
+				disabled={readOnly}
+				onChange={(event) => {
+					const next = goals.find(({ id }) => id === event.target.value);
+					onChange(
+						next
+							? {
+									...rest,
+									linkGoalId: next.id,
+									goalLinkKind:
+										goalLinkGoalRefusal(goalLinkKind, next.kind) === null
+											? goalLinkKind
+											: "contribution",
+								}
+							: rest,
+					);
+				}}
+				className={selectClass}
+			>
+				<option value={LEAVE}>Leave unchanged</option>
+				{linkGoalId !== undefined && !selected && (
+					<option value={linkGoalId}>Unknown Goal</option>
+				)}
+				{goals
+					.filter((goal) => !goal.isArchived || goal.id === linkGoalId)
+					.map((goal) => (
+						<option key={goal.id} value={goal.id}>
+							{goal.name}
+							{goal.isArchived ? " (archived)" : ""}
+						</option>
+					))}
+			</select>
+			{linkGoalId !== undefined && (
+				<select
+					aria-label="Goal link type"
+					value={goalLinkKind}
+					disabled={readOnly}
+					onChange={(event) =>
+						onChange({
+							...actions,
+							goalLinkKind: event.target.value as GoalLinkKind,
+						})
+					}
+					className={selectClass}
+				>
+					{GOAL_LINK_KINDS.map((kind) => (
+						<option
+							key={kind}
+							value={kind}
+							disabled={
+								selected !== undefined &&
+								goalLinkGoalRefusal(kind, selected.kind) !== null
+							}
+						>
+							{GOAL_LINK_KIND_LABELS[kind]}
+						</option>
+					))}
+				</select>
+			)}
 		</ActionRow>
 	);
 }

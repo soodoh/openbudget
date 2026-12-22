@@ -196,7 +196,7 @@ same-boundary pairs; unpaired transfer rows and `Owner` labels surface in
 
 ## OpenBudget JSON backups
 
-`sources/openbudget-json.ts` reads `formatVersion` 2 to 9 files written by
+`sources/openbudget-json.ts` reads `formatVersion` 2 to 10 files written by
 `ExportService.exportBackup`, and older unversioned exports (see
 [Legacy unversioned exports](#legacy-unversioned-exports)). A `formatVersion` above `BACKUP_FORMAT_VERSION`, or a top-level section
 it doesn't know, blocks the import with the "newer version of OpenBudget"
@@ -244,6 +244,7 @@ new version and adds the next one.
 | 7               | The release that includes this change       | Explicit unresolved blank slots (`[]` criteria, Auto-Split `categoryId: ""`) on disabled+warned rules                            |
 | 8               | The release that includes this change       | Off-budget Investment Account subtypes, per-account `valuationMode` and `cashSettlementBalance` fields, and `investmentHoldings` |
 | 9               | The release that includes this change       | Member Attribution rule support: optional per-split `attributedUserId` on Auto-Split `transactionRules` (`lines[]`)              |
+| 10              | The release that includes this change       | How a rule's Link to Goal action links rows: optional `goalLinkKind` in `transactionRules` actions                               |
 
 Never name the release for a `formatVersion` that hasn't shipped yet. Write "the
 release that includes this change" in the table, and a docs follow-up fills in
@@ -287,6 +288,12 @@ price when it is manually priced); otherwise the preview refuses the file.
 `upgradeFromVersion8` then reads a version 8 file as version 9. Version 9 adds
 optional per-split `attributedUserId` on Auto-Split Transaction Rule lines;
 version 8 rules omit it, so their lines inherit the row's Member Attribution.
+
+`upgradeFromVersion9` then reads a version 9 file as version 10. Version 10 adds
+the optional `goalLinkKind` that goes with a rule's `linkGoalId`. No version 9
+rule could be saved with a Link to Goal action, so there is nothing to convert.
+Backups leave Goals out, so a rule that links to one restores without the
+action, disabled in Needs Attention.
 
 Tests build an older backup with `backupAtVersion(backup, version)`
 (`__tests__/lib/backup-format-contract.ts`), which keeps the envelope and only

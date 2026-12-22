@@ -6,7 +6,9 @@ import {
 	transactionTag,
 } from "@/db/schema";
 import type { Day, Minor } from "@/lib/contracts/common";
+import { goalLinkOf } from "@/lib/contracts/goals";
 import { generateId } from "@/lib/id";
+import { goalLinkColumns } from "@/lib/services/goal-links";
 import type { DbExecutor } from "@/lib/services/payee-service";
 import {
 	attributedReviewerId,
@@ -191,6 +193,7 @@ export function ingestPostedRow(
 			reviewStatus: result.reviewStatus,
 			reviewerId: result.reviewerId,
 			attributedUserId: result.attributedUserId ?? null,
+			...goalLinkColumns(goalLinkOf(result)),
 			isHidden: result.isHidden,
 			entryKind: "normal",
 			importId: synced ? null : row.externalId,

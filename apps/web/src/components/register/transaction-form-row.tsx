@@ -6,10 +6,7 @@ import {
 	Split,
 } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import {
-	GoalLinkSelect,
-	type LinkableGoal,
-} from "@/components/goals/goal-link-controls";
+import { GoalLinkSelect } from "@/components/goals/goal-link-controls";
 import { MemberAttributionSelect } from "@/components/member-attribution-controls";
 import { TagPicker } from "@/components/tags/tag-picker";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -38,6 +35,7 @@ import {
 	type GoalLink,
 	goalLinkAmountRefusal,
 	goalLinkOf,
+	type LinkableGoal,
 } from "@/lib/contracts/goals";
 import type {
 	AccountSummary,

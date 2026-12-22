@@ -1,5 +1,7 @@
 import { transactionSplit } from "@/db/schema";
+import { goalLinkOf } from "@/lib/contracts/goals";
 import { generateId } from "@/lib/id";
+import { goalLinkColumns } from "@/lib/services/goal-links";
 import type { DbExecutor } from "@/lib/services/payee-service";
 import type { RuleSplitLine } from "@/lib/services/rule-engine-service";
 import { insertSplitTags } from "@/lib/services/transaction-split-persistence";
@@ -32,6 +34,7 @@ export function writeRuleSplitLines(
 					line.attributedUserId !== undefined
 						? line.attributedUserId
 						: attributedUserId,
+				...goalLinkColumns(goalLinkOf(line)),
 				createdAt: now,
 				updatedAt: now,
 			})),
