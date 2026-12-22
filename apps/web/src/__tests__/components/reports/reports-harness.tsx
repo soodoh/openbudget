@@ -18,6 +18,7 @@ import {
 	MAY,
 	type ReportHandler,
 } from "@/__tests__/components/reports/report-stub";
+import { savedReportsStub } from "@/__tests__/components/reports/saved-reports-stub";
 import { spendingBreakdownStub } from "@/__tests__/components/reports/spending-breakdown-stub";
 import { spendingTrendsStub } from "@/__tests__/components/reports/spending-trends-stub";
 import { AppShell } from "@/components/app-shell";
@@ -93,6 +94,7 @@ export async function renderReports() {
 					currency="USD"
 					timezone="America/Los_Angeles"
 					mode="zero_based"
+					readOnly={false}
 				/>
 			</AmountsWorkspace>
 		</QueryClientProvider>,
@@ -160,6 +162,7 @@ export async function renderReportsInShell(width: number) {
 									currency="USD"
 									timezone="America/Los_Angeles"
 									mode="zero_based"
+									readOnly={false}
 								/>
 							</AppShell>
 						</TooltipProvider>
@@ -202,8 +205,10 @@ export function stubReports({
 	members = [ANA],
 	showAttributionOnSolo = false,
 	mode = "zero_based",
+	savedReports = savedReportsStub(),
 	...overrides
 }: {
+	savedReports?: ReturnType<typeof savedReportsStub>;
 	mode?: BudgetMode;
 	role?: BudgetRole;
 	members?: { userId: string; name: string }[];
@@ -218,7 +223,7 @@ export function stubReports({
 			),
 		]),
 	);
-	const requests = vi.fn(async (url: string) => {
+	const requests = vi.fn(async (url: string, init?: RequestInit) => {
 		const [path, query] = url.split("?");
 		const params = new URLSearchParams(query);
 		const range = {
@@ -244,6 +249,7 @@ export function stubReports({
 		if (path.endsWith("/grid")) return Response.json({ groups: GROUPS });
 		if (path.endsWith("/payees")) return Response.json(PAYEES);
 		if (path.endsWith("/tags")) return Response.json(TAGS);
+		if (path.endsWith("/saved-reports")) return savedReports(init);
 		throw new Error(`Unexpected request ${url}`);
 	});
 	vi.stubGlobal("fetch", requests);
