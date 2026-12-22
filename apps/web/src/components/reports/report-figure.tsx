@@ -1,4 +1,9 @@
 import { createContext, use } from "react";
+import {
+	Tooltip,
+	TooltipContent,
+	TooltipTrigger,
+} from "@/components/ui/tooltip";
 import type { ReportDrillDownTargetInput } from "@/lib/contracts/report-drill-down";
 import { cn } from "@/lib/utils";
 
@@ -18,28 +23,35 @@ export const ReportDrillDownContext = createContext<{
 }>({ openId: null, open: () => {} });
 
 /**
- * A figure that opens the drill-down drawer. A zero has nothing to list, so it
- * renders as plain content.
+ * A figure that opens the drill-down drawer. A zero `amount` has nothing to
+ * list, so it renders as plain content; leave `amount` out when a zero can still
+ * have transactions behind it. `tooltip` shows on hover and focus.
  */
 export function ReportFigure({
 	id,
 	title,
 	target,
 	amount,
+	tooltip,
 	className,
 	children,
 	...props
-}: ReportFigureSource & { amount: number } & Pick<
+}: ReportFigureSource & {
+	amount?: number;
+	tooltip?: React.ReactNode;
+} & Pick<
 		React.ComponentProps<"button">,
 		"aria-label" | "className" | "style" | "children"
 	>) {
 	const { openId, open } = use(ReportDrillDownContext);
 	if (amount === 0) return children;
-	return (
+	const hint = `Show transactions for ${title}`;
+	const button = (
 		<button
 			type="button"
 			id={id}
-			title={`Show transactions for ${title}`}
+			// The browser's own tooltip would cover ours.
+			{...(tooltip ? { "aria-description": hint } : { title: hint })}
 			aria-current={openId === id || undefined}
 			onClick={() => open({ id, title, target })}
 			className={cn(
@@ -55,5 +67,12 @@ export function ReportFigure({
 		>
 			{children}
 		</button>
+	);
+	if (!tooltip) return button;
+	return (
+		<Tooltip>
+			<TooltipTrigger render={button} />
+			<TooltipContent>{tooltip}</TooltipContent>
+		</Tooltip>
 	);
 }

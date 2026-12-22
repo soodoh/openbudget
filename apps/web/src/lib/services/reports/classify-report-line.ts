@@ -17,7 +17,7 @@ export function classifyReportLine(
 	categoryById: Map<string, LedgerCategoryMeta>,
 ): LineRole {
 	// Uncategorized cross-boundary transfers (Budget <-> Tracking) are excluded by default
-	if (line.isCrossBoundaryTransfer && line.categoryId === null) {
+	if (line.isTransfer && line.categoryId === null) {
 		return "excluded";
 	}
 	if (line.categoryId === null) {
