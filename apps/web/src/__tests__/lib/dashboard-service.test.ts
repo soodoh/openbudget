@@ -1,3 +1,4 @@
+import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as schema from "@/db/schema";
 import { generateId } from "@/lib/id";
@@ -203,6 +204,8 @@ describe("DashboardService", () => {
 		expect(dashboard.today).toBe("2026-03-15");
 		expect(dashboard.widgets.map((w) => [w.id, w.visible])).toEqual([
 			["budget_snapshot", true],
+			["cash_flow", true],
+			["net_worth", true],
 			["accounts_summary", true],
 		]);
 
@@ -576,7 +579,9 @@ describe("DashboardService", () => {
 		});
 
 		// 1) Hide budget_snapshot -> accounts_summary runs, budget grid / target / category queries must NOT run.
-		prefs.update(ownerId, zb.id, { hiddenWidgetIds: ["budget_snapshot"] });
+		prefs.update(ownerId, zb.id, {
+			hiddenWidgetIds: ["budget_snapshot", "net_worth", "cash_flow"],
+		});
 		const rec1 = recordSqlQueries(db);
 		const onlyAccounts = await dashboardService.getDashboard(ownerId, zb.id, {
 			now: new Date("2026-03-15T00:00:00Z"),
@@ -587,6 +592,8 @@ describe("DashboardService", () => {
 		expect(onlyAccounts.payloads.accounts_summary).toBeDefined();
 		expect(onlyAccounts.widgets).toEqual([
 			expect.objectContaining({ id: "budget_snapshot", visible: false }),
+			expect.objectContaining({ id: "cash_flow", visible: false }),
+			expect.objectContaining({ id: "net_worth", visible: false }),
 			expect.objectContaining({ id: "accounts_summary", visible: true }),
 		]);
 		expect(
@@ -598,7 +605,9 @@ describe("DashboardService", () => {
 		).toEqual([]);
 
 		// 2) Hide accounts_summary -> budget_snapshot runs, accounts summary query must NOT run.
-		prefs.update(ownerId, zb.id, { hiddenWidgetIds: ["accounts_summary"] });
+		prefs.update(ownerId, zb.id, {
+			hiddenWidgetIds: ["accounts_summary", "net_worth", "cash_flow"],
+		});
 		const rec2 = recordSqlQueries(db);
 		const onlyBudget = await dashboardService.getDashboard(ownerId, zb.id, {
 			now: new Date("2026-03-15T00:00:00Z"),
@@ -613,9 +622,14 @@ describe("DashboardService", () => {
 			),
 		).toBe(false);
 
-		// 3) Hide BOTH -> ZERO ledger, account, category, or scheduled transaction queries run.
+		// 3) Hide ALL -> ZERO ledger, account, category, or scheduled transaction queries run.
 		prefs.update(ownerId, zb.id, {
-			hiddenWidgetIds: ["budget_snapshot", "accounts_summary"],
+			hiddenWidgetIds: [
+				"budget_snapshot",
+				"net_worth",
+				"cash_flow",
+				"accounts_summary",
+			],
 		});
 		const rec3 = recordSqlQueries(db);
 		const noneVisible = await dashboardService.getDashboard(ownerId, zb.id, {
@@ -677,6 +691,8 @@ describe("DashboardService", () => {
 		);
 		expect(viewerDash.widgets.map((w) => [w.id, w.visible])).toEqual([
 			["accounts_summary", true],
+			["net_worth", true],
+			["cash_flow", true],
 			["budget_snapshot", false],
 		]);
 		expect("budget_snapshot" in viewerDash.payloads).toBe(false);
@@ -689,6 +705,8 @@ describe("DashboardService", () => {
 			});
 			expect(dash.widgets.map((w) => [w.id, w.visible])).toEqual([
 				["budget_snapshot", true],
+				["net_worth", true],
+				["cash_flow", true],
 				["accounts_summary", true],
 			]);
 			expect(dash.payloads.budget_snapshot).toBeDefined();
@@ -702,5 +720,203 @@ describe("DashboardService", () => {
 		await expect(
 			dashboardService.getDashboard(ownerId, "missing-id"),
 		).rejects.toThrow(expect.objectContaining({ status: 404 }));
+	});
+
+	it("completes the worked acceptance example (T2 + T3): skips the hidden Net Worth Trend and excludes the transfer to Tracking from Cash Flow", async () => {
+		const accounts = new AccountService(db);
+		const transactions = new TransactionService(db);
+		const budget = new BudgetService(db).create(ownerId, {
+			name: "Worked Example",
+			currency: "USD",
+			mode: "zero_based",
+			timezone: "UTC",
+		});
+		const open = (
+			name: string,
+			type: "checking" | "credit_card" | "real_estate",
+			openingBalance: number,
+		) =>
+			accounts.create(
+				budget.id,
+				{ name, type, openingBalance, openingDate: "2026-03-01" },
+				"owner",
+			);
+		const checking = open("Checking", "checking", 500_000);
+		open("Visa", "credit_card", -120_000);
+		const house = open("House", "real_estate", 20_000_000);
+		for (const amount of [600_000, -400_000]) {
+			transactions.create(
+				budget.id,
+				{ accountId: checking.id, date: "2026-03-10", amount },
+				"owner",
+			);
+		}
+		const categories = new CategoryService(db);
+		const { id: categoryId } = categories.createCategory(
+			budget.id,
+			categories.createGroup(budget.id, { name: "Savings" }).id,
+			{ name: "Home" },
+		);
+		transactions.create(
+			budget.id,
+			{
+				accountId: checking.id,
+				categoryId,
+				date: "2026-03-11",
+				amount: -50_000,
+				transferAccountId: house.id,
+			},
+			"owner",
+		);
+		// Zero-Based Mode no longer lets a new transfer to a Tracking Account go
+		// uncategorized, but a stored one still stays out of Cash Flow.
+		db.update(schema.transaction)
+			.set({ categoryId: null })
+			.where(eq(schema.transaction.categoryId, categoryId))
+			.run();
+		new DashboardPreferencesService(db).update(ownerId, budget.id, {
+			hiddenWidgetIds: ["net_worth"],
+		});
+
+		const recording = recordSqlQueries(db);
+		const dashboard = await new DashboardService(db).getDashboard(
+			ownerId,
+			budget.id,
+			{ now: new Date("2026-03-15T12:00:00Z") },
+		);
+		recording.restore();
+
+		expect("net_worth" in dashboard.payloads).toBe(false);
+		// Only the Net Worth report reads Account Balance Snapshots here.
+		expect(
+			recording.queries.filter((sql) => /account_balance_snapshot/i.test(sql)),
+		).toEqual([]);
+		expect(dashboard.payloads.cash_flow).toMatchObject({
+			month: "2026-03",
+			income: 600_000,
+			expenses: 400_000,
+			net: 200_000,
+		});
+		expect(dashboard.payloads.cash_flow?.savingsRate).toBeCloseTo(1 / 3, 10);
+		expect(dashboard.payloads.cash_flow?.months).toEqual([
+			{ month: "2025-10", income: 0, expenses: 0, net: 0 },
+			{ month: "2025-11", income: 0, expenses: 0, net: 0 },
+			{ month: "2025-12", income: 0, expenses: 0, net: 0 },
+			{ month: "2026-01", income: 0, expenses: 0, net: 0 },
+			{ month: "2026-02", income: 0, expenses: 0, net: 0 },
+			{ month: "2026-03", income: 600_000, expenses: 400_000, net: 200_000 },
+		]);
+	});
+
+	it("trends Net Worth over six months across Budget and Tracking Accounts, with the change and the account families", async () => {
+		const accounts = new AccountService(db);
+		const budget = new BudgetService(db).create(ownerId, {
+			name: "Net Worth",
+			currency: "USD",
+			mode: "zero_based",
+			timezone: "UTC",
+		});
+		const open = (
+			name: string,
+			type: "checking" | "credit_card" | "real_estate",
+			openingBalance: number,
+		) =>
+			accounts.create(
+				budget.id,
+				{ name, type, openingBalance, openingDate: "2025-12-01" },
+				"owner",
+			);
+		const checking = open("Checking", "checking", 500_000);
+		open("Visa", "credit_card", -120_000);
+		open("House", "real_estate", 20_000_000);
+		new TransactionService(db).create(
+			budget.id,
+			{ accountId: checking.id, date: "2026-04-10", amount: 100_000 },
+			"owner",
+		);
+
+		const dashboard = await new DashboardService(db).getDashboard(
+			ownerId,
+			budget.id,
+			{ now: new Date("2026-06-15T12:00:00Z") },
+		);
+
+		expect(dashboard.payloads.net_worth).toEqual({
+			netWorth: 20_480_000,
+			change: {
+				amount: 100_000,
+				ratio: 100_000 / 20_380_000,
+				sinceMonth: "2026-01",
+			},
+			families: [
+				{ family: "cash", label: "Cash", netWorth: 600_000 },
+				{ family: "credit_cards", label: "Credit Cards", netWorth: -120_000 },
+				{ family: "tracking", label: "Tracking", netWorth: 20_000_000 },
+			],
+			points: [
+				{ month: "2026-01", isToday: false, netWorth: 20_380_000 },
+				{ month: "2026-02", isToday: false, netWorth: 20_380_000 },
+				{ month: "2026-03", isToday: false, netWorth: 20_380_000 },
+				{ month: "2026-04", isToday: false, netWorth: 20_480_000 },
+				{ month: "2026-05", isToday: false, netWorth: 20_480_000 },
+				{ month: "2026-06", isToday: true, netWorth: 20_480_000 },
+			],
+		});
+	});
+
+	it("applies Forecast Mode refund and hidden-transaction rules to Cash Flow, with no Savings Rate without income", async () => {
+		const categories = new CategoryService(db);
+		const transactions = new TransactionService(db);
+		const budget = new BudgetService(db).create(ownerId, {
+			name: "Forecast Cash Flow",
+			currency: "USD",
+			mode: "forecast",
+			timezone: "UTC",
+		});
+		const checking = new AccountService(db).create(
+			budget.id,
+			{
+				name: "Checking",
+				type: "checking",
+				openingBalance: 500_000,
+				openingDate: "2026-01-01",
+			},
+			"owner",
+		);
+		const group = categories.createGroup(budget.id, {
+			name: "Living",
+			kind: "expense",
+		});
+		const dining = categories.createCategory(budget.id, group.id, {
+			name: "Dining",
+		});
+		const post = (amount: number, isHidden = false) =>
+			transactions.create(
+				budget.id,
+				{
+					accountId: checking.id,
+					categoryId: dining.id,
+					date: "2026-03-05",
+					amount,
+					isHidden,
+				},
+				"owner",
+			);
+		post(-30_000);
+		post(5_000);
+		post(-99_000, true);
+
+		const dashboard = await new DashboardService(db).getDashboard(
+			ownerId,
+			budget.id,
+			{ now: new Date("2026-03-15T12:00:00Z") },
+		);
+
+		expect(dashboard.payloads.cash_flow).toMatchObject({
+			income: 0,
+			expenses: 25_000,
+			net: -25_000,
+			savingsRate: null,
+		});
 	});
 });
