@@ -3,6 +3,7 @@ import {
 	CalendarSync,
 	ChartNoAxesCombined,
 	ClipboardCheck,
+	Landmark,
 	LayoutDashboard,
 	type LucideIcon,
 	Settings,
@@ -27,6 +28,7 @@ export interface WorkspaceNavItem {
 		| DashboardLandingRoutePath
 		| "/budgets/$budgetId/goals"
 		| "/budgets/$budgetId/investments"
+		| "/budgets/$budgetId/loans"
 		| "/budgets/$budgetId/review"
 		| "/budgets/$budgetId/settings";
 	readonly icon: LucideIcon;
@@ -54,6 +56,12 @@ export const workspaceNavigation: readonly WorkspaceNavItem[] = [
 		icon: Target,
 		section: "goals",
 		modes: BUDGET_MODES.filter((mode) => goalModeRefusal(mode) === null),
+	},
+	{
+		label: "Loan Planner",
+		to: "/budgets/$budgetId/loans",
+		icon: Landmark,
+		section: "loans",
 	},
 	{
 		label: DASHBOARD_LANDING_TAB_LABELS.recurring,

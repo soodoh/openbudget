@@ -1,7 +1,8 @@
 import { asc, eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 import * as schema from "@/db/schema";
-import { ACCOUNT_TYPES } from "@/lib/contracts/common";
+import { ACCOUNT_TYPES, isLoanAccountType } from "@/lib/contracts/common";
+import { DEFAULT_LOAN_TERMS } from "@/lib/contracts/loans";
 import type { MonarchImportOverrides } from "@/lib/contracts/migration";
 import { generateId } from "@/lib/id";
 import { MigrationImportService } from "@/lib/migration/migration-import-service";
@@ -292,9 +293,15 @@ describe("Migration Import: Monarch Money Preview overrides", () => {
 			budgetAccounts: 4,
 			trackingAccounts: 5,
 			investmentAccounts: 7,
+			loanAccounts: 6,
 		});
 
-		expect(accountsOf(await commit(input))).toEqual(
+		const budgetId = await commit(input);
+		for (const { type, loanTerms } of new AccountService(db).list(budgetId))
+			expect(loanTerms).toEqual(
+				isLoanAccountType(type) ? DEFAULT_LOAN_TERMS : null,
+			);
+		expect(accountsOf(budgetId)).toEqual(
 			Object.fromEntries(
 				ACCOUNT_TYPES.map((type, index) => [
 					`${type} account`,

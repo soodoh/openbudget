@@ -446,6 +446,7 @@ export function InvestmentAccountDetailView({
 				<EditAccountDialog
 					budgetId={budgetId}
 					account={account}
+					currency={budgetCurrency}
 					open={editAccountOpen}
 					onOpenChange={setEditAccountOpen}
 				/>

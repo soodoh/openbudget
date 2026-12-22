@@ -14,6 +14,7 @@ import type {
 	FreshStartRolloverBalance,
 } from "@/lib/contracts/forecast";
 import { captureVisual } from "../capture";
+import { restoreVisualStubs, stubVisualApi } from "../fixtures";
 import { VISUAL_BUDGET_ID, VISUAL_NOW } from "../fixtures/zero-based-budget";
 import { renderVisual } from "../helpers";
 
@@ -66,17 +67,16 @@ const balances: FreshStartRolloverBalance[] = [
 ];
 
 async function openReviewStep(mode: BudgetMode, viewport: "desktop" | "phone") {
-	vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
-		const url = new URL(String(input), location.origin);
-		const path = url.pathname.replace(`/api/budgets/${VISUAL_BUDGET_ID}/`, "");
-		if (path === "bank-sync")
-			return Response.json({ connections: [], providers: [] });
-		if (path === "members") return Response.json([]);
-		if (path === "fresh-start/flex-bucket-suggestions")
-			return Response.json(suggestions);
-		if (path === "fresh-start/rollover-balances")
-			return Response.json(balances);
-		throw new Error(`Unexpected visual request: ${url.pathname}`);
+	stubVisualApi((url) => {
+		const path = new URL(url, location.origin).pathname.replace(
+			`/api/budgets/${VISUAL_BUDGET_ID}/`,
+			"",
+		);
+		if (path === "bank-sync") return { connections: [], providers: [] };
+		if (path === "members") return [];
+		if (path === "fresh-start/flex-bucket-suggestions") return suggestions;
+		if (path === "fresh-start/rollover-balances") return balances;
+		if (path === "fresh-start/investment-accounts") return [];
 	});
 	const budget: BudgetSummary = {
 		id: VISUAL_BUDGET_ID,
@@ -107,10 +107,7 @@ beforeEach(() => {
 	vi.setSystemTime(VISUAL_NOW);
 });
 
-afterEach(() => {
-	vi.useRealTimers();
-	vi.restoreAllMocks();
-});
+afterEach(restoreVisualStubs);
 
 describe("Fresh Start Forecast review steps", () => {
 	it.for(["desktop", "phone"] as const)(

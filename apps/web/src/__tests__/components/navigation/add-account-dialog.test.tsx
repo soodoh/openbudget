@@ -80,3 +80,78 @@ it("allows selecting a typed Tracking Account subtype, locks On-Budget off, and 
 		openingDate: "2026-04-01",
 	});
 });
+
+it("adds a Loan Account from what is owed as a positive amount, with its terms", async () => {
+	await page.viewport(960, 900);
+	const bodies: unknown[] = [];
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async (url: string, init?: RequestInit) => {
+			if (url !== accountsUrl || init?.method !== "POST")
+				throw new Error(`Unexpected request ${url}`);
+			bodies.push(JSON.parse(String(init.body)));
+			return Response.json({ id: "new-loan" }, { status: 201 });
+		}),
+	);
+	await render(
+		<QueryClientProvider client={new QueryClient()}>
+			<AddAccountDialog budgetId="household" currency="USD" />
+		</QueryClientProvider>,
+	);
+	await page.getByRole("button", { name: "Add Account" }).click();
+	const dialog = page.getByRole("dialog", { name: "Add Account" });
+	await expect
+		.element(dialog.getByRole("group", { name: "Loan terms" }))
+		.not.toBeInTheDocument();
+	await dialog.getByLabelText("Account Name").fill("Home");
+	await dialog.getByRole("combobox", { name: "Account Type" }).click();
+	await page.getByRole("option", { name: "Mortgage" }).click();
+	await expect
+		.element(dialog.getByRole("switch", { name: "On-Budget" }))
+		.toBeDisabled();
+
+	const owed = dialog.getByLabelText("Amount Owed (USD)");
+	const minimum = dialog.getByLabelText("Minimum Monthly Payment (USD)");
+	const escrow = dialog.getByLabelText("Monthly Escrow and Fees (USD)");
+	const submit = dialog.getByRole("button", { name: "Add Account" });
+	const alert = dialog.getByRole("alert");
+	await dialog.getByLabelText("Opening Date").fill("2026-04-01");
+	await dialog.getByLabelText("APR %").fill("6.25");
+	await dialog.getByLabelText("Payment Due Day").fill("17");
+
+	await owed.fill("-284500");
+	await submit.click();
+	await expect
+		.element(alert)
+		.toMatchTextContent("Enter what you owe as a positive amount");
+	await owed.fill("284500");
+	await minimum.fill("-1");
+	await submit.click();
+	await expect
+		.element(alert)
+		.toMatchTextContent("Payments must be nonnegative");
+	await minimum.fill("400");
+	await escrow.fill("400.01");
+	await submit.click();
+	await expect.element(alert).toMatchTextContent("they can't exceed it");
+	expect(bodies).toEqual([]);
+
+	await escrow.fill("50");
+	await submit.click();
+	await expect.element(dialog).not.toBeInTheDocument();
+	expect(bodies).toEqual([
+		{
+			name: "Home",
+			type: "loan_mortgage",
+			onBudget: false,
+			loanTerms: {
+				aprBasisPoints: 625,
+				minimumPayment: 40_000,
+				monthlyEscrowFees: 5_000,
+				paymentDueDay: 17,
+			},
+			openingBalance: -28_450_000,
+			openingDate: "2026-04-01",
+		},
+	]);
+});

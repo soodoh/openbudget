@@ -14,6 +14,7 @@ import {
 	type AccountType,
 	BUDGET_ACCOUNT_TYPES,
 	INVESTMENT_ACCOUNT_TYPES,
+	LOAN_ACCOUNT_TYPES,
 	TRACKING_ACCOUNT_TYPES,
 } from "@/lib/contracts/common";
 
@@ -23,6 +24,7 @@ const ACCOUNT_TYPE_GROUPS: readonly {
 }[] = [
 	{ label: "Budget Accounts", types: BUDGET_ACCOUNT_TYPES },
 	{ label: "Investment Accounts", types: INVESTMENT_ACCOUNT_TYPES },
+	{ label: "Loan Accounts", types: LOAN_ACCOUNT_TYPES },
 	{ label: "Tracking Accounts", types: TRACKING_ACCOUNT_TYPES },
 ];
 

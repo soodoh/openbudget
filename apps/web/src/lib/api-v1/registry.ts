@@ -14,6 +14,7 @@ import {
 	updateCategory,
 	updateCategoryGroup,
 } from "./endpoints/categories";
+import { createGoal, listGoals, updateGoal } from "./endpoints/goals";
 import { getMonth, updateMonth } from "./endpoints/months";
 import { createPayee, listPayees, updatePayee } from "./endpoints/payees";
 import {
@@ -77,6 +78,9 @@ export const API_V1_ENDPOINTS: readonly ApiV1Endpoint[] = [
 	listTargets,
 	createTarget,
 	updateTarget,
+	listGoals,
+	createGoal,
+	updateGoal,
 	listScheduledTransactions,
 	getScheduledTransaction,
 	createScheduledTransaction,

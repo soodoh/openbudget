@@ -1,5 +1,65 @@
 # web
 
+## 0.65.0
+
+### Minor Changes
+
+- a643bab: Loan Accounts can post their own interest. On each payment due date, a loan adds one editable transaction for that month's interest plus its escrow and fees, starting with the first due date after you add it, or after this upgrade for a loan you already have. It is on for manual loans and off for loans linked to a Bank Connection; change it in Edit Account.
+
+## 0.64.1
+
+### Patch Changes
+
+- c510c9d: Label Investment Accounts as "Investment" and Loan Accounts as "Loan" in the transfer suggestions and the transfer account list, instead of "Tracking".
+
+## 0.64.0
+
+### Minor Changes
+
+- 3b6c9ac: Add off-budget Loan Accounts for mortgages and auto, student, personal, medical and other debt. Each stores its APR, minimum monthly payment, escrow and fees, and payment due day. Pay Down Goals use those terms, and Fresh Start and Budget Backups carry them over.
+
+## 0.63.3
+
+### Patch Changes
+
+- a8be935: Undo of a retroactive Transaction Rule apply no longer fails when a Category, Payee or Tag the transaction had was deleted or merged away. The transaction is restored without it.
+
+## 0.63.2
+
+### Patch Changes
+
+- f36ae81: Give Pay Down Goals one payoff estimate when two liabilities have the same APR and balance, whatever order the accounts are in.
+
+## 0.63.1
+
+### Patch Changes
+
+- e2390d6: Enter Now is no longer offered for a Scheduled Transaction that transfers between a Budget Account and a Tracking Account without a Category, such as after its Category was deleted. Recurring, the Dashboard and the register say the schedule needs one.
+
+## 0.63.0
+
+### Minor Changes
+
+- 228e818: Add Goals Progress (Forecast Mode, shown once a Goal is active) and Investments Summary (shown once an Investment Account is open) bands to the Dashboard.
+
+## 0.62.0
+
+### Minor Changes
+
+- c72a994: The Public API now reads, creates and updates Forecast Mode Goals at `/api/v1/budgets/{budgetId}/goals`, with Delta Sync. Creating, editing or deleting a Goal, including its Fund Allocations and linked debts, now moves the Budget Revision.
+
+## 0.61.3
+
+### Patch Changes
+
+- a03be34: Saved Reports filtered by a Category now follow it when the Category is deleted and its transactions are reassigned to another one. Before, the filter was dropped and the report covered every Category. The expense Category linked to a Pay Down Goal's liability follows it too, so the Double-Count Guard keeps working.
+
+## 0.61.2
+
+### Patch Changes
+
+- 20e6f22: A Pay Down Goal with no liability left that it can pay down, such as after its only card is closed, now plans nothing and no longer lowers Left to Budget.
+
 ## 0.61.1
 
 ### Patch Changes

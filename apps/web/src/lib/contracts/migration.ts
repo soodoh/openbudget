@@ -264,7 +264,7 @@ export interface MigrationPreviewAccount {
 	canOverrideAsCreditCard: boolean;
 	/** Null when the source has no Starting Balance to anchor. */
 	openingAnchor: MigrationPreviewOpeningAnchor | null;
-	family: "budget" | "tracking" | "investment";
+	family: "budget" | "tracking" | "investment" | "loan";
 	onBudget: boolean;
 	closed: boolean;
 	transactionCount: number;
@@ -342,6 +342,7 @@ export interface MigrationPreviewCounts {
 	budgetAccounts: number;
 	trackingAccounts: number;
 	investmentAccounts: number;
+	loanAccounts: number;
 	closedAccounts: number;
 	categoryGroups: number;
 	categories: number;

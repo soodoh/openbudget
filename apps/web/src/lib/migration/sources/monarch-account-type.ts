@@ -2,7 +2,9 @@ import {
 	type AccountType,
 	isBudgetAccountType,
 	isInvestmentAccountType,
+	isLoanAccountType,
 } from "@/lib/contracts/common";
+import { DEFAULT_LOAN_TERMS } from "@/lib/contracts/loans";
 import type { NormalizedAccount } from "../normalized-import";
 
 /** "Ira's Checking" is a bank account, whatever else its name says. */
@@ -34,10 +36,15 @@ export function defaultMonarchAccountType(name: string): AccountType {
 /** The account fields that follow from its type. */
 export function monarchAccountClassification(
 	type: AccountType,
-): Pick<NormalizedAccount, "type" | "onBudget" | "valuationMode"> {
+): Pick<
+	NormalizedAccount,
+	"type" | "onBudget" | "valuationMode" | "loanTerms"
+> {
 	return {
 		type,
 		onBudget: isBudgetAccountType(type),
+		// Monarch exports no loan terms; the user fills them in after the import.
+		loanTerms: isLoanAccountType(type) ? { ...DEFAULT_LOAN_TERMS } : null,
 		// Monarch exports no Holdings, so the ledger holds the account's value.
 		...(isInvestmentAccountType(type) && { valuationMode: "balance_only" }),
 	};

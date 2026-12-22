@@ -90,6 +90,12 @@ export interface RecurringOccurrenceDto {
 	 * destination is closed, so none of its occurrences can be posted.
 	 */
 	cannotPost: boolean;
+	/**
+	 * The schedule or a split line transfers between a Budget Account and a
+	 * Tracking Account without a Category the Budget Mode requires, so none of
+	 * its occurrences can be posted until it has one.
+	 */
+	needsCategory: boolean;
 	/** The schedule's amount, signed from its account's point of view. */
 	expectedAmount: Minor;
 	status: RecurringOccurrenceStatus;
@@ -106,17 +112,21 @@ export interface RecurringOccurrenceDto {
 	resolution: RecurringResolutionDto | null;
 }
 
+type EnterableOccurrence = Pick<
+	RecurringOccurrenceDto,
+	| "scheduleStatus"
+	| "status"
+	| "override"
+	| "resolution"
+	| "cannotPost"
+	| "needsCategory"
+>;
+
 /**
- * Whether an Editor can Enter Now: an Active schedule's occurrence, past or
- * future, that nothing yet resolves, that has no Skip or Link override and
- * that posts to no closed account.
+ * An Active schedule's occurrence, past or future, that nothing yet resolves,
+ * that has no Skip or Link override and that posts to no closed account.
  */
-export function canEnterOccurrence(
-	occurrence: Pick<
-		RecurringOccurrenceDto,
-		"scheduleStatus" | "status" | "override" | "resolution" | "cannotPost"
-	>,
-): boolean {
+function isOpenToEnter(occurrence: EnterableOccurrence): boolean {
 	return (
 		occurrence.scheduleStatus === "active" &&
 		occurrence.status !== "skipped" &&
@@ -124,6 +134,22 @@ export function canEnterOccurrence(
 		occurrence.resolution === null &&
 		!occurrence.cannotPost
 	);
+}
+
+/** Whether an Editor can Enter Now. */
+export function canEnterOccurrence(occurrence: EnterableOccurrence): boolean {
+	return isOpenToEnter(occurrence) && !occurrence.needsCategory;
+}
+
+/** Why Enter Now is withheld from a schedule that lacks a required Category. */
+export const SCHEDULE_NEEDS_CATEGORY_REASON =
+	"Add a Category to this schedule to Enter Now";
+
+/** Whether a missing Category is all that withholds Enter Now. */
+export function isWithheldForCategory(
+	occurrence: EnterableOccurrence,
+): boolean {
+	return isOpenToEnter(occurrence) && occurrence.needsCategory;
 }
 
 /** How an occurrence is named in the List: its Payee, or the transfer. */

@@ -3,37 +3,15 @@ import { z } from "zod";
 import { payee } from "@/db/schema";
 import { type BudgetRole, isSystemPayeeName } from "@/lib/contracts/common";
 import type { MergePayeesInput, PayeeSummary } from "@/lib/contracts/ledger";
-import { PAYEE_FOREIGN_KEY_KINDS } from "@/lib/services/payee-references";
 import {
-	type DbExecutor,
 	type LedgerDb,
 	ledgerInput,
 	PayeeService,
 	requireWriteRole,
 	ServiceError,
 } from "@/lib/services/payee-service";
-import { repointSavedReportPayees } from "@/lib/services/saved-report-service";
-
-export interface PayeeMergedContext {
-	/** The merge's database transaction; writes made here commit or roll back with it. */
-	tx: DbExecutor;
-	budgetId: string;
-	survivorId: string;
-	sourceIds: string[];
-	/** Names of the deleted source Payees, in `sourceIds` order. */
-	sourceNames: string[];
-	/** The merge dialog's "Create Rename Payee rule" checkbox. */
-	createRenameRule: boolean;
-	actorRole: BudgetRole;
-}
-
-/**
- * Per-merge follow-up seam for spec #48 ("Create Rename Payee Transaction
- * Rule"). Runs inside the merge transaction; throwing rolls the merge back.
- */
-export interface PayeeMergeHooks {
-	onMerged?: (context: PayeeMergedContext) => void;
-}
+import { repointReferences } from "@/lib/services/reference-repointing";
+import { createRenamePayeeRules } from "@/lib/services/transaction-rule-payee-merge";
 
 const mergeInput = z.object({
 	survivorId: z.string().min(1),
@@ -46,15 +24,15 @@ export class PayeeMergeService {
 	constructor(private readonly db: LedgerDb) {}
 
 	/**
-	 * Repoints every reference kind from the sources to the survivor, including
-	 * Saved Report filters, then deletes the sources, in one transaction. The survivor keeps its own name,
-	 * Hide and auto-categorization settings; its next qualifying save relearns.
+	 * Repoints every reference from the sources to the survivor, deletes the
+	 * sources, then adds the Rename Payee rules if asked, in one transaction. The
+	 * survivor keeps its own name, Hide and auto-categorization settings; its next
+	 * qualifying save relearns.
 	 */
 	merge(
 		budgetId: string,
 		draft: MergePayeesInput,
 		actorRole: BudgetRole,
-		hooks: PayeeMergeHooks = {},
 	): PayeeSummary {
 		requireWriteRole(actorRole);
 		const input = ledgerInput(mergeInput, draft);
@@ -79,7 +57,11 @@ export class PayeeMergeService {
 				if (names.size !== sourceIds.length + 1) {
 					throw new ServiceError(404, "Payee not found");
 				}
-				const sourceNames = sourceIds.map((id) => names.get(id) as string);
+				const sources = sourceIds.map((id) => ({
+					id,
+					name: names.get(id) as string,
+				}));
+				const sourceNames = sources.map(({ name }) => name);
 				const system = sourceNames.find(isSystemPayeeName);
 				if (system !== undefined) {
 					throw new ServiceError(
@@ -88,29 +70,21 @@ export class PayeeMergeService {
 					);
 				}
 
-				// The payee FKs are ON DELETE SET NULL, so repoint before deleting.
-				for (const { table, column } of PAYEE_FOREIGN_KEY_KINDS) {
-					tx.update(table)
-						.set({ payeeId: survivorId })
-						.where(inArray(column, sourceIds))
-						.run();
-				}
-				repointSavedReportPayees(tx, budgetId, sourceIds, survivorId);
+				repointReferences(tx, budgetId, "payee", sources, survivorId);
 				tx.delete(payee)
 					.where(
 						and(eq(payee.budgetId, budgetId), inArray(payee.id, sourceIds)),
 					)
 					.run();
 
-				hooks.onMerged?.({
-					tx,
-					budgetId,
-					survivorId,
-					sourceIds,
-					sourceNames,
-					createRenameRule: input.createRenameRule,
-					actorRole,
-				});
+				if (input.createRenameRule) {
+					createRenamePayeeRules(tx, {
+						budgetId,
+						survivorId,
+						sourceNames,
+						actorRole,
+					});
+				}
 				return new PayeeService(tx).getById(budgetId, survivorId);
 			},
 			{ behavior: "immediate" },

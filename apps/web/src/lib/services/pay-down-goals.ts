@@ -38,8 +38,7 @@ import {
 import type { AccountSummary } from "@/lib/contracts/ledger";
 import { generateId } from "@/lib/id";
 import { buildForecastRows } from "@/lib/planning/forecast-month-engine";
-import { combinedMinimumPayment } from "@/lib/planning/pay-down-projection";
-import { requireAccount } from "./account-service";
+import { combinedMinimumPayment } from "@/lib/planning/loan-planner";
 import {
 	requireForecastCategory,
 	requireForecastPlanning,
@@ -52,6 +51,7 @@ import {
 import { loadForecastStructure } from "./forecast-structure";
 import { resolveLiabilityTerms } from "./liability-terms";
 import { type DbExecutor, ServiceError } from "./payee-service";
+import { requireAccount } from "./require-account";
 
 type GoalRow = typeof goal.$inferSelect;
 type OverlapCategory = DoubleCountConflict["categories"][number];

@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import type { RecurringMonthDto } from "@/lib/contracts/recurring";
+import { makeRecurringOccurrence } from "../../recurring-fixture";
 import {
 	DEFAULT_ACCOUNTS,
 	historyEntry,
@@ -385,20 +386,10 @@ function monthWithSchedules(
 		month: TODAY_MONTH as RecurringMonthDto["month"],
 		today: `${TODAY_MONTH}-15`,
 		occurrences: [
-			{
+			makeRecurringOccurrence({
 				scheduleId: "music",
 				dueDate: `${TODAY_MONTH}-28`,
 				scheduleStatus: status,
-				accountName: "Checking",
-				transferAccountName: null,
-				payeeName: "Apple",
-				categoryName: "Subscriptions",
-				cannotPost: false,
-				expectedAmount: -299,
-				status: "upcoming",
-				override: null,
-				awaitingConfirmation: false,
-				delta: null,
 				resolution:
 					status === "active"
 						? null
@@ -409,7 +400,7 @@ function monthWithSchedules(
 								amount: -299,
 								via: "link",
 							},
-			},
+			}),
 		],
 	});
 }

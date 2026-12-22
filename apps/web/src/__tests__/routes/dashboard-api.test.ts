@@ -1,6 +1,7 @@
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as schema from "@/db/schema";
+import type { DashboardWidgetId } from "@/lib/contracts/common";
 import {
 	type DashboardPreferences,
 	type DashboardResponse,
@@ -11,6 +12,7 @@ import { AccountService } from "@/lib/services/account-service";
 import { BudgetService } from "@/lib/services/budget-service";
 import { CategoryService } from "@/lib/services/category-service";
 import { ForecastPlanningService } from "@/lib/services/forecast-planning-service";
+import { GoalService } from "@/lib/services/goal-service";
 import { MemberService } from "@/lib/services/member-service";
 import { TransactionService } from "@/lib/services/transaction-service";
 import { createTestDb } from "../test-utils";
@@ -299,5 +301,64 @@ describe("/api/budgets/$budgetId/dashboard route", () => {
 		).toBe(250_000);
 		// Non-rendered widgets were preserved in Viewer's stored widgetOrder
 		expect(viewerDash.preferences.widgetOrder).toEqual(reorderedForViewer);
+	});
+
+	it("auto-shows Goals Progress and Investments Summary once eligible, keeping the member's order", async () => {
+		const { getDashboard, putPrefs } = await loadHandlers();
+		const params = { budgetId: forecastBudgetId };
+		const url = `http://localhost/api/budgets/${forecastBudgetId}/dashboard`;
+		const read = async () =>
+			(await (
+				await getDashboard({ request: new Request(url), params })
+			).json()) as DashboardResponse;
+		const visibleIds = (dashboard: DashboardResponse) =>
+			dashboard.widgets.map(({ id }) => id);
+
+		const empty = await read();
+		expect(visibleIds(empty)).not.toContain("goals_progress");
+		expect(visibleIds(empty)).not.toContain("investments_summary");
+
+		new GoalService(db).create(
+			forecastBudgetId,
+			{ name: "Emergency Fund", targetAmount: 1_000_000 },
+			"owner",
+		);
+		const withGoal = await read();
+		expect(
+			withGoal.payloads.goals_progress?.goals.map(({ name }) => name),
+		).toEqual(["Emergency Fund"]);
+
+		// Cash Flow moves below Goals Progress and the reorder is saved while
+		// Investments Summary isn't shown.
+		const ids: DashboardWidgetId[] = visibleIds(withGoal).filter(
+			(id) => id !== "cash_flow",
+		);
+		ids.splice(ids.indexOf("goals_progress") + 1, 0, "cash_flow");
+		const widgetOrder = mergeVisibleDashboardWidgetOrder(
+			withGoal.preferences.widgetOrder,
+			ids,
+		);
+		expect(widgetOrder).toContain("investments_summary");
+		await putPrefs({
+			request: new Request(`${url}/preferences`, {
+				method: "PUT",
+				body: JSON.stringify({ widgetOrder }),
+			}),
+			params,
+		});
+
+		new AccountService(db).create(
+			forecastBudgetId,
+			{
+				name: "Brokerage",
+				type: "inv_brokerage",
+				openingBalance: 0,
+				openingDate: "2026-03-01",
+			},
+			"owner",
+		);
+		const withAccount = await read();
+		expect(visibleIds(withAccount)).toEqual(widgetOrder);
+		expect(withAccount.payloads.investments_summary?.openAccountCount).toBe(1);
 	});
 });

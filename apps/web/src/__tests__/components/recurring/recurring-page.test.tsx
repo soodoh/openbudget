@@ -12,9 +12,9 @@ import type {
 	DetectedRecurringCandidateDto,
 	RecurringLinkCandidateDto,
 	RecurringMonthDto,
-	RecurringOccurrenceDto,
 } from "@/lib/contracts/recurring";
 import { getTodayInTimezone } from "@/lib/planning/occurrences";
+import { makeRecurringOccurrence } from "../../recurring-fixture";
 
 afterEach(() => {
 	vi.unstubAllGlobals();
@@ -27,34 +27,12 @@ function getCurrentMonth(timezone = TIMEZONE): Month {
 	return monthFromDay(getTodayInTimezone(timezone));
 }
 
-function occurrence(
-	overrides: Partial<RecurringOccurrenceDto>,
-): RecurringOccurrenceDto {
-	return {
-		scheduleId: "schedule",
-		dueDate: "2026-03-03",
-		scheduleStatus: "active",
-		accountName: "Checking",
-		transferAccountName: null,
-		payeeName: "Apple",
-		categoryName: "Subscriptions",
-		cannotPost: false,
-		expectedAmount: -299,
-		status: "upcoming",
-		override: null,
-		awaitingConfirmation: false,
-		delta: null,
-		resolution: null,
-		...overrides,
-	};
-}
-
 function monthOf(month: Month): RecurringMonthDto {
 	return {
 		month,
 		today: `${month}-15`,
 		occurrences: [
-			occurrence({
+			makeRecurringOccurrence({
 				scheduleId: "music",
 				dueDate: `${month}-03`,
 				status: "paid_as_expected",
@@ -66,7 +44,7 @@ function monthOf(month: Month): RecurringMonthDto {
 					via: "payee",
 				},
 			}),
-			occurrence({
+			makeRecurringOccurrence({
 				scheduleId: "power",
 				dueDate: `${month}-05`,
 				payeeName: "City Power",
@@ -82,14 +60,14 @@ function monthOf(month: Month): RecurringMonthDto {
 					via: "schedule",
 				},
 			}),
-			occurrence({
+			makeRecurringOccurrence({
 				scheduleId: "gym",
 				dueDate: `${month}-08`,
 				payeeName: "Gym",
 				expectedAmount: -4_000,
 				status: "missed",
 			}),
-			occurrence({
+			makeRecurringOccurrence({
 				scheduleId: "rent",
 				dueDate: `${month}-10`,
 				payeeName: "Landlord",
@@ -104,7 +82,7 @@ function monthOf(month: Month): RecurringMonthDto {
 					via: "schedule",
 				},
 			}),
-			occurrence({
+			makeRecurringOccurrence({
 				scheduleId: "savings",
 				scheduleStatus: "paused",
 				dueDate: `${month}-20`,
@@ -318,21 +296,21 @@ function workedExampleMonth(month: Month): RecurringMonthDto {
 		month,
 		today: `${month}-15`,
 		occurrences: [
-			occurrence({
+			makeRecurringOccurrence({
 				scheduleId: "bill",
 				dueDate: `${month}-03`,
 				payeeName: "Phone",
 				expectedAmount: -5_500,
 				status: "paid_as_expected",
 			}),
-			occurrence({
+			makeRecurringOccurrence({
 				scheduleId: "paycheck",
 				dueDate: `${month}-20`,
 				payeeName: "Employer",
 				expectedAmount: 200_000,
 				status: "upcoming",
 			}),
-			occurrence({
+			makeRecurringOccurrence({
 				scheduleId: "savings",
 				dueDate: `${month}-08`,
 				payeeName: null,
@@ -461,14 +439,14 @@ function overriddenMonth(m: Month): RecurringMonthDto {
 		...monthOf(m),
 		occurrences: [
 			...monthOf(m).occurrences,
-			occurrence({
+			makeRecurringOccurrence({
 				scheduleId: "gym",
 				dueDate: `${m}-22`,
 				payeeName: "Gym",
 				status: "skipped",
 				override: "skipped",
 			}),
-			occurrence({
+			makeRecurringOccurrence({
 				scheduleId: "gym",
 				dueDate: `${m}-29`,
 				payeeName: "Gym",
@@ -483,7 +461,7 @@ function overriddenMonth(m: Month): RecurringMonthDto {
 				},
 			}),
 			// Its linked transaction was deleted: it resolves automatically.
-			occurrence({
+			makeRecurringOccurrence({
 				scheduleId: "phone",
 				dueDate: `${m}-25`,
 				payeeName: "Phone Co",
@@ -491,7 +469,7 @@ function overriddenMonth(m: Month): RecurringMonthDto {
 				override: "linked",
 			}),
 			// A Paused schedule's Link can't be undone.
-			occurrence({
+			makeRecurringOccurrence({
 				scheduleId: "savings",
 				scheduleStatus: "paused",
 				dueDate: `${m}-27`,
@@ -628,7 +606,7 @@ it("lets an Editor Skip any open occurrence, but not a posted one, a Paused sche
 				...monthOf(m),
 				occurrences: [
 					...monthOf(m).occurrences,
-					occurrence({
+					makeRecurringOccurrence({
 						scheduleId: "gym",
 						dueDate: `${m}-22`,
 						payeeName: "Gym",
@@ -694,13 +672,13 @@ it("lets an Editor Enter Now any unresolved occurrence, but not a resolved, skip
 				...monthOf(m),
 				occurrences: [
 					...monthOf(m).occurrences,
-					occurrence({
+					makeRecurringOccurrence({
 						scheduleId: "gym",
 						dueDate: `${m}-22`,
 						payeeName: "Gym",
 						status: "skipped",
 					}),
-					occurrence({
+					makeRecurringOccurrence({
 						scheduleId: "storage",
 						dueDate: `${m}-24`,
 						payeeName: "Storage",
@@ -761,7 +739,7 @@ it("does not offer Enter Now on a linked occurrence with no visible resolution",
 			Response.json({
 				...monthOf(m),
 				occurrences: [
-					occurrence({
+					makeRecurringOccurrence({
 						scheduleId: "phone",
 						dueDate: `${m}-25`,
 						payeeName: "Phone Co",
@@ -1021,7 +999,9 @@ it("places each month's days on the right weekday column", async () => {
 		Response.json({
 			month,
 			today: `${month}-15`,
-			occurrences: [occurrence({ scheduleId: "a", dueDate: `${month}-01` })],
+			occurrences: [
+				makeRecurringOccurrence({ scheduleId: "a", dueDate: `${month}-01` }),
+			],
 		}),
 	);
 	await viewSwitch("Calendar").click();
@@ -1487,4 +1467,47 @@ describe("Detected Recurring tab", () => {
 				.not.toBeInTheDocument();
 		});
 	});
+});
+
+it("says a schedule needs a Category in place of Enter Now, keeping Skip", async () => {
+	const month = getCurrentMonth();
+	await renderPage(
+		async (m) =>
+			Response.json({
+				...monthOf(m),
+				occurrences: [
+					makeRecurringOccurrence({
+						scheduleId: "invest",
+						dueDate: `${m}-22`,
+						payeeName: null,
+						transferAccountName: "Brokerage",
+						categoryName: null,
+						needsCategory: true,
+					}),
+					makeRecurringOccurrence({
+						scheduleId: "skipped",
+						dueDate: `${m}-24`,
+						needsCategory: true,
+						status: "skipped",
+						override: "skipped",
+					}),
+				],
+			}),
+		TIMEZONE,
+		{ readOnly: false },
+	);
+	const reason = "Add a Category to this schedule to Enter Now";
+	const open = row("invest", `${month}-22`);
+
+	await expect.element(open.getByText(reason)).toBeVisible();
+	await expect
+		.element(open.getByRole("button", { name: /^Enter Now/ }))
+		.not.toBeInTheDocument();
+	await expect
+		.element(open.getByRole("button", { name: /^Skip/ }))
+		.toBeVisible();
+	// Nothing to enter anyway, so there is nothing to explain.
+	await expect
+		.element(row("skipped", `${month}-24`).getByText(reason))
+		.not.toBeInTheDocument();
 });

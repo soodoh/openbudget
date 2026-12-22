@@ -14,6 +14,7 @@ import type {
 	TagFilterMode,
 	TransactionMatchState,
 } from "./common";
+import type { LoanTerms, LoanTermsPatch } from "./loans";
 
 export interface AccountSummary {
 	id: string;
@@ -30,6 +31,13 @@ export interface AccountSummary {
 	attributedUserId?: string | null;
 	valuationMode?: InvestmentValuationMode;
 	cashSettlementBalance?: Minor;
+	/** A **Loan Account**'s terms; null for every other account. */
+	loanTerms: LoanTerms | null;
+	/**
+	 * Whether a **Loan Account** posts its interest, escrow and fees on each due
+	 * date; null for every other account.
+	 */
+	autoInterestEnabled: boolean | null;
 	workingBalance: Minor;
 	clearedBalance: Minor;
 	unclearedBalance: Minor;
@@ -44,6 +52,9 @@ export interface CreateAccountInput {
 	attributedUserId?: string | null;
 	valuationMode?: InvestmentValuationMode;
 	cashSettlementBalance?: Minor;
+	/** **Loan Accounts** only. Terms left out start at zero, due on the 1st. */
+	loanTerms?: LoanTermsPatch;
+	/** Negative for what a loan or other liability owes. */
 	openingBalance?: Minor;
 	openingDate?: Day;
 }
@@ -55,6 +66,10 @@ export interface UpdateAccountInput {
 	closed?: boolean;
 	notes?: string | null;
 	sortOrder?: number;
+	/** **Loan Accounts** only. Terms left out keep their value. */
+	loanTerms?: LoanTermsPatch;
+	/** **Loan Accounts** only. */
+	autoInterestEnabled?: boolean;
 	attributedUserId?: string | null;
 	/** With a changed `attributedUserId`, also re-attribute existing transactions. */
 	applyAttributionToExisting?: boolean;

@@ -24,6 +24,8 @@ export function makeAccount<T extends Partial<AccountSummary>>(
 		clearedBalance: 0,
 		unclearedBalance: 0,
 		linkedCategoryId: null,
+		loanTerms: null,
+		autoInterestEnabled: null,
 	};
 	return { ...defaults, ...overrides } as AccountSummary & T;
 }
