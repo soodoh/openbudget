@@ -21,6 +21,7 @@ import {
 	undoTransactionRuleApplyInput,
 } from "@/lib/contracts/transaction-rules";
 import { generateId } from "@/lib/id";
+import { moveGoalLinkToSplitLines } from "@/lib/services/goal-links";
 import { propagateAttributionToInheritedSplits } from "@/lib/services/member-attribution";
 import {
 	type DbExecutor,
@@ -377,6 +378,7 @@ function writeRuleOutcome(
 			after.splitLines,
 			after.attributedUserId ?? null,
 		);
+		moveGoalLinkToSplitLines(db, transactionId);
 	} else if (before.isSplit) {
 		propagateAttributionToInheritedSplits(
 			db,

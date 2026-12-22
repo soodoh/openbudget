@@ -2672,4 +2672,56 @@ describe("/api/budgets/$budgetId/transactions routes (originalStatement, Review 
 		const badUncat = await fetchList("uncategorized=maybe");
 		expect(badUncat.status).toBe(400);
 	});
+
+	it("links transactions to a Goal in Forecast Mode only, with 422 for a bad link", async () => {
+		const api = await transactionApi();
+		const goalId = generateId();
+		db.insert(schema.goal)
+			.values({
+				id: goalId,
+				budgetId,
+				kind: "save_up",
+				name: "Japan Trip",
+				targetAmount: 800_000,
+			})
+			.run();
+		const link = { goalId, goalLinkKind: "spend_from_goal" };
+		const draft = { accountId, date: "2026-03-14", amount: -142_000 };
+		const bulkLink = (transactionIds: string[], body: object = link) =>
+			api.bulk({ action: "set_goal_link", transactionIds, ...body });
+
+		setBudgetMode("zero_based");
+		const plain = (await (await api.create(draft)).json()) as TransactionDto;
+		const refusals = [
+			await api.create({ ...draft, ...link }),
+			await api.patch(plain.id, link),
+			await bulkLink([plain.id]),
+		];
+		for (const response of refusals) {
+			expect(response.status).toBe(422);
+			expect(await response.json()).toMatchObject({
+				error: "Goals are only available in Forecast Mode",
+			});
+		}
+
+		setBudgetMode("forecast");
+		expect((await api.patch(plain.id, { goalId })).status).toBe(422);
+		expect((await bulkLink([plain.id], { goalId })).status).toBe(422);
+		expect((await bulkLink([plain.id], {})).status).toBe(422);
+		expect(
+			(await api.patch(plain.id, { goalId, goalLinkKind: "other" })).status,
+		).toBe(400);
+		expect((await bulkLink([plain.id])).status).toBe(200);
+
+		const { listHandler } = await loadHandlers("viewer");
+		const listed = (await listHandler({
+			request: new Request(
+				`http://localhost/api/budgets/${budgetId}/transactions?goalId=${goalId}`,
+			),
+			params: { budgetId },
+		} as Parameters<typeof listHandler>[0])) as Response;
+		const body = (await listed.json()) as TransactionListResponse;
+		expect(body.transactions).toMatchObject([{ id: plain.id, ...link }]);
+		expect((await bulkLink([plain.id])).status).toBe(403);
+	});
 });

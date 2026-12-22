@@ -24,6 +24,7 @@ import {
 	type BudgetMode,
 	type CategoryGroupKind,
 	type Day,
+	type GoalLinkKind,
 	isValidMonth,
 } from "@/lib/contracts/common";
 
@@ -57,6 +58,9 @@ export interface EffectiveLedgerLineItem {
 	payeeId: string | null;
 	/** Member Attribution: `null` is Shared. */
 	attributedUserId: string | null;
+	/** The linked **Goal**; a split transaction's links are on its lines. */
+	goalId: string | null;
+	goalLinkKind: GoalLinkKind | null;
 	date: string;
 	categoryId: string | null;
 	amount: number;
@@ -165,6 +169,8 @@ export function loadOnBudgetVisibleNormalLineItems(
 			accountId: transaction.accountId,
 			payeeId: transaction.payeeId,
 			attributedUserId: transaction.attributedUserId,
+			goalId: transaction.goalId,
+			goalLinkKind: transaction.goalLinkKind,
 			date: transaction.date,
 			categoryId: transaction.categoryId,
 			amount: transaction.amount,
@@ -201,6 +207,8 @@ export function loadOnBudgetVisibleNormalLineItems(
 			payeeId: transactionSplit.payeeId,
 			parentPayeeId: transaction.payeeId,
 			attributedUserId: transactionSplit.attributedUserId,
+			goalId: transactionSplit.goalId,
+			goalLinkKind: transactionSplit.goalLinkKind,
 			date: transaction.date,
 			categoryId: transactionSplit.categoryId,
 			amount: transactionSplit.amount,
@@ -230,6 +238,8 @@ export function loadOnBudgetVisibleNormalLineItems(
 				accountId: tx.accountId,
 				payeeId: tx.payeeId,
 				attributedUserId: tx.attributedUserId,
+				goalId: tx.goalId,
+				goalLinkKind: tx.goalLinkKind,
 				date: tx.date,
 				categoryId: tx.categoryId,
 				amount: tx.amount,
@@ -245,6 +255,8 @@ export function loadOnBudgetVisibleNormalLineItems(
 			accountId: split.accountId,
 			payeeId: split.payeeId ?? split.parentPayeeId,
 			attributedUserId: split.attributedUserId,
+			goalId: split.goalId,
+			goalLinkKind: split.goalLinkKind,
 			date: split.date,
 			categoryId: split.categoryId,
 			amount: split.amount,

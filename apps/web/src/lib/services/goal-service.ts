@@ -36,6 +36,11 @@ import { computeSaveUpProjection } from "@/lib/planning/goal-projection";
 import { AccountService, requireAccount } from "./account-service";
 import { requireModeAllows } from "./budget-mode-guard";
 import {
+	clearGoalLinks,
+	type GoalLinkTotals,
+	loadGoalLinkTotals,
+} from "./goal-links";
+import {
 	type DbExecutor,
 	type LedgerDb,
 	ledgerInput,
@@ -160,6 +165,7 @@ function toGoalDto(
 	row: GoalRow,
 	currentMonth: Month,
 	{ accountAllocations, allocationsByGoal }: GoalFunding,
+	linked: GoalLinkTotals | undefined,
 ): GoalDto {
 	const allocations = allocationsByGoal.get(row.id) ?? [];
 	return {
@@ -186,7 +192,9 @@ function toGoalDto(
 			monthlyPlanned: row.monthlyPlanned,
 			expectedAnnualGrowthBps: row.expectedAnnualGrowthBps,
 			currentMonth,
-			netFunded: allocations.reduce((sum, { amount }) => sum + amount, 0),
+			allocated: allocations.reduce((sum, { amount }) => sum + amount, 0),
+			contributionsLinked: linked?.contributionsLinked,
+			spendFromGoal: linked?.spendFromGoal,
 		}),
 		createdAt: row.createdAt.toISOString(),
 		updatedAt: row.updatedAt.toISOString(),
@@ -239,7 +247,8 @@ function applyRequestedGoalOrder(
 /**
  * Forecast Mode **Goal** service: CRUD, archive, complete, reorder and
  * **Fund Allocations** for **Save Up** **Goals**, strictly gated to
- * **Forecast Mode** per ADR-0005. `list` and `get` value accounts from cached
+ * **Forecast Mode** per ADR-0005. Transactions are linked to Goals through
+ * `TransactionService` (see `goal-links.ts`); reads here total those links. `list` and `get` value accounts from cached
  * FX rates; `loadAll` and `load` are the reads for an API response, which cache
  * today's rates first (as in `AccountService`).
  */
@@ -270,9 +279,12 @@ export class GoalService {
 			.orderBy(asc(goal.sortOrder), asc(goal.createdAt), asc(goal.id))
 			.all();
 		const funding = loadGoalFunding(db, this.accounts, budgetId, rows);
+		const linkTotals = loadGoalLinkTotals(db, budgetId);
 		const goals = rows
 			.filter((row) => includeArchived || !row.isArchived)
-			.map((row) => toGoalDto(row, currentMonth, funding));
+			.map((row) =>
+				toGoalDto(row, currentMonth, funding, linkTotals.get(row.id)),
+			);
 		const totalPlannedGoals = rows.reduce(
 			(sum, row) =>
 				!row.isArchived && !row.isCompleted ? sum + row.monthlyPlanned : sum,
@@ -557,6 +569,7 @@ export class GoalService {
 		);
 	}
 
+	/** Deletes a Goal. Rows linked to it stay in the ledger, unlinked. */
 	delete(
 		budgetId: string,
 		goalId: string,
@@ -564,12 +577,14 @@ export class GoalService {
 	): { deleted: true } {
 		return this.db.transaction((tx) => {
 			requireForecastGoals(tx, budgetId, { writeAs: actorRole });
-			const deleted = tx
-				.delete(goal)
+			const found = tx
+				.select({ id: goal.id })
+				.from(goal)
 				.where(this.scope(budgetId, goalId))
-				.returning({ id: goal.id })
 				.get();
-			if (!deleted) throw new ServiceError(404, "Goal not found");
+			if (!found) throw new ServiceError(404, "Goal not found");
+			clearGoalLinks(tx, goalId);
+			tx.delete(goal).where(this.scope(budgetId, goalId)).run();
 			return { deleted: true };
 		});
 	}

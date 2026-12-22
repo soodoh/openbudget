@@ -54,7 +54,7 @@ function makeGoal(
 			monthlyPlanned: overrides.monthlyPlanned,
 			expectedAnnualGrowthBps,
 			currentMonth: CURRENT_MONTH,
-			netFunded: (overrides.allocations ?? []).reduce(
+			allocated: (overrides.allocations ?? []).reduce(
 				(sum, { amount }) => sum + amount,
 				0,
 			),

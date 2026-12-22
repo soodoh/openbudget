@@ -5,6 +5,7 @@ import type {
 	BulkPayeeAction,
 	Day,
 	EntryKind,
+	GoalLinkKind,
 	InvestmentValuationMode,
 	Minor,
 	PayeeAutoCategoryMode,
@@ -216,6 +217,9 @@ export interface SplitDraft {
 	tagIds?: string[];
 	/** Member Attribution override; omitted keeps the line's, or inherits the parent's. */
 	attributedUserId?: string | null;
+	/** With `goalLinkKind`: the line's Goal link. Omitted keeps it; both null unlink. */
+	goalId?: string | null;
+	goalLinkKind?: GoalLinkKind | null;
 }
 
 export interface TransactionSplitDto {
@@ -230,6 +234,9 @@ export interface TransactionSplitDto {
 	memo: string | null;
 	/** Member Attribution: the member's user ID, or null for Shared (always sent). */
 	attributedUserId?: string | null;
+	/** The linked Goal, or null (always sent). A split's links are on its lines. */
+	goalId?: string | null;
+	goalLinkKind?: GoalLinkKind | null;
 	tags: TagReference[];
 }
 
@@ -254,6 +261,9 @@ export interface TransactionDto {
 	reviewNote: string | null;
 	/** Member Attribution: the member's user ID, or null for Shared (always sent). */
 	attributedUserId?: string | null;
+	/** The linked Goal, or null (always sent). A split's links are on its lines. */
+	goalId?: string | null;
+	goalLinkKind?: GoalLinkKind | null;
 	isHidden: boolean;
 	transferTransactionId: string | null;
 	splitTransferParent?: {
@@ -297,6 +307,9 @@ export interface CreateTransactionInput {
 	reviewerId?: string | null;
 	reviewNote?: string | null;
 	attributedUserId?: string | null;
+	/** With `goalLinkKind`, Forecast Mode only: omitted keeps the link; both null unlink. */
+	goalId?: string | null;
+	goalLinkKind?: GoalLinkKind | null;
 	isHidden?: boolean;
 	transferAccountId?: string | null;
 	tagIds?: string[];
@@ -325,6 +338,8 @@ export interface TransactionListFilter {
 	reviewerId?: string;
 	/** A member's user ID, or `shared` for Shared. */
 	attributedUserId?: string;
+	/** Matches rows linked to this Goal, or with a split line that is. */
+	goalId?: string;
 	isHidden?: boolean;
 	tagIds?: string[];
 	tagFilterMode?: TagFilterMode;
@@ -379,6 +394,16 @@ export type BulkTransactionInput = { transactionIds: string[] } & (
 	/** Reassigns the Reviewer of rows in the Review Queue; `null` is Anyone. */
 	| { action: "set_reviewer"; reviewerId: string | null }
 	| { action: "set_attribution"; attributedUserId: string | null }
+	/**
+	 * Links rows to a Goal, or unlinks them (both null). A split transaction's
+	 * lines all get the link; `splitIds` changes only those lines instead.
+	 */
+	| {
+			action: "set_goal_link";
+			goalId?: string | null;
+			goalLinkKind?: GoalLinkKind | null;
+			splitIds?: string[];
+	  }
 	| { action: "set_memo"; memo: string | null }
 	| { action: "set_hidden"; isHidden: boolean }
 	| { action: "set_category"; categoryId: string | null }

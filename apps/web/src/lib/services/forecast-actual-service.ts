@@ -34,8 +34,8 @@ export class ForecastActualServiceError extends ServiceError {
  * Shared Forecast Mode budget Actual query contract (ADR-0002).
  *
  * Excludes hidden transactions (`isHidden = true`), `opening` and `adjustment`
- * entries, and Budget <-> Budget transfers while expanding split lines and
- * treating positive inflows on expense categories as refunds offsetting spending.
+ * entries, Budget <-> Budget transfers and **Spend from Goal** purchases while
+ * expanding split lines and treating positive inflows on expense categories as refunds offsetting spending.
  */
 export class ForecastActualService {
 	constructor(private readonly db: LedgerQueryDb) {}

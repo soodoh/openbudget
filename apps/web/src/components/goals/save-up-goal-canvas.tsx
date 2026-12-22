@@ -161,7 +161,7 @@ export function SaveUpGoalCanvas({
 		monthlyPlanned: draftMonthlyPlanned,
 		expectedAnnualGrowthBps: draftGrowthBps,
 		currentMonth,
-		netFunded: goal.projection.netFunded + allocationDelta,
+		allocated: goal.projection.allocated + allocationDelta,
 		spendFromGoal: goal.projection.spendFromGoal,
 		contributionsLinked: goal.projection.contributionsLinked,
 	});

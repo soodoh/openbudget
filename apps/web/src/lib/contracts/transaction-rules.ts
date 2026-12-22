@@ -3,6 +3,7 @@ import {
 	AUTO_SPLIT_MODES,
 	ENTRY_KINDS,
 	type EntryKind,
+	type GoalLinkKind,
 	type ReviewStatus,
 	RULE_AMOUNT_COMPARISONS,
 	RULE_AMOUNT_DIRECTIONS,
@@ -556,6 +557,9 @@ export interface RuleApplySplitState {
 	memo: string | null;
 	/** Absent in snapshots saved before Member Attribution. */
 	attributedUserId?: string | null;
+	/** Present only on a line linked to a Goal. */
+	goalId?: string;
+	goalLinkKind?: GoalLinkKind;
 	tagIds: string[];
 }
 
@@ -576,6 +580,9 @@ export interface RuleApplyRowState {
 	reviewNote: string | null;
 	/** Absent in snapshots saved before Member Attribution. */
 	attributedUserId?: string | null;
+	/** Present only on a row linked to a Goal. */
+	goalId?: string;
+	goalLinkKind?: GoalLinkKind;
 	isHidden: boolean;
 	tagIds: string[];
 	splits: RuleApplySplitState[];
