@@ -12,9 +12,11 @@ import { vi } from "vitest";
 import { render } from "vitest-browser-react";
 import { TransactionRegister } from "@/components/register/transaction-register";
 import type { PendingTransactionDto } from "@/lib/contracts/bank-sync";
-import type { BudgetRole } from "@/lib/contracts/common";
+import type { BudgetMode, BudgetRole } from "@/lib/contracts/common";
+import type { GoalDto } from "@/lib/contracts/goals";
 import type {
 	AttachmentSummary,
+	BulkTransactionInput,
 	TagSummary,
 	TransactionDto,
 } from "@/lib/contracts/ledger";
@@ -59,6 +61,12 @@ export function makeTransaction(
 }
 
 export interface RegisterApiOptions {
+	/** Zero-Based Mode unless a test needs Forecast Mode. */
+	mode?: BudgetMode;
+	/** The Budget's Goals, in Forecast Mode only. */
+	goals?: Partial<GoalDto>[];
+	/** Answers a bulk link by failing with this 422 message. */
+	goalLinkFailure?: string;
 	tags?: TagSummary[];
 	/** Past matches the Quick Rule Composer's preview returns. */
 	preview?: TransactionRulePreview;
@@ -134,6 +142,22 @@ function applyPatch(
 	};
 }
 
+function applyGoalLink(
+	rows: TransactionDto[],
+	input: Extract<BulkTransactionInput, { action: "set_goal_link" }> & {
+		transactionIds: string[];
+	},
+): TransactionDto[] {
+	const { goalId = null, goalLinkKind = null } = input;
+	const link = { goalId, goalLinkKind };
+	return rows.map((tx) => {
+		if (!input.transactionIds.includes(tx.id)) return tx;
+		return tx.splits.length > 0
+			? { ...tx, splits: tx.splits.map((line) => ({ ...line, ...link })) }
+			: { ...tx, ...link };
+	});
+}
+
 /**
  * A fake ledger API for the Register: GETs for the page, PATCH saves a row
  * (and the next list fetch returns it), rules/preview answers the Quick Rule
@@ -143,6 +167,9 @@ export function stubRegisterApi(
 	role: BudgetRole,
 	rows: TransactionDto[],
 	{
+		mode = "zero_based",
+		goals = [],
+		goalLinkFailure,
 		tags = [],
 		preview = { total: 0, rows: [] },
 		saveTransaction,
@@ -175,7 +202,7 @@ export function stubRegisterApi(
 							id: registerBudgetId,
 							name: "Household",
 							currency: "USD",
-							mode: "zero_based",
+							mode,
 							timezone: "UTC",
 							role,
 						},
@@ -232,7 +259,14 @@ export function stubRegisterApi(
 							},
 						],
 					});
+				if (url === `${api}/goals` && mode === "forecast")
+					return Response.json({
+						goals,
+						totalPlannedGoals: 0,
+						accountAllocations: [],
+					});
 				if (url === `${api}/tags`) return Response.json(tags);
+				if (url === `${api}/imports/mappings`) return Response.json([]);
 				if (url === `${api}/payees`) return Response.json([]);
 				if (url === `${api}/scheduled-transactions`) return Response.json([]);
 				if (url === `${api}/bank-sync/pending`)
@@ -301,6 +335,20 @@ export function stubRegisterApi(
 				return Response.json(preview);
 			}
 			mutations(url, method, body);
+			if (
+				url === `${api}/transactions/bulk` &&
+				body.action === "set_goal_link"
+			) {
+				if (goalLinkFailure)
+					return Response.json({ error: goalLinkFailure }, { status: 422 });
+				transactions = applyGoalLink(transactions, body);
+				return Response.json({ ok: true, count: body.transactionIds.length });
+			}
+			if (method === "POST" && url === `${api}/transactions`) {
+				const created = makeTransaction({ id: "tx-created", ...body });
+				transactions = [created, ...transactions];
+				return Response.json(created, { status: 201 });
+			}
 			const patched = transactions.find(
 				(tx) => url === `${api}/transactions/${tx.id}`,
 			);

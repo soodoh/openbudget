@@ -34,6 +34,7 @@ import {
 	canMoveEntryKind,
 	DUPLICATE_ENTRY_KIND_FORBIDDEN,
 	ENTRY_KINDS,
+	GOAL_LINK_KINDS,
 	isMoveDestination,
 	isValidDay,
 	isValidMinor,
@@ -45,10 +46,23 @@ import {
 	TAG_FILTER_MODES,
 	UNASSIGNED_REVIEWER_FILTER,
 } from "@/lib/contracts/common";
+import {
+	type GoalLink,
+	type GoalLinkFields,
+	goalLinkOf,
+} from "@/lib/contracts/goals";
 import type * as Ledger from "@/lib/contracts/ledger";
 import { generateId } from "@/lib/id";
 import { getTodayInTimezone } from "@/lib/planning/occurrences";
 import { AccountService, requireOpenAccounts } from "./account-service";
+import {
+	carriedGoalLink,
+	goalLinkColumns,
+	linkUnlessArchived,
+	requireGoalLinkMode,
+	requireGoalLinks,
+	resolveGoalLink,
+} from "./goal-links";
 import {
 	propagateAttributionToInheritedSplits,
 	requireAttributionMember,
@@ -92,6 +106,11 @@ const nullableId = id.nullable();
 const memo = z.string().nullable();
 const reviewNote = z.string().nullable().optional();
 const tagIdList = z.array(id);
+/** Whether the two go together is `resolveGoalLink`'s rule (422). */
+const goalLinkFields = {
+	goalId: nullableId.optional(),
+	goalLinkKind: z.enum(GOAL_LINK_KINDS).nullable().optional(),
+};
 const split = z.object({
 	id: id.optional(),
 	categoryId: nullableId.default(null),
@@ -101,6 +120,7 @@ const split = z.object({
 	memo: memo.optional(),
 	tagIds: tagIdList.optional(),
 	attributedUserId: nullableId.optional(),
+	...goalLinkFields,
 });
 const createInput = z.object({
 	accountId: id,
@@ -116,6 +136,7 @@ const createInput = z.object({
 	reviewerId: nullableId.optional(),
 	reviewNote,
 	attributedUserId: nullableId.optional(),
+	...goalLinkFields,
 	isHidden: z.boolean().optional(),
 	transferAccountId: nullableId.optional(),
 	tagIds: tagIdList.optional(),
@@ -139,6 +160,7 @@ const filterInput = z
 		reviewStatus,
 		reviewerId: id,
 		attributedUserId: id,
+		goalId: id,
 		isHidden: z.boolean(),
 		tagIds: tagIdList,
 		tagFilterMode: z.enum(TAG_FILTER_MODES),
@@ -199,6 +221,11 @@ const bulkInput = z.discriminatedUnion("action", [
 	selection.extend({
 		action: z.literal("set_attribution"),
 		attributedUserId: nullableId,
+	}),
+	selection.extend({
+		action: z.literal("set_goal_link"),
+		splitIds: z.array(id).min(1).max(MAX_BULK_TRANSACTION_IDS).optional(),
+		...goalLinkFields,
 	}),
 	selection.extend({ action: z.literal("set_memo"), memo }),
 	selection.extend({
@@ -862,6 +889,7 @@ function duplicateEntries(
 			categoryId: row.categoryId,
 			memo: row.memo,
 			attributedUserId: row.attributedUserId,
+			...goalLinkColumns(linkUnlessArchived(db, row)),
 			transferTransactionId: row.transferTransactionId
 				? copyId(row.transferTransactionId)
 				: null,
@@ -891,6 +919,7 @@ function duplicateEntries(
 				amount: line.amount,
 				memo: line.memo,
 				attributedUserId: line.attributedUserId,
+				...goalLinkColumns(linkUnlessArchived(db, line)),
 				createdAt: now,
 				updatedAt: now,
 			})
@@ -1013,6 +1042,16 @@ function validateSplits(
 		throw new ServiceError(400, "Split amounts must equal amount");
 }
 
+/** Whether a draft leaves the line's Goal link as it is. */
+function keepsGoalLink(draft: GoalLinkFields, line: GoalLinkFields) {
+	if (draft.goalId === undefined && draft.goalLinkKind === undefined)
+		return true;
+	const link = goalLinkColumns(goalLinkOf(line));
+	return (
+		draft.goalId === link.goalId && draft.goalLinkKind === link.goalLinkKind
+	);
+}
+
 function sameSplitDrafts(
 	existing: Ledger.TransactionSplitDto[],
 	drafts: Ledger.SplitDraft[],
@@ -1033,6 +1072,7 @@ function sameSplitDrafts(
 					draft.transferAccountId === line.transferAccountId) &&
 				(draft.attributedUserId === undefined ||
 					draft.attributedUserId === (line.attributedUserId ?? null)) &&
+				keepsGoalLink(draft, line) &&
 				draft.amount === line.amount &&
 				(draft.memo?.trim() || null) === (line.memo?.trim() || null) &&
 				tagIds.size === line.tags.length &&
@@ -1054,6 +1094,8 @@ function saveSplits(
 		/** The parent's Member Attribution now, and before this save. */
 		attributedUserId: string | null;
 		previousAttributedUserId: string | null;
+		/** The link an unsplit transaction leaves to the lines it is split into. */
+		goalLink: GoalLink | null;
 	},
 	previous: Ledger.TransactionSplitDto[],
 	drafts: Ledger.SplitDraft[] | undefined,
@@ -1086,6 +1128,10 @@ function saveSplits(
 		return {
 			...line,
 			attributedUserId: lineAttribution,
+			goalLink: resolveGoalLink(
+				line,
+				old ?? goalLinkColumns(carriedGoalLink(parent.goalLink, line.amount)),
+			),
 			id: line.id ?? generateId(),
 			categoryId: line.categoryId ?? null,
 			payeeId:
@@ -1097,6 +1143,15 @@ function saveSplits(
 			oldCounterpartId: old?.transferTransactionId,
 		};
 	});
+	requireGoalLinks(
+		db,
+		budgetId,
+		lines.map(({ id, amount, goalLink }) => ({
+			amount,
+			link: goalLink,
+			current: before.get(id) ?? goalLinkColumns(parent.goalLink),
+		})),
+	);
 	const previousCounterpartIds = previous.flatMap((line) =>
 		line.transferTransactionId ? [line.transferTransactionId] : [],
 	);
@@ -1160,6 +1215,7 @@ function saveSplits(
 			amount: line.amount,
 			memo: line.memo,
 			attributedUserId: line.attributedUserId,
+			...goalLinkColumns(line.goalLink),
 			tagIds: "tagIds" in line ? (line.tagIds ?? []) : [],
 		};
 	});
@@ -1345,6 +1401,17 @@ function saveEntry(
 		requireCrossBoundaryCategory(db, budgetId, categoryId);
 	}
 
+	const requestedGoalLink = resolveGoalLink(input, current);
+	if (splits.length && input.goalId) {
+		throw new ServiceError(
+			422,
+			"Link the split lines to a Goal instead of the split transaction",
+		);
+	}
+	// Splitting a linked transaction leaves its link to the lines (`saveSplits`).
+	const goalLink = splits.length ? null : requestedGoalLink;
+	requireGoalLinks(db, budgetId, [{ amount, link: goalLink, current }]);
+
 	const normalizedReviewNote = normalizeOptionalText(input.reviewNote);
 	const isProtectedEntry = Boolean(current && current.entryKind !== "normal");
 	if (isProtectedEntry) {
@@ -1453,6 +1520,7 @@ function saveEntry(
 		reviewerId: nextReviewerId,
 		reviewNote: nextReviewNote,
 		attributedUserId: nextAttributedUserId,
+		...goalLinkColumns(goalLink),
 		isHidden,
 	};
 	const otherId = destination
@@ -1512,6 +1580,7 @@ function saveEntry(
 				scheduledTransactionId: current?.scheduledTransactionId ?? null,
 				attributedUserId: nextAttributedUserId,
 				previousAttributedUserId: current?.attributedUserId ?? null,
+				goalLink: requestedGoalLink,
 			},
 			previousSplits,
 			replacementSplits,
@@ -1599,6 +1668,61 @@ function setBulkCategory(
 			.set({ categoryId: target })
 			.where(inArray(transaction.id, ids))
 			.run();
+}
+
+/**
+ * Links or unlinks a selection. A split transaction holds its links on its
+ * lines, so all of them change; `splitIds` narrows the change to those lines.
+ */
+function setBulkGoalLink(
+	db: DbExecutor,
+	budgetId: string,
+	input: Extract<Ledger.BulkTransactionInput, { action: "set_goal_link" }>,
+	rows: Entry[],
+	splits: ReturnType<typeof splitsByEntry>,
+) {
+	requireGoalLinkMode(db, budgetId);
+	if (input.goalId === undefined && input.goalLinkKind === undefined) {
+		throw new ServiceError(422, "Provide goalId and goalLinkKind");
+	}
+	const link = resolveGoalLink(input);
+	const lines = rows.flatMap((row) => splits.get(row.id) ?? []);
+	const requested = input.splitIds && new Set(input.splitIds);
+	const targetLines = requested
+		? lines.filter((line) => requested.has(line.id))
+		: lines;
+	if (requested && targetLines.length !== requested.size) {
+		throw new ServiceError(404, "Split line not found");
+	}
+	const targetRows = requested ? [] : rows.filter((row) => !splits.has(row.id));
+	requireGoalLinks(
+		db,
+		budgetId,
+		[...targetRows, ...targetLines].map((current) => ({
+			amount: current.amount,
+			link,
+			current,
+		})),
+	);
+	const columns = goalLinkColumns(link);
+	db.update(transaction)
+		.set(columns)
+		.where(
+			inArray(
+				transaction.id,
+				targetRows.map((row) => row.id),
+			),
+		)
+		.run();
+	db.update(transactionSplit)
+		.set(columns)
+		.where(
+			inArray(
+				transactionSplit.id,
+				targetLines.map((line) => line.id),
+			),
+		)
+		.run();
 }
 
 export class TransactionService {
@@ -1776,6 +1900,12 @@ export class TransactionService {
 								eq(transactionSplit.attributedUserId, f.attributedUserId),
 							),
 						),
+			f.goalId === undefined
+				? undefined
+				: or(
+						eq(transaction.goalId, f.goalId),
+						splitMatch(eq(transactionSplit.goalId, f.goalId)),
+					),
 			reconciled === undefined
 				? undefined
 				: eq(transaction.reconciled, reconciled),
@@ -2065,6 +2195,8 @@ export class TransactionService {
 					.set({ attributedUserId: input.attributedUserId })
 					.where(inArray(transaction.id, ids))
 					.run();
+			} else if (input.action === "set_goal_link") {
+				setBulkGoalLink(db, budgetId, input, rows, splits);
 			} else if (input.action === "add_tags") {
 				const tagIds = requireTags(db, budgetId, input.tagIds);
 				const pairs = ids.flatMap((transactionId) =>

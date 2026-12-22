@@ -90,12 +90,18 @@ const DROPPED_BUDGET_COLUMNS = [
 ] as const;
 /** Member Attribution names a user of this instance, so a backup leaves it out. */
 const DROPPED_ACCOUNT_COLUMNS = ["attributedUserId", "closedDate"] as const;
+/** A backup has no Goals, so it can't hold links to them either. */
+const GOAL_LINK_COLUMNS = ["goalId", "goalLinkKind"] as const;
 const DROPPED_TRANSACTION_COLUMNS = [
 	"reviewerId",
 	"bankConnectionId",
 	"attributedUserId",
+	...GOAL_LINK_COLUMNS,
 ] as const;
-const DROPPED_SPLIT_COLUMNS = ["attributedUserId"] as const;
+const DROPPED_SPLIT_COLUMNS = [
+	"attributedUserId",
+	...GOAL_LINK_COLUMNS,
+] as const;
 
 type BackupBudget = WithoutSyncState<
 	Omit<typeof budget.$inferSelect, (typeof DROPPED_BUDGET_COLUMNS)[number]>

@@ -3,16 +3,22 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { GoalsPage } from "@/components/goals/goals-page";
-import { addMonths } from "@/lib/contracts/common";
+import { addMonths, type GoalLinkKind } from "@/lib/contracts/common";
 import type { ForecastMonthSummary } from "@/lib/contracts/forecast";
 import type {
 	CreateSaveUpGoalInput,
 	GoalDto,
 	GoalFundAllocationDto,
+	GoalLinkFields,
 	GoalListResponse,
 	SetFundAllocationInput,
 	UpdateGoalInput,
 } from "@/lib/contracts/goals";
+import type {
+	AccountSummary,
+	BulkTransactionInput,
+	TransactionDto,
+} from "@/lib/contracts/ledger";
 import { AMOUNT_MASK, HideAmountsProvider } from "@/lib/hide-amounts";
 import { currentBudgetMonth } from "@/lib/planning/budget-month";
 import {
@@ -21,6 +27,7 @@ import {
 	trimAllocationsToFit,
 } from "@/lib/planning/goal-allocation";
 import { computeSaveUpProjection } from "@/lib/planning/goal-projection";
+import { makeTransaction } from "../register/register-harness";
 
 const BUDGET_ID = "budget-forecast-1";
 const CURRENT_MONTH = currentBudgetMonth("UTC");
@@ -32,6 +39,7 @@ function makeGoal(
 		targetAmount: number;
 		monthlyPlanned: number;
 	},
+	transactions: readonly TransactionDto[] = [],
 ): GoalDto {
 	const { targetDate = "2027-12-31", expectedAnnualGrowthBps = 400 } =
 		overrides;
@@ -54,11 +62,50 @@ function makeGoal(
 			monthlyPlanned: overrides.monthlyPlanned,
 			expectedAnnualGrowthBps,
 			currentMonth: CURRENT_MONTH,
-			netFunded: (overrides.allocations ?? []).reduce(
+			allocated: (overrides.allocations ?? []).reduce(
 				(sum, { amount }) => sum + amount,
 				0,
 			),
+			contributionsLinked: linkedTotal(
+				transactions,
+				overrides.id,
+				"contribution",
+			),
+			spendFromGoal: linkedTotal(transactions, overrides.id, "spend_from_goal"),
 		}),
+	};
+}
+
+/** The magnitude of every unsplit row and split line linked this way. */
+function linkedTotal(
+	transactions: readonly TransactionDto[],
+	goalId: string,
+	kind: GoalLinkKind,
+): number {
+	return transactions
+		.flatMap((tx): (GoalLinkFields & { amount: number })[] =>
+			tx.splits.length > 0 ? tx.splits : [tx],
+		)
+		.filter((line) => line.goalId === goalId && line.goalLinkKind === kind)
+		.reduce((sum, { amount }) => sum + Math.abs(amount), 0);
+}
+
+function makeAccount(
+	overrides: Pick<AccountSummary, "id" | "name" | "type"> &
+		Partial<AccountSummary>,
+): AccountSummary {
+	return {
+		budgetId: BUDGET_ID,
+		onBudget: true,
+		closed: false,
+		closedDate: null,
+		notes: null,
+		sortOrder: 0,
+		workingBalance: 0,
+		clearedBalance: 0,
+		unclearedBalance: 0,
+		linkedCategoryId: null,
+		...overrides,
 	};
 }
 
@@ -73,6 +120,7 @@ interface FundingAccountStub {
 function goalListResponse(
 	goals: GoalDto[],
 	accounts: FundingAccountStub[],
+	transactions: readonly TransactionDto[] = [],
 ): Pick<GoalListResponse, "goals" | "accountAllocations"> {
 	const accountAllocations = accounts.map((account) =>
 		summarizeAccountAllocation(
@@ -92,14 +140,17 @@ function goalListResponse(
 	return {
 		accountAllocations,
 		goals: goals.map((goal) =>
-			makeGoal({
-				...goal,
-				hasOverAllocatedAccount: accountAllocations.some(
-					({ overAllocated, slices }) =>
-						overAllocated > 0 &&
-						slices.some(({ goalId }) => goalId === goal.id),
-				),
-			}),
+			makeGoal(
+				{
+					...goal,
+					hasOverAllocatedAccount: accountAllocations.some(
+						({ overAllocated, slices }) =>
+							overAllocated > 0 &&
+							slices.some(({ goalId }) => goalId === goal.id),
+					),
+				},
+				transactions,
+			),
 		),
 	};
 }
@@ -116,9 +167,30 @@ function createGoalsApiStub(
 		forecastMonthResponse?: () => Promise<Response> | Response;
 		accounts?: FundingAccountStub[];
 		allocationFailureMessage?: string;
+		ledgerAccounts?: AccountSummary[];
+		transactions?: TransactionDto[];
+		linkFailureMessage?: string;
 	} = {},
 ) {
 	const accounts = options.accounts ?? [];
+	let transactions = options.transactions ?? [];
+
+	function applyGoalLink(
+		input: BulkTransactionInput & { action: "set_goal_link" },
+	): void {
+		const { goalId = null, goalLinkKind = null, splitIds } = input;
+		const link = { goalId, goalLinkKind };
+		transactions = transactions.map((tx) => {
+			if (!input.transactionIds.includes(tx.id)) return tx;
+			if (tx.splits.length === 0) return { ...tx, ...link };
+			return {
+				...tx,
+				splits: tx.splits.map((line) =>
+					!splitIds || splitIds.includes(line.id) ? { ...line, ...link } : line,
+				),
+			};
+		});
+	}
 	let goals = initialGoals.map((g) => ({ ...g }));
 
 	function setAllocation(
@@ -179,7 +251,7 @@ function createGoalsApiStub(
 
 			if (url === `/api/budgets/${BUDGET_ID}/goals` && method === "GET") {
 				const response: GoalListResponse = {
-					...goalListResponse(goals, accounts),
+					...goalListResponse(goals, accounts, transactions),
 					totalPlannedGoals: totalPlannedGoals(),
 				};
 				return Response.json(response);
@@ -324,6 +396,34 @@ function createGoalsApiStub(
 				}
 				return Response.json(forecastSummary());
 			}
+			if (url === `/api/budgets/${BUDGET_ID}/accounts`) {
+				return Response.json(options.ledgerAccounts ?? []);
+			}
+			if (url.startsWith(`/api/budgets/${BUDGET_ID}/transactions?`)) {
+				const params = new URL(url, "http://localhost").searchParams;
+				const goalId = params.get("goalId");
+				const search = params.get("search")?.toLowerCase() ?? "";
+				return Response.json({
+					transactions: transactions.filter(
+						(tx) =>
+							(goalId === null ||
+								[tx, ...tx.splits].some((line) => line.goalId === goalId)) &&
+							(tx.payeeName ?? "").toLowerCase().includes(search),
+					),
+					nextCursor: null,
+					hiddenCount: 0,
+				});
+			}
+			if (url === `/api/budgets/${BUDGET_ID}/transactions/bulk`) {
+				if (options.linkFailureMessage) {
+					return Response.json(
+						{ error: options.linkFailureMessage },
+						{ status: 422 },
+					);
+				}
+				applyGoalLink(body);
+				return Response.json({ ok: true, count: 1 });
+			}
 			throw new Error(`Unexpected request: ${method} ${url}`);
 		}),
 	);
@@ -342,8 +442,14 @@ async function renderGoalsPage({
 	forecastMonthResponse,
 	accounts,
 	allocationFailureMessage,
+	ledgerAccounts,
+	transactions,
+	linkFailureMessage,
 }: {
 	goals: GoalDto[];
+	ledgerAccounts?: AccountSummary[];
+	transactions?: TransactionDto[];
+	linkFailureMessage?: string;
 	accounts?: FundingAccountStub[];
 	allocationFailureMessage?: string;
 	readOnly?: boolean;
@@ -365,6 +471,9 @@ async function renderGoalsPage({
 		forecastMonthResponse,
 		accounts,
 		allocationFailureMessage,
+		ledgerAccounts,
+		transactions,
+		linkFailureMessage,
 	});
 	const client = new QueryClient({
 		defaultOptions: { queries: { retry: false } },
@@ -1259,5 +1368,258 @@ describe("Fund Allocations and the Account Allocation Guard", () => {
 			.element(slider("High-Yield Savings"))
 			.toHaveAttribute("aria-valuetext", AMOUNT_MASK);
 		expect(document.body.innerHTML).not.toMatch(/\$\d/);
+	});
+});
+
+describe("Spend from Goal & Contributions on the Save Up canvas", () => {
+	const japanTrip = () =>
+		makeGoal({
+			id: "japan",
+			name: "Japan Trip",
+			targetAmount: 800_000,
+			targetDate: `${addMonths(CURRENT_MONTH, 11)}-28`,
+			monthlyPlanned: 35_000,
+			expectedAnnualGrowthBps: 0,
+			allocations: [
+				{
+					accountId: "savings",
+					allocationMode: "fixed_amount",
+					amount: 450_000,
+				},
+			],
+		});
+	const fundingAccounts: FundingAccountStub[] = [
+		{
+			accountId: "savings",
+			accountName: "High-Yield Savings",
+			accountType: "savings",
+			accountBalance: 1_000_000,
+		},
+	];
+	const ledgerAccounts = [
+		makeAccount({
+			id: "savings",
+			name: "High-Yield Savings",
+			type: "savings",
+		}),
+		makeAccount({
+			id: "sapphire",
+			name: "Sapphire Preferred",
+			type: "credit_card",
+		}),
+	];
+	const flight = makeTransaction({
+		id: "flight",
+		accountId: "sapphire",
+		accountName: "Sapphire Preferred",
+		date: "2026-05-14",
+		payeeName: "ANA Airlines",
+		categoryId: "travel",
+		categoryName: "Travel",
+		amount: -142_000,
+	});
+	const deposit = makeTransaction({
+		id: "deposit",
+		accountId: "savings",
+		accountName: "High-Yield Savings",
+		date: "2026-05-18",
+		payeeName: "Tax Refund",
+		amount: 50_000,
+	});
+	const linkedFlight: TransactionDto = {
+		...flight,
+		goalId: "japan",
+		goalLinkKind: "spend_from_goal",
+	};
+
+	const canvas = () => page.getByRole("region", { name: "Goal Detail Canvas" });
+	const linked = () =>
+		page.getByRole("region", { name: "Linked transactions", exact: true });
+	const unlinked = () =>
+		page.getByRole("region", { name: "Unlinked transactions", exact: true });
+	const bulkBodies = (api: { calls: { url: string; body?: unknown }[] }) =>
+		api.calls
+			.filter(({ url }) => url.endsWith("/transactions/bulk"))
+			.map(({ body }) => body);
+
+	it("links and unlinks with one click, updating Net Funded and status (worked example)", async () => {
+		const api = await renderGoalsPage({
+			goals: [japanTrip()],
+			accounts: fundingAccounts,
+			ledgerAccounts,
+			transactions: [flight, deposit],
+		});
+		await expect
+			.element(canvas().getByText("On track", { exact: true }))
+			.toBeVisible();
+		await expect
+			.element(linked().getByText("Nothing is linked to this Goal yet."))
+			.toBeVisible();
+
+		await unlinked()
+			.getByRole("button", { name: "Spend from Goal: ANA Airlines" })
+			.click();
+		await expect
+			.element(linked().getByTestId("goal-line-flight"))
+			.toMatchTextContent(
+				"Credit card purchase, left out of May 2026 Actual. Reimburse Sapphire Preferred",
+			);
+		await unlinked()
+			.getByRole("button", { name: "Credit Goal: Tax Refund" })
+			.click();
+		await expect
+			.element(linked().getByTestId("goal-line-deposit"))
+			.toMatchTextContent("Contribution");
+		await expect
+			.element(linked().getByTestId("goal-line-deposit"))
+			.not.toMatchTextContent("Credit card purchase");
+
+		await expect
+			.element(canvas().getByText("$3,580.00", { exact: true }))
+			.toBeVisible();
+		await expect
+			.element(canvas().getByText("$7,430.00", { exact: true }).first())
+			.toBeVisible();
+		await expect
+			.element(canvas().getByText("At risk", { exact: true }))
+			.toBeVisible();
+
+		await linked().getByRole("button", { name: "Unlink ANA Airlines" }).click();
+		await expect
+			.element(canvas().getByText("$5,000.00", { exact: true }))
+			.toBeVisible();
+		await expect
+			.element(canvas().getByText("Ahead", { exact: true }))
+			.toBeVisible();
+		expect(bulkBodies(api)).toEqual([
+			{
+				action: "set_goal_link",
+				transactionIds: ["flight"],
+				goalId: "japan",
+				goalLinkKind: "spend_from_goal",
+			},
+			{
+				action: "set_goal_link",
+				transactionIds: ["deposit"],
+				goalId: "japan",
+				goalLinkKind: "contribution",
+			},
+			{
+				action: "set_goal_link",
+				transactionIds: ["flight"],
+				goalId: null,
+				goalLinkKind: null,
+			},
+		]);
+	});
+
+	it("links one split line and leaves its sibling unlinked", async () => {
+		const line = {
+			transactionId: "flight",
+			payeeId: null,
+			transferTransactionId: null,
+			transferAccountId: null,
+			categoryId: "travel",
+			memo: null,
+			tags: [],
+		};
+		const api = await renderGoalsPage({
+			goals: [japanTrip()],
+			ledgerAccounts,
+			transactions: [
+				{
+					...flight,
+					splits: [
+						{ ...line, id: "seats", categoryName: "Travel", amount: -100_000 },
+						{ ...line, id: "meals", categoryName: "Dining", amount: -42_000 },
+					],
+				},
+			],
+		});
+		await unlinked().getByTestId("goal-line-seats").getByRole("button").click();
+		await expect.element(linked().getByTestId("goal-line-seats")).toBeVisible();
+		await expect
+			.element(unlinked().getByTestId("goal-line-meals"))
+			.toBeVisible();
+		await expect
+			.element(linked().getByTestId("goal-line-meals"))
+			.not.toBeInTheDocument();
+		expect(bulkBodies(api)).toEqual([
+			expect.objectContaining({
+				transactionIds: ["flight"],
+				splitIds: ["seats"],
+			}),
+		]);
+	});
+
+	it("previews an allocation against what was spent, not against a Net Funded of $0", async () => {
+		const goal = japanTrip();
+		await renderGoalsPage({
+			goals: [{ ...goal, allocations: [] }],
+			accounts: fundingAccounts,
+			ledgerAccounts,
+			transactions: [linkedFlight],
+		});
+		await expect
+			.element(linked().getByTestId("goal-line-flight"))
+			.toBeVisible();
+		await page
+			.getByRole("slider", { name: "Allocate from High-Yield Savings" })
+			.fill("200000");
+		// $2,000 allocated less $1,420 spent.
+		await expect
+			.element(canvas().getByText("$580.00", { exact: true }))
+			.toBeVisible();
+	});
+
+	it("shows why a link was refused", async () => {
+		await renderGoalsPage({
+			goals: [japanTrip()],
+			ledgerAccounts,
+			transactions: [flight],
+			linkFailureMessage: "Archived Goals can't be linked to transactions",
+		});
+		await unlinked()
+			.getByRole("button", { name: "Spend from Goal: ANA Airlines" })
+			.click();
+		await expect
+			.element(canvas().getByRole("alert"))
+			.toHaveTextContent("Archived Goals can't be linked to transactions");
+	});
+
+	it("only unlinks on an archived Goal", async () => {
+		await renderGoalsPage({
+			goals: [{ ...japanTrip(), isArchived: true }],
+			ledgerAccounts,
+			transactions: [linkedFlight, deposit],
+		});
+		await expect
+			.element(linked().getByRole("button", { name: "Unlink ANA Airlines" }))
+			.toBeEnabled();
+		await expect.element(unlinked()).not.toBeInTheDocument();
+	});
+
+	it("disables linking for Viewers and masks amounts under Hide Amounts", async () => {
+		await renderGoalsPage({
+			goals: [japanTrip()],
+			ledgerAccounts,
+			transactions: [linkedFlight, deposit],
+			readOnly: true,
+			hideAmounts: true,
+		});
+		await expect
+			.element(linked().getByRole("button", { name: "Unlink ANA Airlines" }))
+			.toBeDisabled();
+		await expect
+			.element(
+				unlinked().getByRole("button", { name: "Credit Goal: Tax Refund" }),
+			)
+			.toBeDisabled();
+		await expect
+			.element(linked().getByTestId("goal-line-flight"))
+			.toMatchTextContent(AMOUNT_MASK);
+		await expect
+			.element(canvas().getByText(/1,420|500\.00/))
+			.not.toBeInTheDocument();
 	});
 });

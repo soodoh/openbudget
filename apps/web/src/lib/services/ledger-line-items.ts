@@ -24,6 +24,7 @@ import {
 	type BudgetMode,
 	type CategoryGroupKind,
 	type Day,
+	type GoalLinkKind,
 	isValidMonth,
 } from "@/lib/contracts/common";
 
@@ -57,6 +58,9 @@ export interface EffectiveLedgerLineItem {
 	payeeId: string | null;
 	/** Member Attribution: `null` is Shared. */
 	attributedUserId: string | null;
+	/** The linked **Goal**; a split transaction's links are on its lines. */
+	goalId: string | null;
+	goalLinkKind: GoalLinkKind | null;
 	date: string;
 	/** When the transaction was entered, which orders lines of the same day. */
 	createdAt: Date;
@@ -168,6 +172,8 @@ export function loadOnBudgetVisibleNormalLineItems(
 			accountId: transaction.accountId,
 			payeeId: transaction.payeeId,
 			attributedUserId: transaction.attributedUserId,
+			goalId: transaction.goalId,
+			goalLinkKind: transaction.goalLinkKind,
 			date: transaction.date,
 			createdAt: transaction.createdAt,
 			categoryId: transaction.categoryId,
@@ -205,6 +211,8 @@ export function loadOnBudgetVisibleNormalLineItems(
 			payeeId: transactionSplit.payeeId,
 			parentPayeeId: transaction.payeeId,
 			attributedUserId: transactionSplit.attributedUserId,
+			goalId: transactionSplit.goalId,
+			goalLinkKind: transactionSplit.goalLinkKind,
 			date: transaction.date,
 			createdAt: transaction.createdAt,
 			categoryId: transactionSplit.categoryId,
@@ -235,6 +243,8 @@ export function loadOnBudgetVisibleNormalLineItems(
 				accountId: tx.accountId,
 				payeeId: tx.payeeId,
 				attributedUserId: tx.attributedUserId,
+				goalId: tx.goalId,
+				goalLinkKind: tx.goalLinkKind,
 				date: tx.date,
 				createdAt: tx.createdAt,
 				categoryId: tx.categoryId,
@@ -251,6 +261,8 @@ export function loadOnBudgetVisibleNormalLineItems(
 			accountId: split.accountId,
 			payeeId: split.payeeId ?? split.parentPayeeId,
 			attributedUserId: split.attributedUserId,
+			goalId: split.goalId,
+			goalLinkKind: split.goalLinkKind,
 			date: split.date,
 			createdAt: split.createdAt,
 			categoryId: split.categoryId,
@@ -282,6 +294,8 @@ export function loadBalanceLineItems(
 				accountId: transaction.accountId,
 				payeeId: transaction.payeeId,
 				attributedUserId: transaction.attributedUserId,
+				goalId: transaction.goalId,
+				goalLinkKind: transaction.goalLinkKind,
 				date: transaction.date,
 				createdAt: transaction.createdAt,
 				categoryId: transaction.categoryId,
@@ -292,6 +306,8 @@ export function loadBalanceLineItems(
 				id: transactionSplit.id,
 				payeeId: transactionSplit.payeeId,
 				attributedUserId: transactionSplit.attributedUserId,
+				goalId: transactionSplit.goalId,
+				goalLinkKind: transactionSplit.goalLinkKind,
 				categoryId: transactionSplit.categoryId,
 				amount: transactionSplit.amount,
 				transferTransactionId: transactionSplit.transferTransactionId,
@@ -312,14 +328,22 @@ export function loadBalanceLineItems(
 		)
 		.all()
 		.map(({ entry, split }) => {
-			const { attributedUserId, categoryId, amount, transferTransactionId } =
-				split ?? entry;
+			const {
+				attributedUserId,
+				goalId,
+				goalLinkKind,
+				categoryId,
+				amount,
+				transferTransactionId,
+			} = split ?? entry;
 			return {
 				transactionId: entry.id,
 				splitId: split?.id ?? null,
 				accountId: entry.accountId,
 				payeeId: split?.payeeId ?? entry.payeeId,
 				attributedUserId,
+				goalId,
+				goalLinkKind,
 				date: entry.date,
 				createdAt: entry.createdAt,
 				categoryId,

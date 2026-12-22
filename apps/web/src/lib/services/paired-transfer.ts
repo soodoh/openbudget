@@ -12,6 +12,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import { category, financialAccount, transaction } from "@/db/schema";
 import { writeSyncTombstones } from "@/lib/bank-sync/tombstones";
 import type { TransferPairSnapshot } from "@/lib/contracts/bank-sync";
+import { goalLinkAmountRefusal, goalLinkOf } from "@/lib/contracts/goals";
 import { generateId } from "@/lib/id";
 import {
 	type DbExecutor,
@@ -35,7 +36,14 @@ export interface SavedLeg {
 
 export type CounterpartRow = Pick<
 	typeof transaction.$inferSelect,
-	"id" | "accountId" | "date" | "amount" | "categoryId" | "reconciled"
+	| "id"
+	| "accountId"
+	| "date"
+	| "amount"
+	| "categoryId"
+	| "reconciled"
+	| "goalId"
+	| "goalLinkKind"
 >;
 
 /** What only a newly created counterpart takes from its caller. */
@@ -195,6 +203,15 @@ export function saveCounterpart(
 		date: counterpartDate(counterpart, leg),
 		categoryId,
 	};
+	const link = goalLinkOf(counterpart);
+	const linkRefusal =
+		link && goalLinkAmountRefusal(link.goalLinkKind, next.amount);
+	if (linkRefusal) {
+		throw new ServiceError(
+			422,
+			`${linkRefusal}; unlink the transfer's other side first`,
+		);
+	}
 	const moves = counterpart.accountId !== next.accountId;
 	if (
 		moves ||

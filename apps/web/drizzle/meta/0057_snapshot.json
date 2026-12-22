@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "499a4e41-cc68-43c0-869e-2b69e9eb082f",
+  "id": "8b37d2a0-f16f-44e2-ba32-cf3f3a396962",
   "prevId": "61925ea5-8df2-42ce-895e-576ccfe8f933",
   "tables": {
     "account": {
@@ -1608,13 +1608,6 @@
           "notNull": true,
           "autoincrement": false,
           "default": false
-        },
-        "closed_date": {
-          "name": "closed_date",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
         },
         "notes": {
           "name": "notes",
@@ -5134,6 +5127,20 @@
           "notNull": false,
           "autoincrement": false
         },
+        "goal_id": {
+          "name": "goal_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "goal_link_kind": {
+          "name": "goal_link_kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "import_id": {
           "name": "import_id",
           "type": "text",
@@ -5305,6 +5312,13 @@
             "bank_connection_id"
           ],
           "isUnique": false
+        },
+        "transaction_goal_id_idx": {
+          "name": "transaction_goal_id_idx",
+          "columns": [
+            "goal_id"
+          ],
+          "isUnique": false
         }
       },
       "foreignKeys": {
@@ -5379,6 +5393,19 @@
           "tableTo": "user",
           "columnsFrom": [
             "attributed_user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "transaction_goal_id_goal_id_fk": {
+          "name": "transaction_goal_id_goal_id_fk",
+          "tableFrom": "transaction",
+          "tableTo": "goal",
+          "columnsFrom": [
+            "goal_id"
           ],
           "columnsTo": [
             "id"
@@ -5788,6 +5815,20 @@
           "notNull": false,
           "autoincrement": false
         },
+        "goal_id": {
+          "name": "goal_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "goal_link_kind": {
+          "name": "goal_link_kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "integer",
@@ -5817,6 +5858,13 @@
           "name": "transaction_split_transferTransactionId_idx",
           "columns": [
             "transfer_transaction_id"
+          ],
+          "isUnique": false
+        },
+        "transaction_split_goal_id_idx": {
+          "name": "transaction_split_goal_id_idx",
+          "columns": [
+            "goal_id"
           ],
           "isUnique": false
         }
@@ -5880,6 +5928,19 @@
           "tableTo": "user",
           "columnsFrom": [
             "attributed_user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "transaction_split_goal_id_goal_id_fk": {
+          "name": "transaction_split_goal_id_goal_id_fk",
+          "tableFrom": "transaction_split",
+          "tableTo": "goal",
+          "columnsFrom": [
+            "goal_id"
           ],
           "columnsTo": [
             "id"
