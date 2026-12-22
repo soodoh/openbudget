@@ -1,6 +1,15 @@
+import {
+	ReportChange,
+	ReportComparedDates,
+	type ReportMeasure,
+} from "@/components/reports/report-comparison";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { BudgetMode, Day, Month } from "@/lib/contracts/common";
+import type {
+	ReportComparison,
+	ReportComparisonKind,
+} from "@/lib/contracts/report-comparison";
 import type { ReportFilters } from "@/lib/contracts/report-filters";
 import type { ReportGroupingMode } from "@/lib/contracts/report-grouping";
 import type {
@@ -16,6 +25,8 @@ export type ReportProps = {
 	filters: ReportFilters;
 	/** Whether any of the filters applies to this report. */
 	filtered: boolean;
+	/** What the headline figures are compared with. */
+	comparison: ReportComparisonKind;
 	mode: BudgetMode;
 	/** The chosen grouping, for the reports that offer one. */
 	grouping: ReportGroupingMode;
@@ -109,26 +120,58 @@ export function ReportBody({
 	);
 }
 
-export function ReportStats({
+/**
+ * The headline figures. With a `comparison`, each shows how its `measure`
+ * changed, above the dates compared.
+ */
+export function ReportStats<Figure extends string>({
 	stats,
+	comparison,
+	currency,
+	balances = false,
 }: {
-	stats: { label: string; value: React.ReactNode }[];
+	stats: {
+		label: string;
+		value: React.ReactNode;
+		measure: ReportMeasure<Figure>;
+	}[];
+	comparison: ReportComparison<Figure> | undefined;
+	currency: string;
+	/** The figures are balances on a day, not totals over a range. */
+	balances?: boolean;
 }) {
 	return (
-		<dl className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,11rem),1fr))] gap-3">
-			{stats.map(({ label, value }) => (
-				<div
-					key={label}
-					data-testid={`report-stat-${label}`}
-					className="min-w-0 rounded-xl border bg-card p-4"
-				>
-					<dt className="text-sm text-muted-foreground">{label}</dt>
-					<dd className="mt-1 break-words text-2xl font-semibold tabular-nums">
-						{value}
-					</dd>
-				</div>
-			))}
-		</dl>
+		<div className="space-y-2">
+			<dl className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,11rem),1fr))] gap-3">
+				{stats.map(({ label, value, measure }) => (
+					<div
+						key={label}
+						data-testid={`report-stat-${label}`}
+						className="min-w-0 rounded-xl border bg-card p-4"
+					>
+						<dt className="text-sm text-muted-foreground">{label}</dt>
+						<dd className="mt-1 break-words text-2xl font-semibold tabular-nums">
+							{value}
+						</dd>
+						{comparison && (
+							<dd
+								data-testid={`report-change-${label}`}
+								className="mt-1 text-sm break-words tabular-nums"
+							>
+								<ReportChange
+									comparison={comparison}
+									measure={measure}
+									currency={currency}
+								/>
+							</dd>
+						)}
+					</div>
+				))}
+			</dl>
+			{comparison && (
+				<ReportComparedDates comparison={comparison} balances={balances} />
+			)}
+		</div>
 	);
 }
 

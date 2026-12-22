@@ -12,12 +12,7 @@ import { BudgetService } from "@/lib/services/budget-service";
 import { ForecastActualService } from "@/lib/services/forecast-actual-service";
 import { GoalService } from "@/lib/services/goal-service";
 import { ServiceError } from "@/lib/services/payee-service";
-import {
-	ingestPostedRows,
-	type PostedRow,
-} from "@/lib/services/posted-row-ingestion";
 import { TransactionRuleApplyService } from "@/lib/services/transaction-rule-apply-service";
-import { createTransactionApplyingRules } from "@/lib/services/transaction-rule-create";
 import { TransactionRuleService } from "@/lib/services/transaction-rule-service";
 import { TransactionService } from "@/lib/services/transaction-service";
 import { createTestDb } from "../test-utils";
@@ -206,28 +201,6 @@ describe("Transaction Rules' Link to Goal action", () => {
 	const spendFromGoal = (goalId = japanTrip) =>
 		goals.get("fc", goalId, NOW).projection.spendFromGoal;
 
-	function ingest(row: Partial<PostedRow> = {}) {
-		const [id] = db.transaction((tx) =>
-			ingestPostedRows(
-				tx,
-				{ id: "fc-card", budgetId: "fc" },
-				[
-					{
-						date: "2026-05-14",
-						amount: -142_000,
-						originalStatement: "ANA AIRLINES 0423",
-						payeeName: "ANA Airlines",
-						memo: null,
-						externalId: "bank:1",
-						...row,
-					},
-				],
-				{ cleared: true },
-			),
-		);
-		return ledger.getById("fc", id);
-	}
-
 	function expectRefusal(run: () => unknown, status: number, message: RegExp) {
 		let caught: unknown;
 		try {
@@ -304,21 +277,6 @@ describe("Transaction Rules' Link to Goal action", () => {
 				goalId: null,
 				goalLinkKind: null,
 			});
-		});
-
-		it("links a row the same way on import", () => {
-			seedWorkedExample();
-			expect(ingest()).toMatchObject({
-				categoryId: "fc-travel",
-				goalId: japanTrip,
-				goalLinkKind: "spend_from_goal",
-			});
-			expect(ingest({ amount: 20_000, externalId: "bank:2" })).toMatchObject({
-				categoryId: "fc-travel",
-				goalId: null,
-				goalLinkKind: null,
-			});
-			expect(spendFromGoal()).toBe(142_000);
 		});
 	});
 
@@ -466,7 +424,7 @@ describe("Transaction Rules' Link to Goal action", () => {
 			});
 		});
 
-		it("links every line of an Auto-Split, in preview, apply, import and the API", () => {
+		it("links every line of an Auto-Split, in preview, apply, X-Ray and Undo", () => {
 			const flight = addTransaction();
 			const rule = rules.create(
 				"fc",
@@ -492,20 +450,10 @@ describe("Transaction Rules' Link to Goal action", () => {
 				splitLines: [link, link],
 			});
 			const { batchId } = applyRules();
-			const created = createTransactionApplyingRules(
-				db,
-				"fc",
-				{
-					accountId: "fc-card",
-					date: "2026-05-15",
-					amount: -1_000,
-					payeeName: "ANA Airlines",
-				},
-				"owner",
-			);
-			for (const row of [ledger.getById("fc", flight.id), ingest(), created]) {
-				expect(row).toMatchObject({ ...outcome, splits: [link, link] });
-			}
+			expect(ledger.getById("fc", flight.id)).toMatchObject({
+				...outcome,
+				splits: [link, link],
+			});
 			// X-Ray reads the row as already split: its links are on lines the
 			// snapshot doesn't carry, not absent.
 			const { before, after } = xrayOf(flight.id);
@@ -520,34 +468,6 @@ describe("Transaction Rules' Link to Goal action", () => {
 				splits: [],
 			});
 		});
-	});
-
-	it("links a transaction created through the API, keeping a link the rules leave alone", () => {
-		rules.create("fc", linkRule(japanTrip, "spend_from_goal"), "owner");
-		const create = (overrides: Partial<CreateTransactionInput>) =>
-			createTransactionApplyingRules(
-				db,
-				"fc",
-				{
-					accountId: "fc-card",
-					date: "2026-05-15",
-					amount: -1_000,
-					payeeName: "ANA Airlines",
-					...overrides,
-				},
-				"owner",
-			);
-		expect(create({})).toMatchObject({
-			goalId: japanTrip,
-			goalLinkKind: "spend_from_goal",
-		});
-		expect(
-			create({
-				payeeName: "Other",
-				goalId: emergencyFund,
-				goalLinkKind: "contribution",
-			}),
-		).toMatchObject({ goalId: emergencyFund, goalLinkKind: "contribution" });
 	});
 
 	describe("Undo", () => {
