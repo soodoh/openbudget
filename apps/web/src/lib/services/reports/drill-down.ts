@@ -6,7 +6,12 @@ import {
 	transaction,
 	transactionSplit,
 } from "@/db/schema";
-import { monthFromDay } from "@/lib/contracts/common";
+import {
+	type Day,
+	lastDayOfMonth,
+	type Month,
+	monthFromDay,
+} from "@/lib/contracts/common";
 import type { TagReference } from "@/lib/contracts/ledger";
 import type {
 	ReportDrillDown,
@@ -19,6 +24,7 @@ import {
 	type EffectiveLedgerLineItem,
 	type LedgerCategoryMeta,
 	type LedgerReadDb,
+	loadBalanceLineItems,
 	loadBudgetLedgerContext,
 	loadOnBudgetVisibleNormalLineItems,
 } from "../ledger-line-items";
@@ -41,17 +47,78 @@ export interface ReportDrillDownQuery {
 
 /**
  * The ledger lines behind one report figure over an already-resolved range,
- * newest first. It loads, filters and classifies lines exactly as the reports
- * do, so the total is the figure.
+ * newest first.
  */
 export function computeDrillDown(
+	db: LedgerReadDb,
+	budgetId: string,
+	reportRange: ReportDateRange,
+	filter: ReportFilter,
+	targetFilter: ReportFilter,
+	{ target, search, cursor }: ReportDrillDownQuery,
+	today: Day,
+): ReportDrillDown {
+	const range =
+		target.role === "net_worth"
+			? monthToDate(target.month, today)
+			: reportRange;
+	const loadLines =
+		target.role === "net_worth" ? balanceLines : incomeAndSpendingLines;
+	const lines = loadLines(
+		db,
+		budgetId,
+		range,
+		filter,
+		targetFilter,
+		target,
+	).sort((a, b) => comparePosition(positionOf(a), positionOf(b)));
+	const sum = lines.reduce((total, { amount }) => total + amount, 0);
+	const isSpending =
+		target.role === "expense" || target.role === "net_spending";
+
+	return {
+		...range,
+		total: isSpending ? negateMinor(sum) : sum,
+		count: lines.length,
+		...listLines(db, budgetId, lines, search, cursor),
+	};
+}
+
+function monthToDate(month: Month, today: Day): ReportDateRange {
+	const monthEnd = lastDayOfMonth(month);
+	return {
+		startDate: `${month}-01`,
+		endDate: monthEnd < today ? monthEnd : today,
+	};
+}
+
+/** The ledger entries of the accounts a Net Worth point includes. */
+function balanceLines(
 	db: LedgerReadDb,
 	budgetId: string,
 	{ startDate, endDate }: ReportDateRange,
 	filter: ReportFilter,
 	targetFilter: ReportFilter,
-	{ target: { role, month }, search, cursor }: ReportDrillDownQuery,
-): ReportDrillDown {
+): EffectiveLedgerLineItem[] {
+	return loadBalanceLineItems(db, budgetId, startDate, endDate).filter(
+		({ accountId }) =>
+			filter.matchesAccountBalance(accountId) &&
+			targetFilter.matchesAccountBalance(accountId),
+	);
+}
+
+/**
+ * The lines behind an income or spending figure. It loads, filters and
+ * classifies lines exactly as the reports do, so their total is the figure.
+ */
+function incomeAndSpendingLines(
+	db: LedgerReadDb,
+	budgetId: string,
+	{ startDate, endDate }: ReportDateRange,
+	filter: ReportFilter,
+	targetFilter: ReportFilter,
+	{ role, month }: ReportDrillDownTarget,
+): EffectiveLedgerLineItem[] {
 	const { mode, categoryById } = loadBudgetLedgerContext(db, budgetId);
 	const reportLines = loadOnBudgetVisibleNormalLineItems(
 		db,
@@ -64,23 +131,30 @@ export function computeDrillDown(
 			? netSpendingByCategory(reportLines, mode, categoryById)
 			: null;
 
-	const lines = reportLines
-		.filter((line) => {
-			if (month !== undefined && monthFromDay(line.date) !== month) {
-				return false;
-			}
-			if (!targetFilter.matchesLine(line)) return false;
-			const lineRole = classifyReportLine(line, mode, categoryById);
-			if (role === undefined) return lineRole !== "excluded";
-			if (role === "income") return lineRole === "income";
-			return (
-				lineRole === "expense" &&
-				(spendingCategories?.has(line.categoryId) ?? true)
-			);
-		})
-		.sort((a, b) => comparePosition(positionOf(a), positionOf(b)));
-	const sum = lines.reduce((total, { amount }) => total + amount, 0);
+	return reportLines.filter((line) => {
+		if (month !== undefined && monthFromDay(line.date) !== month) {
+			return false;
+		}
+		if (!targetFilter.matchesLine(line)) return false;
+		const lineRole = classifyReportLine(line, mode, categoryById);
+		if (role === undefined) return lineRole !== "excluded";
+		if (role === "income") return lineRole === "income";
+		return (
+			lineRole === "expense" &&
+			(spendingCategories?.has(line.categoryId) ?? true)
+		);
+	});
+}
 
+/** The page of the already-sorted `lines` that match `search`, after `cursor`. */
+function listLines(
+	db: LedgerReadDb,
+	budgetId: string,
+	lines: EffectiveLedgerLineItem[],
+	search: string,
+	cursor: string | null,
+): Pick<ReportDrillDown, "matchCount" | "rows" | "nextCursor"> {
+	const { categoryById } = loadBudgetLedgerContext(db, budgetId);
 	// Only a search needs the text of rows outside the page.
 	const describe = (some: EffectiveLedgerLineItem[]) =>
 		describeLines(db, budgetId, some, categoryById);
@@ -104,10 +178,6 @@ export function computeDrillDown(
 	const last = page.at(-1);
 
 	return {
-		startDate,
-		endDate,
-		total: role === undefined || role === "income" ? sum : negateMinor(sum),
-		count: lines.length,
 		matchCount: listed.length,
 		rows: matches
 			? page.flatMap((line) => matches.get(lineId(line)) ?? [])
@@ -250,7 +320,7 @@ function describeLines(
 			accountName: accountNames.get(line.accountId) ?? "",
 			payeeName:
 				line.payeeId === null ? null : (payeeNames.get(line.payeeId) ?? null),
-			isTransfer: line.isCrossBoundaryTransfer,
+			isTransfer: line.isTransfer,
 			categoryName:
 				line.categoryId === null
 					? null

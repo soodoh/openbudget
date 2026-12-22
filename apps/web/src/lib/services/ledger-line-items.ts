@@ -62,7 +62,8 @@ export interface EffectiveLedgerLineItem {
 	createdAt: Date;
 	categoryId: string | null;
 	amount: number;
-	isCrossBoundaryTransfer: boolean;
+	/** Income and spending lines are only ever cross-boundary transfers. */
+	isTransfer: boolean;
 }
 
 export interface LedgerCategoryMeta {
@@ -240,7 +241,7 @@ export function loadOnBudgetVisibleNormalLineItems(
 				createdAt: tx.createdAt,
 				categoryId: tx.categoryId,
 				amount: tx.amount,
-				isCrossBoundaryTransfer: tx.transferTransactionId !== null,
+				isTransfer: tx.transferTransactionId !== null,
 			});
 		}
 	}
@@ -256,9 +257,76 @@ export function loadOnBudgetVisibleNormalLineItems(
 			createdAt: split.createdAt,
 			categoryId: split.categoryId,
 			amount: split.amount,
-			isCrossBoundaryTransfer: split.transferTransactionId !== null,
+			isTransfer: split.transferTransactionId !== null,
 		});
 	}
 
 	return lines;
+}
+
+/**
+ * Loads every ledger entry dated within [startDay, endDay] in all of the
+ * Budget's accounts, with a split one as its split lines. These are the entries
+ * behind account balances, so unlike the loader above it keeps off-budget
+ * accounts, `opening` and `adjustment` entries, hidden transactions and both
+ * sides of every transfer.
+ */
+export function loadBalanceLineItems(
+	db: LedgerReadDb,
+	budgetId: string,
+	startDay: Day,
+	endDay: Day,
+): EffectiveLedgerLineItem[] {
+	return db
+		.select({
+			entry: {
+				id: transaction.id,
+				accountId: transaction.accountId,
+				payeeId: transaction.payeeId,
+				attributedUserId: transaction.attributedUserId,
+				date: transaction.date,
+				createdAt: transaction.createdAt,
+				categoryId: transaction.categoryId,
+				amount: transaction.amount,
+				transferTransactionId: transaction.transferTransactionId,
+			},
+			split: {
+				id: transactionSplit.id,
+				payeeId: transactionSplit.payeeId,
+				attributedUserId: transactionSplit.attributedUserId,
+				categoryId: transactionSplit.categoryId,
+				amount: transactionSplit.amount,
+				transferTransactionId: transactionSplit.transferTransactionId,
+			},
+		})
+		.from(transaction)
+		.innerJoin(financialAccount, eq(transaction.accountId, financialAccount.id))
+		.leftJoin(
+			transactionSplit,
+			eq(transactionSplit.transactionId, transaction.id),
+		)
+		.where(
+			and(
+				eq(financialAccount.budgetId, budgetId),
+				gte(transaction.date, startDay),
+				lte(transaction.date, endDay),
+			),
+		)
+		.all()
+		.map(({ entry, split }) => {
+			const { attributedUserId, categoryId, amount, transferTransactionId } =
+				split ?? entry;
+			return {
+				transactionId: entry.id,
+				splitId: split?.id ?? null,
+				accountId: entry.accountId,
+				payeeId: split?.payeeId ?? entry.payeeId,
+				attributedUserId,
+				date: entry.date,
+				createdAt: entry.createdAt,
+				categoryId,
+				amount,
+				isTransfer: transferTransactionId !== null,
+			};
+		});
 }

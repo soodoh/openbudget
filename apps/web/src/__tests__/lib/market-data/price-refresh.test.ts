@@ -735,13 +735,14 @@ describe("PriceRefreshService", () => {
 			await setMode("balance_only");
 			accounts().update("b1", a, { closed: true }, "editor");
 			expect(snapshots(a)).toHaveLength(1);
-			expect(await netWorth("2026-06")).toEqual([200_000]);
+			// June carries the value recorded while it was valued from Holdings.
+			expect(await netWorth("2026-06")).toEqual([1_000_000]);
 
 			await setMode("holdings");
 			expect(await netWorth("2026-06")).toEqual([0]);
 		});
 
-		it("ignores the snapshots of Balance Only and non-investment accounts", async () => {
+		it("reads the snapshots of Balance Only accounts too", async () => {
 			const c = addAccount("C", {
 				valuationMode: "balance_only",
 				openingBalance: 200_000,
@@ -752,7 +753,7 @@ describe("PriceRefreshService", () => {
 				{ date: "2026-06-01", balance: 1, source: "valuation" },
 				"editor",
 			);
-			expect(await netWorth("2026-06")).toEqual([200_000]);
+			expect(await netWorth("2026-05", "2026-06")).toEqual([200_000, 1]);
 		});
 	});
 });

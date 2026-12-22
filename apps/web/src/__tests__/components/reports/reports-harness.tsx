@@ -15,7 +15,10 @@ import { AppShell } from "@/components/app-shell";
 import { Reports } from "@/components/reports/reports";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import type { BudgetMode, BudgetRole } from "@/lib/contracts/common";
-import type { IncomeExpenseReport } from "@/lib/contracts/planning";
+import type {
+	IncomeExpenseReport,
+	NetWorthPoint,
+} from "@/lib/contracts/planning";
 import type { ReportDrillDown } from "@/lib/contracts/report-drill-down";
 import { ThemeProvider } from "@/lib/theme";
 import { Route as ReportsRoute } from "@/routes/_authenticated/budgets/$budgetId/reports";
@@ -252,6 +255,20 @@ export function mayIncomeExpense(
 	};
 }
 
+const MAY_NET_WORTH: NetWorthPoint[] = [
+	{
+		month: "2026-05",
+		isToday: false,
+		assets: 75000,
+		liabilities: 20000,
+		netWorth: 55000,
+		families: [
+			{ family: "cash", assets: 75000, liabilities: 0 },
+			{ family: "credit_cards", assets: 0, liabilities: 20000 },
+		],
+	},
+];
+
 export const requestUrl = (report: string, query: string) =>
 	`/api/budgets/report-budget/reports/${report}?${query}`;
 
@@ -267,6 +284,7 @@ export function stubReports({
 	mode = "zero_based",
 	drillDown = () => DRILL_DOWN,
 	incomeExpense = mayIncomeExpense(25000, 12050),
+	netWorth = MAY_NET_WORTH,
 }: {
 	mode?: BudgetMode;
 	role?: BudgetRole;
@@ -274,6 +292,7 @@ export function stubReports({
 	showAttributionOnSolo?: boolean;
 	drillDown?: (params: URLSearchParams) => ReportDrillDown;
 	incomeExpense?: IncomeExpenseReport;
+	netWorth?: NetWorthPoint[];
 } = {}) {
 	const requests = vi.fn(async (url: string) => {
 		const [path, query] = url.split("?");
@@ -307,17 +326,7 @@ export function stubReports({
 		if (path.endsWith("/income-expense"))
 			return Response.json({ ...incomeExpense, ...range });
 		if (path.endsWith("/net-worth"))
-			return Response.json({
-				...range,
-				points: [
-					{
-						month: "2026-05",
-						assets: 75000,
-						liabilities: 20000,
-						netWorth: 55000,
-					},
-				],
-			});
+			return Response.json({ ...range, points: netWorth });
 		if (path.endsWith("/accounts")) return Response.json(ACCOUNTS);
 		if (path.endsWith("/grid")) return Response.json({ groups: GROUPS });
 		if (path.endsWith("/payees")) return Response.json(PAYEES);

@@ -8,6 +8,7 @@ import {
 	type BudgetRole,
 	type BuiltInCsvPreset,
 	CATEGORY_TARGET_ROLLOVER_BEHAVIORS,
+	type DashboardAccountFamily,
 	type Day,
 	INVITE_ROLES,
 	type InviteRole,
@@ -439,11 +440,23 @@ export interface IncomeExpenseReport extends ReportDateRange {
 	uncategorizedExpenses: IncomeExpenseAmounts | null;
 }
 
+export interface NetWorthFamily {
+	family: DashboardAccountFamily;
+	/** The sum of the family's positive balances. */
+	assets: Minor;
+	/** The sum of its negative balances, as a positive amount. */
+	liabilities: Minor;
+}
+
 export interface NetWorthPoint {
 	month: Month;
+	/** Today's live balances, in place of the current month's end. */
+	isToday: boolean;
 	assets: Minor;
 	liabilities: Minor;
 	netWorth: Minor;
+	/** The same totals by account family, for those with an account included. */
+	families: NetWorthFamily[];
 }
 
 export interface NetWorthReport extends ReportDateRange {

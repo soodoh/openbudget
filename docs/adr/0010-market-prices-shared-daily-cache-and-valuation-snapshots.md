@@ -1,6 +1,6 @@
 # Market Prices from a Shared Daily Cache, with Net Worth Read from Valuation Snapshots
 
-Market-priced **Holdings** are valued from `market_price_cache`, which services read synchronously, as they do **FX Rates** (ADR-0009). `PriceRefreshService` fills it, run by an in-process daily scheduler and by **Refresh Prices**, with each **Budget**'s own provider API keys, sealed in the credential vault (ADR-0004). Each run then writes the day's `valuation` **Account Balance Snapshot** of every open `Holdings`-mode **Investment Account**, and Net Worth reads an account's latest snapshot on or before each month's end.
+Market-priced **Holdings** are valued from `market_price_cache`, which services read synchronously, as they do **FX Rates** (ADR-0009). `PriceRefreshService` fills it, run by an in-process daily scheduler and by **Refresh Prices**, with each **Budget**'s own provider API keys, sealed in the credential vault (ADR-0004). Each run then writes the day's `valuation` **Account Balance Snapshot** of every open `Holdings`-mode **Investment Account**, and Net Worth reads an account's latest snapshot on or before each completed month's end. Its last point, `Today`, is the live valuation instead, the same one account balances show.
 
 Three rules decide what a price means:
 
@@ -12,7 +12,7 @@ Three rules decide what a price means:
 
 - **Reading a price as the Holding's own currency**: Rejected because it misvalues a foreign-currency Holding by the whole exchange rate, with nothing on screen to show it.
 - **Rounding prices to minor units in the cache**: Rejected because a coin worth less than a cent would be worth nothing. Prices stay exact decimals, and a valuation rounds once, at the end.
-- **The live valuation for the current month of Net Worth**: Rejected so that every month follows one rule. A change made after the day's refresh reaches Net Worth with the next refresh, while account balances show it at once.
+- **A month-end point for the current month of Net Worth, from its latest snapshot**: Rejected in the app because it dates a balance in the future and can disagree with the sidebar. `/api/v1` still has it, because its response has one point per month and no way to mark one as today's.
 - **Zero, or the ledger balance, for months before an account's first snapshot**: Rejected because either would draw a jump that never happened. Those months keep the live valuation, as every month did before snapshots existed.
 
 ## Consequences
