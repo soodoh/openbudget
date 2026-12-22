@@ -1,5 +1,12 @@
 # web
 
+## 0.41.0
+
+### Minor Changes
+
+- 5beb6aa: Fund Save Up Goals from your accounts. Each Goal can claim a fixed amount or the full balance of any open checking, savings, cash or investment account, and one account can fund several Goals. Sliders mark the most a Goal can claim safely, and Net Funded, the projection curve and status update as you drag. The new Account Allocation Guard shows how each account is shared out, flags accounts that are over-allocated, and fixes them in one click with **Trim to fit**, which takes the overflow from the last Goals in your list first.
+- 1a5b55f: Filter reports by Tag (Any or All, plus Exclude) and by Member Attribution (Shared or a member). Split lines match by their own Member Attribution, and Net Worth by each account's.
+
 ## 0.40.1
 
 ### Patch Changes
