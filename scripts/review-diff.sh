@@ -20,19 +20,24 @@ EXCLUDES=(
 	':(exclude)**/src/routeTree.gen.ts'
 )
 
+# prod.diff leaves these out and tests.diff holds only these.
+TESTS=(
+	'**/__tests__/**'
+	'**/*.test.ts'
+	'**/*.test.tsx'
+	'**/*.test.sh'
+	'**/*.smoke.ts'
+)
+
 git diff --stat "${BASE}...${HEAD_REF}" > "${OUT_DIR}/stat.txt"
 
 git diff "${BASE}...${HEAD_REF}" -- . \
 	"${EXCLUDES[@]}" \
-	':(exclude)**/__tests__/**' \
-	':(exclude)**/*.test.ts' \
-	':(exclude)**/*.test.tsx' \
+	"${TESTS[@]/#/:(exclude)}" \
 	> "${OUT_DIR}/prod.diff"
 
 git diff "${BASE}...${HEAD_REF}" -- \
-	'**/__tests__/**' \
-	'**/*.test.ts' \
-	'**/*.test.tsx' \
+	"${TESTS[@]}" \
 	"${EXCLUDES[@]}" \
 	> "${OUT_DIR}/tests.diff"
 

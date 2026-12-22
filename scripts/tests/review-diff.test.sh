@@ -29,10 +29,36 @@ git commit -qm 'change root file'
 printf 'web changed\n' > apps/web/src/web.ts
 git add apps/web/src/web.ts
 git commit -qm 'change web file'
+
+test_files=(
+	scripts/tests/example.test.sh
+	apps/web/scripts/container-smoke/container-contract.smoke.ts
+	apps/web/src/web.test.ts
+	apps/web/src/view.test.tsx
+	apps/web/src/__tests__/helpers.ts
+)
+generated_files=(
+	bun.lock
+	apps/web/drizzle/meta/_journal.json
+	apps/web/src/routeTree.gen.ts
+)
+for file in "${test_files[@]}" "${generated_files[@]}"; do
+	mkdir -p "$(dirname "$file")"
+	printf 'changed\n' > "$file"
+done
+git add .
+git commit -qm 'change test and generated files'
 cd "$tmp"
 
+# in_diff <diff> <path> succeeds when the diff file has a hunk header for <path>.
+in_diff() {
+	grep -Fq "diff --git a/$2 b/$2" "$1"
+}
+
 # run_from <dir> [script] runs the script from <dir> and checks that prod.diff
-# lists both the root file and the apps/web file, with nothing on stderr.
+# lists both the root file and the apps/web file, that tests.diff alone lists
+# the test files, and that neither lists the generated files, with nothing on
+# stderr.
 run_from() {
 	local dir=$1 script=${2:-$repo/scripts/review-diff.sh} out out_dir
 	out=$(cd "$dir" && bash "$script" main feature 2> "$tmp/stderr") || {
@@ -47,7 +73,7 @@ run_from() {
 		exit 1
 	fi
 	for file in root.ts apps/web/src/web.ts; do
-		grep -Fq "diff --git a/$file b/$file" "$out_dir/prod.diff" || {
+		in_diff "$out_dir/prod.diff" "$file" || {
 			printf 'prod.diff run from %s is missing %s\n' "$dir" "$file" >&2
 			cat "$out_dir/prod.diff" >&2
 			exit 1
@@ -56,6 +82,22 @@ run_from() {
 			printf 'index.txt run from %s is missing %s\n' "$dir" "$file" >&2
 			exit 1
 		}
+	done
+	for file in "${test_files[@]}"; do
+		in_diff "$out_dir/tests.diff" "$file" || {
+			printf 'tests.diff run from %s is missing %s\n' "$dir" "$file" >&2
+			exit 1
+		}
+		if in_diff "$out_dir/prod.diff" "$file"; then
+			printf 'prod.diff run from %s should not list %s\n' "$dir" "$file" >&2
+			exit 1
+		fi
+	done
+	for file in "${generated_files[@]}"; do
+		if in_diff "$out_dir/prod.diff" "$file" || in_diff "$out_dir/tests.diff" "$file"; then
+			printf 'diffs run from %s should exclude %s\n' "$dir" "$file" >&2
+			exit 1
+		fi
 	done
 }
 
