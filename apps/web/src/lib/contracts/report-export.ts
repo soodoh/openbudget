@@ -1,13 +1,14 @@
 import { z } from "zod";
+import type { ReportType } from "./report-types";
 
-/** The reports that can be downloaded, named as their in-app endpoints are. */
-export const REPORT_TYPES = [
-	"spending-breakdown",
-	"spending-trends",
-	"income-expense",
-	"net-worth",
-] as const;
-export type ReportType = (typeof REPORT_TYPES)[number];
+/** The reports that can be downloaded: those the Reports page shows. */
+export const EXPORTABLE_REPORT_TYPES = [
+	"spending_breakdown",
+	"spending_trends",
+	"income_expense",
+	"net_worth",
+] as const satisfies readonly ReportType[];
+export type ExportableReportType = (typeof EXPORTABLE_REPORT_TYPES)[number];
 
 export const REPORT_EXPORT_FORMATS = ["csv", "tsv"] as const;
 export type ReportExportFormat = (typeof REPORT_EXPORT_FORMATS)[number];
@@ -18,8 +19,8 @@ export const REPORT_EXPORT_FORMAT_LABELS: Record<ReportExportFormat, string> = {
 
 const reportExportInput = z.object({
 	report: z.enum(
-		REPORT_TYPES,
-		`report must be one of: ${REPORT_TYPES.join(", ")}`,
+		EXPORTABLE_REPORT_TYPES,
+		`report must be one of: ${EXPORTABLE_REPORT_TYPES.join(", ")}`,
 	),
 	format: z.enum(
 		REPORT_EXPORT_FORMATS,

@@ -88,6 +88,7 @@ export const queryKeys = {
 	targets: (budgetId: string) => ["targets", budgetId] as const,
 	goals,
 	focusedViews: (budgetId: string) => ["focused-views", budgetId] as const,
+	savedReports: (budgetId: string) => ["saved-reports", budgetId] as const,
 	scheduledTransactions: (budgetId: string) =>
 		["scheduled-transactions", budgetId] as const,
 	recurring,

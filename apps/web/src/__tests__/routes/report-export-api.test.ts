@@ -77,7 +77,7 @@ describe("report export route", () => {
 			.run();
 
 		const response = await get(
-			`report=spending-trends&format=${format}&${JANUARY}`,
+			`report=spending_trends&format=${format}&${JANUARY}`,
 		);
 
 		expect(response.status).toBe(200);
@@ -89,8 +89,8 @@ describe("report export route", () => {
 	});
 
 	it.each([
-		`report=income-expense&format=csv&${JANUARY}`,
-		`report=net-worth&format=tsv&${JANUARY}`,
+		`report=income_expense&format=csv&${JANUARY}`,
+		`report=net_worth&format=tsv&${JANUARY}`,
 		"report=nonsense&format=xlsx&preset=never&filters={&grouping=nope",
 		"",
 	])(
@@ -111,18 +111,18 @@ describe("report export route", () => {
 	it.each([
 		[
 			`report=cash&format=csv&${JANUARY}`,
-			"report must be one of: spending-breakdown, spending-trends, income-expense, net-worth",
+			"report must be one of: spending_breakdown, spending_trends, income_expense, net_worth",
 		],
 		[
-			`report=net-worth&format=json&${JANUARY}`,
+			`report=net_worth&format=json&${JANUARY}`,
 			"format must be one of: csv, tsv",
 		],
 		[
-			`report=net-worth&format=csv&grouping=nope&${JANUARY}`,
+			`report=net_worth&format=csv&grouping=nope&${JANUARY}`,
 			"Invalid report grouping",
 		],
 		[
-			`report=net-worth&format=csv&filters={&${JANUARY}`,
+			`report=net_worth&format=csv&filters={&${JANUARY}`,
 			"Invalid report filters",
 		],
 	])("refuses %s", async (query, error) => {

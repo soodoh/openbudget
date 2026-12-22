@@ -75,7 +75,7 @@ async function exportReport(request: Partial<ReportExportRequest>) {
 	);
 	const service = new ReportExportService(db, reports);
 	const file = await service.export("budget", "user", {
-		report: "income-expense",
+		report: "income_expense",
 		period: JANUARY,
 		filters: reportFiltersInput.parse({}),
 		grouping: "category",
@@ -154,7 +154,7 @@ describe("Spending Breakdown export", () => {
 		addEntry("refund", 1_05, { categoryId: "dining" });
 
 		const { rows, filename } = await exportReport({
-			report: "spending-breakdown",
+			report: "spending_breakdown",
 		});
 
 		expect(rows).toEqual([
@@ -177,7 +177,7 @@ describe("Spending Trends export", () => {
 		addEntry("cash", -5, { date: "2026-03-01" });
 
 		const { rows } = await exportReport({
-			report: "spending-trends",
+			report: "spending_trends",
 			period: QUARTER,
 		});
 
@@ -289,7 +289,7 @@ describe("Net Worth export", () => {
 		addEntry("charge", -250_50, { accountId: "visa", date: "2026-02-10" });
 
 		const { rows, filename } = await exportReport({
-			report: "net-worth",
+			report: "net_worth",
 			period: QUARTER,
 		});
 
@@ -312,11 +312,11 @@ describe("Net Worth export", () => {
 
 describe("an empty report", () => {
 	it.each([
-		["spending-breakdown", "Section,Category Group,Category,Share,Amount"],
-		["spending-trends", "Section,Category Group,Category,2026-01,Total"],
-		["income-expense", "Section,Category Group,Name,2026-01,Total,Average"],
+		["spending_breakdown", "Section,Category Group,Category,Share,Amount"],
+		["spending_trends", "Section,Category Group,Category,2026-01,Total"],
+		["income_expense", "Section,Category Group,Name,2026-01,Total,Average"],
 		[
-			"net-worth",
+			"net_worth",
 			"Month,Assets,Liabilities,Net Worth\r\n2026-01,0.00,0.00,0.00",
 		],
 	] as const)(

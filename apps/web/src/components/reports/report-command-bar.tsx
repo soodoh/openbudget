@@ -46,6 +46,8 @@ export function ReportCommandBar({
 	period,
 	timezone,
 	onPeriodChange,
+	savedReports,
+	saveReport,
 	filters,
 	comparison,
 	exportControl,
@@ -53,6 +55,10 @@ export function ReportCommandBar({
 	period: ReportPeriod;
 	timezone: string;
 	onPeriodChange: (period: ReportPeriod) => void;
+	/** The menu that loads Saved Reports. */
+	savedReports: React.ReactNode;
+	/** The control that saves the report, for the members who can. */
+	saveReport: React.ReactNode;
 	/** The filter control. */
 	filters: React.ReactNode;
 	/** The control for what headline figures are compared with. */
@@ -66,15 +72,17 @@ export function ReportCommandBar({
 			aria-label="Report controls"
 			className="sticky top-2 z-20 flex flex-wrap items-center gap-2 rounded-xl border bg-card/95 p-2 shadow-sm backdrop-blur"
 		>
+			{savedReports}
+			{saveReport}
 			<PresetMenu period={period} onPeriodChange={onPeriodChange} />
 			<CustomRangePicker
 				period={period}
 				timezone={timezone}
 				onPeriodChange={onPeriodChange}
 			/>
-			{filters}
-			{/* Ahead of the wider comparison, so a phone fits it beside the filters. */}
+			{/* Ahead of the filters: a phone has room for it beside the dates. */}
 			{exportControl}
+			{filters}
 			{comparison}
 		</section>
 	);

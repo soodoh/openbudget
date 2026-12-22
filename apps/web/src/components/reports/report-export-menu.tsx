@@ -23,6 +23,9 @@ import {
 	useExportReport,
 } from "@/lib/hooks/use-exports";
 
+/** Phones have room for the icon only. */
+const PHONE_ICON_ONLY = "aria-disabled:opacity-50 max-sm:size-8 max-sm:px-0";
+
 /** Downloads the report on screen. Hide Amounts locks it. */
 export function ReportExportMenu({
 	budgetId,
@@ -46,12 +49,12 @@ export function ReportExportMenu({
 								disabled
 								focusableWhenDisabled
 								aria-describedby={reasonId}
-								className="aria-disabled:opacity-50"
+								className={PHONE_ICON_ONLY}
 							/>
 						}
 					>
 						<Lock aria-hidden="true" data-testid="report-export-lock" />
-						Export
+						<span className="max-sm:sr-only">Export</span>
 					</TooltipTrigger>
 					<TooltipContent>{EXPORTS_DISABLED_MESSAGE}</TooltipContent>
 				</Tooltip>
@@ -73,13 +76,15 @@ export function ReportExportMenu({
 							disabled={exportReport.isPending}
 							// Keeps the focus the closing menu hands back.
 							focusableWhenDisabled
-							className="aria-disabled:opacity-50"
+							className={PHONE_ICON_ONLY}
 						/>
 					}
 				>
 					<Download aria-hidden="true" />
-					{exportReport.isPending ? "Preparing…" : "Export"}
-					<ChevronDown aria-hidden="true" />
+					<span className="max-sm:sr-only">
+						{exportReport.isPending ? "Preparing…" : "Export"}
+					</span>
+					<ChevronDown aria-hidden="true" className="max-sm:hidden" />
 				</DropdownMenuTrigger>
 				<DropdownMenuContent className="w-44">
 					{REPORT_EXPORT_FORMATS.map((format) => (

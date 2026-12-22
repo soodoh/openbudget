@@ -59,8 +59,8 @@ it("downloads the report on screen in the chosen format", async () => {
 	await expect.poll(() => downloads).toHaveLength(2);
 
 	expect(urls()).toEqual([
-		exportUrl("preset=this_month&report=spending-breakdown&format=csv"),
-		exportUrl("preset=this_month&report=spending-breakdown&format=tsv"),
+		exportUrl("preset=this_month&report=spending_breakdown&format=csv"),
+		exportUrl("preset=this_month&report=spending_breakdown&format=tsv"),
 	]);
 });
 
@@ -84,9 +84,9 @@ it("exports Income vs. Expense with Include current month as it is shown", async
 		.poll(urls)
 		.toEqual([
 			exportUrl(
-				"preset=this_month&report=income-expense&format=csv&includeCurrentMonth=true",
+				"preset=this_month&report=income_expense&format=csv&includeCurrentMonth=true",
 			),
-			exportUrl("preset=this_month&report=income-expense&format=csv"),
+			exportUrl("preset=this_month&report=income_expense&format=csv"),
 		]);
 });
 
@@ -127,7 +127,7 @@ it("locks the export under Hide Amounts, explaining why to the keyboard", async 
 
 	// Tab into the button from the control before it, as a keyboard user would.
 	(
-		page.getByRole("button", { name: "Filters" }).element() as HTMLElement
+		page.getByRole("button", { name: "Custom range" }).element() as HTMLElement
 	).focus();
 	await userEvent.tab();
 	await expect.element(exportButton()).toHaveFocus();

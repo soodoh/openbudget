@@ -18,9 +18,9 @@ import {
 	reportAverage,
 } from "@/lib/contracts/report-average";
 import type {
+	ExportableReportType,
 	ReportExportFormat,
 	ReportExportOptions,
-	ReportType,
 } from "@/lib/contracts/report-export";
 import type { ReportFilters } from "@/lib/contracts/report-filters";
 import type { ReportGroupingMode } from "@/lib/contracts/report-grouping";
@@ -75,11 +75,11 @@ const FORMATS: Record<
 	},
 };
 
-const FILE_PREFIXES: Record<ReportType, string> = {
-	"spending-breakdown": "spending-breakdown",
-	"spending-trends": "spending-trends",
-	"income-expense": "income-vs-expense",
-	"net-worth": "net-worth",
+const FILE_PREFIXES: Record<ExportableReportType, string> = {
+	spending_breakdown: "spending-breakdown",
+	spending_trends: "spending-trends",
+	income_expense: "income-vs-expense",
+	net_worth: "net-worth",
 };
 
 /**
@@ -152,7 +152,7 @@ export class ReportExportService {
 		amount: (minor: Minor) => Cell,
 	) {
 		switch (type) {
-			case "spending-breakdown": {
+			case "spending_breakdown": {
 				const report = this.reports.getSpendingBreakdown(
 					budgetId,
 					period,
@@ -168,7 +168,7 @@ export class ReportExportService {
 					table: spendingBreakdownTable(report, groupName, amount),
 				};
 			}
-			case "spending-trends": {
+			case "spending_trends": {
 				const report = this.reports.getSpendingTrends(
 					budgetId,
 					period,
@@ -176,7 +176,7 @@ export class ReportExportService {
 				);
 				return { report, table: spendingTrendsTable(report, amount) };
 			}
-			case "income-expense": {
+			case "income_expense": {
 				const report = this.reports.getIncomeExpense(
 					budgetId,
 					period,
@@ -188,7 +188,7 @@ export class ReportExportService {
 					table: incomeExpenseTable(report, includeCurrentMonth, amount),
 				};
 			}
-			case "net-worth": {
+			case "net_worth": {
 				const report = await this.reports.getNetWorth(
 					budgetId,
 					period,
