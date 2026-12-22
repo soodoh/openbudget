@@ -24,6 +24,7 @@ import { classifyReportLine } from "@/lib/services/reports/classify-report-line"
 import { TransactionRuleApplyService } from "@/lib/services/transaction-rule-apply-service";
 import { TransactionRuleService } from "@/lib/services/transaction-rule-service";
 import { TransactionService } from "@/lib/services/transaction-service";
+import { asSaveUp } from "../goal-fixture";
 import { createTestDb } from "../test-utils";
 
 const NOW = new Date("2026-05-20T12:00:00Z");
@@ -163,7 +164,7 @@ describe("Goal links on transactions and split lines", () => {
 	}
 
 	const projection = (goalId: string) =>
-		goals.get("fc", goalId, NOW).projection;
+		asSaveUp(goals.get("fc", goalId, NOW)).projection;
 
 	it("excludes a goal-funded card purchase from Actual and lowers Net Funded (worked example)", () => {
 		const goalId = createGoal();

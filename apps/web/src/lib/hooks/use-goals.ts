@@ -1,9 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type {
-	CreateSaveUpGoalInput,
+	CreateGoalInput,
 	GoalDto,
 	GoalListResponse,
+	ResolveDoubleCountInput,
 	SetFundAllocationInput,
+	SetLiabilityTrackingInput,
 	UpdateGoalInput,
 } from "../contracts/goals";
 import {
@@ -11,6 +13,7 @@ import {
 	queryKeys,
 } from "../contracts/query-keys";
 import { readErrorMessage } from "./read-error-message";
+import { ledgerRequest, useLedgerMutation } from "./use-accounts";
 
 function invalidateGoalsAndForecast(
 	client: ReturnType<typeof useQueryClient>,
@@ -39,7 +42,7 @@ export function useGoals(budgetId: string, enabled = true) {
 export function useCreateGoal(budgetId: string) {
 	const client = useQueryClient();
 	return useMutation({
-		mutationFn: async (input: CreateSaveUpGoalInput) => {
+		mutationFn: async (input: CreateGoalInput) => {
 			const res = await fetch(`/api/budgets/${budgetId}/goals`, {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
@@ -159,6 +162,39 @@ export function useTrimToFit(budgetId: string) {
 		onSuccess: () =>
 			client.invalidateQueries({ queryKey: queryKeys.goals(budgetId) }),
 	});
+}
+
+interface LiabilityRef {
+	goalId: string;
+	accountId: string;
+}
+
+const liabilityUrl = (budgetId: string, { goalId, accountId }: LiabilityRef) =>
+	`/api/budgets/${encodeURIComponent(budgetId)}/goals/${encodeURIComponent(goalId)}/liabilities/${encodeURIComponent(accountId)}`;
+
+/** Both change Category **Planned** too, so every planning query refreshes. */
+export function useSetLiabilityTracking(budgetId: string) {
+	return useLedgerMutation(
+		budgetId,
+		({ input, ...ref }: LiabilityRef & { input: SetLiabilityTrackingInput }) =>
+			ledgerRequest<GoalListResponse>(
+				`${liabilityUrl(budgetId, ref)}/tracking`,
+				"PUT",
+				input,
+			),
+	);
+}
+
+export function useResolveDoubleCount(budgetId: string) {
+	return useLedgerMutation(
+		budgetId,
+		({ input, ...ref }: LiabilityRef & { input: ResolveDoubleCountInput }) =>
+			ledgerRequest<GoalListResponse>(
+				`${liabilityUrl(budgetId, ref)}/resolve`,
+				"POST",
+				input,
+			),
+	);
 }
 
 export function useReorderGoals(budgetId: string) {

@@ -421,6 +421,13 @@
       "when": 1797949017528,
       "tag": "0059_saved_reports",
       "breakpoints": true
+    },
+    {
+      "idx": 60,
+      "version": "6",
+      "when": 1797964334076,
+      "tag": "0060_pay_down_goals",
+      "breakpoints": true
     }
   ]
 }

@@ -38,6 +38,7 @@ import {
 	FX_RATE_SOURCES,
 	GOAL_ALLOCATION_MODES,
 	GOAL_KINDS,
+	GOAL_LIABILITY_TRACKING_PATHS,
 	GOAL_LINK_KINDS,
 	HOLDING_PRICING_SOURCES,
 	INVESTMENT_ASSET_CLASSES,
@@ -1877,6 +1878,7 @@ export const goal = sqliteTable(
 			.references(() => budget.id, { onDelete: "cascade" }),
 		kind: text("kind", { enum: GOAL_KINDS }).notNull(),
 		name: text("name").notNull(),
+		/** 0 for a Pay Down Goal, whose target is its live liability balances. */
 		targetAmount: integer("target_amount").notNull(),
 		targetDate: text("target_date"),
 		monthlyPlanned: integer("monthly_planned").notNull().default(0),
@@ -1934,5 +1936,51 @@ export const goalFundAllocation = sqliteTable(
 			table.accountId,
 		),
 		index("goal_fund_allocation_account_id_idx").on(table.accountId),
+	],
+);
+
+/**
+ * One liability account a **Pay Down** **Goal** links to, and how its payments
+ * are planned. The nullable terms are used only while the account has no
+ * **Loan Account** profile (see `liability-terms.ts`).
+ */
+export const goalLiabilityLink = sqliteTable(
+	"goal_liability_link",
+	{
+		id: text("id").primaryKey(),
+		goalId: text("goal_id")
+			.notNull()
+			.references(() => goal.id, { onDelete: "cascade" }),
+		accountId: text("account_id")
+			.notNull()
+			.references(() => financialAccount.id, { onDelete: "cascade" }),
+		trackingPath: text("tracking_path", {
+			enum: GOAL_LIABILITY_TRACKING_PATHS,
+		}).notNull(),
+		/** The expense Category that also pays this liability. */
+		expenseCategoryId: text("expense_category_id").references(
+			() => category.id,
+			{ onDelete: "set null" },
+		),
+		aprBasisPoints: integer("apr_basis_points"),
+		minimumPayment: integer("minimum_payment"),
+		monthlyEscrowFees: integer("monthly_escrow_fees"),
+		createdAt: integer("created_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+		updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.$onUpdate(() => new Date())
+			.notNull(),
+	},
+	(table) => [
+		uniqueIndex("goal_liability_link_goal_account_unique").on(
+			table.goalId,
+			table.accountId,
+		),
+		index("goal_liability_link_account_id_idx").on(table.accountId),
+		index("goal_liability_link_expense_category_id_idx").on(
+			table.expenseCategoryId,
+		),
 	],
 );
