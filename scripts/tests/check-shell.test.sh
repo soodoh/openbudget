@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-check="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/check-shell.sh"
+scripts_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+check="$scripts_dir/check-shell.sh"
+read -r pinned _ < "$scripts_dir/shellcheck.pin"
+# A version mismatch fails in CI and only warns elsewhere, so each case that cares sets CI itself.
+unset CI
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
@@ -87,6 +91,28 @@ expect_failure empty 'no tracked shell scripts'
 
 mkdir "$tmp/not-a-repo"
 GIT_CEILING_DIRECTORIES="$tmp" expect_failure not-a-repo 'cannot list the tracked shell scripts'
+
+# fake_shellcheck <version> puts a shellcheck on PATH that reports that version and no problems.
+fake_shellcheck() {
+	mkdir -p "$tmp/fake-$1"
+	# shellcheck disable=SC2016 # The fake expands $1, not this script.
+	printf '#!/bin/sh\n[ "$1" != --version ] || echo "version: %s"\n' "$1" > "$tmp/fake-$1/shellcheck"
+	chmod +x "$tmp/fake-$1/shellcheck"
+}
+fake_shellcheck 0.0.1
+fake_shellcheck "$pinned"
+
+PATH="$tmp/fake-0.0.1:$PATH" expect_pass clean
+grep -Fq -- "warning: ShellCheck 0.0.1 is installed, but the repo pins $pinned" "$tmp/output"
+CI=true PATH="$tmp/fake-0.0.1:$PATH" expect_failure clean "ShellCheck 0.0.1 is installed, but the repo pins $pinned"
+
+# The pinned version passes in CI without a warning, and the log names it.
+CI=true PATH="$tmp/fake-$pinned:$PATH" expect_pass clean
+grep -Fq -- "ShellCheck $pinned passed." "$tmp/output"
+if grep -Fq 'warning' "$tmp/output"; then
+	printf 'expected no version warning for the pinned version\n' >&2
+	exit 1
+fi
 
 mkdir "$tmp/no-tools"
 PATH="$tmp/no-tools" "$BASH" "$check" "$tmp/clean" >"$tmp/output" 2>&1 && {
