@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { BudgetRole } from "@/lib/contracts/common";
-import type { LedgerDb } from "@/lib/services/payee-service";
+import type { LedgerDb, ServiceError } from "@/lib/services/payee-service";
 import type {
 	AuthenticatedPersonalAccessToken,
 	ReachableBudget,
@@ -246,6 +246,21 @@ export const apiV1ErrorSchema = apiV1Component(
 			),
 	}),
 );
+
+/** The v1 error `code` answering a service refusal with this status. */
+export const SERVICE_ERROR_CODES: Record<ServiceError["status"], string> = {
+	400: "invalid_request",
+	401: "unauthorized",
+	403: "forbidden",
+	404: "not_found",
+	409: "conflict",
+	410: "gone",
+	413: "payload_too_large",
+	415: "unsupported_media_type",
+	422: "unprocessable_entity",
+	429: "rate_limited",
+	503: "service_unavailable",
+};
 
 /**
  * Thrown by endpoint handlers (and the guards) to answer with a v1 error.
