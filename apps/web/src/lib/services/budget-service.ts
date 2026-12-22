@@ -55,6 +55,7 @@ import { cloneFocusedViews } from "./focused-view-service";
 import { forecastFreshStartHooks } from "./forecast-fresh-start";
 import { readAccountCarryOvers } from "./fresh-start-accounts";
 import { cloneGoals } from "./goal-fresh-start";
+import { saveLoanTerms } from "./loan-account-profile";
 import { requireWriteRole, ServiceError } from "./payee-service";
 import { cloneSavedReports } from "./saved-report-service";
 import { cloneTransactionRules } from "./transaction-rule-fresh-start";
@@ -468,7 +469,7 @@ export class BudgetService {
 				name: string;
 			}> = [];
 			const accounts = readAccountCarryOvers(tx, sourceBudgetId);
-			for (const { account, holdings, openingBalance } of accounts) {
+			for (const { account, holdings, loanTerms, openingBalance } of accounts) {
 				const id = generateId();
 				accountIds.set(account.id, id);
 				if (account.type === "credit_card" && account.onBudget) {
@@ -494,6 +495,7 @@ export class BudgetService {
 						attributedUserId,
 					})
 					.run();
+				if (loanTerms) saveLoanTerms(tx, id, loanTerms);
 				if (holdings.length > 0) {
 					tx.insert(investmentHolding)
 						.values(

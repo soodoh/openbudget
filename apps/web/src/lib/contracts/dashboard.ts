@@ -13,6 +13,7 @@ import {
 	type GoalKind,
 	type GoalStatus,
 	isInvestmentAccountType,
+	isLoanAccountType,
 	type Minor,
 	type Month,
 	type ResolvedDashboardLandingTab,
@@ -250,6 +251,7 @@ export function classifyDashboardAccountFamily(account: {
 	onBudget: boolean;
 }): DashboardAccountFamily {
 	if (isInvestmentAccountType(account.type)) return "investments";
+	if (isLoanAccountType(account.type)) return "loans";
 	if (!account.onBudget) return "tracking";
 	if (account.type === "credit_card") return "credit_cards";
 	return "cash";

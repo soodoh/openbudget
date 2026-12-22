@@ -1,19 +1,24 @@
 import type { goalLiabilityLink } from "@/db/schema";
 import type { LiabilityTerms } from "@/lib/contracts/goals";
+import { loadLoanProfiles } from "./loan-account-profile";
 import type { DbExecutor } from "./payee-service";
 
 /**
- * The **Loan Account** profile terms of a Budget's accounts, by account ID.
- * Extension seam for Loan Accounts (#51): `loan_account_profile` is read here,
- * and an account in the map ignores the terms its Goal link stores.
+ * The **Loan Account** profile terms of a Budget's accounts, by account ID. An
+ * account in the map ignores the terms its Goal link stores.
  */
 export type LoanTermsProvider = (
 	db: DbExecutor,
 	budgetId: string,
 ) => ReadonlyMap<string, LiabilityTerms>;
 
-/** No account has a profile until Loan Accounts (#51) exist. */
-export const loadLoanTerms: LoanTermsProvider = () => new Map();
+/** Reads `loan_account_profile`, which only **Loan Accounts** have. */
+export const loadLoanTerms: LoanTermsProvider = (db, budgetId) =>
+	new Map(
+		[...loadLoanProfiles(db, budgetId)].map(
+			([accountId, { paymentDueDay: _, ...terms }]) => [accountId, terms],
+		),
+	);
 
 /** A liability's terms: its loan profile's, or else what its Goal link stores. */
 export function resolveLiabilityTerms(

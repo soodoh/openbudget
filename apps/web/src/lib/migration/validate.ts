@@ -34,6 +34,7 @@ import {
 	createHoldingInputSchema,
 	manualPriceRefusal,
 } from "@/lib/contracts/investments";
+import { loanTermsRefusal, loanTermsSchema } from "@/lib/contracts/loans";
 import {
 	canFundCardPayoff,
 	importMappingProblem,
@@ -50,6 +51,7 @@ import {
 	listRuleReferences,
 } from "@/lib/transaction-rule-references";
 import {
+	type NormalizedAccount,
 	type NormalizedBudgetImport,
 	type NormalizedPlanTarget,
 	type NormalizedTransaction,
@@ -57,6 +59,18 @@ import {
 } from "./normalized-import";
 
 const MAX_REPORTED_ERRORS = 20;
+
+/** What `AccountService` would refuse about an account's loan terms, or null. */
+function loanTermsProblem({
+	type,
+	loanTerms,
+}: NormalizedAccount): string | null {
+	if (loanTerms !== null) {
+		const parsed = loanTermsSchema.safeParse(loanTerms);
+		if (!parsed.success) return parsed.error.issues[0].message;
+	}
+	return loanTermsRefusal(type, loanTerms);
+}
 
 /** A Category Group kind rule for plan targets, with the wording of its refusal. */
 interface CategoryKindRule {
@@ -154,6 +168,7 @@ export function validateNormalizedImport(
 				valuationMode: account.valuationMode,
 				cashSettlementBalance: account.cashSettlementBalance,
 			}),
+			loanTermsProblem(account),
 		]);
 	}
 

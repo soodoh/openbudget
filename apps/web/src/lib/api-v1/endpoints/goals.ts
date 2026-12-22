@@ -358,7 +358,7 @@ export const listGoals = defineBudgetEndpoint(
 		operationId: "listGoals",
 		summary: "List Goals",
 		description:
-			"Forecast Budgets only; a Zero-Based Budget answers 422. Archived Goals are included. Supports Delta Sync with `since_revision`: changing a Goal's Fund Allocations or liability links also counts as a change to it. Projections, balances, allocation amounts, conflicts and account details are computed, so a change to a transaction, account or Planned amount alone doesn't make a Goal reappear; read the list in full for those.",
+			"Forecast Budgets only; a Zero-Based Budget answers 422. Archived Goals are included. Supports Delta Sync with `since_revision`: changing a Goal's Fund Allocations or liability links also counts as a change to it. Projections, balances, allocation amounts, conflicts and account details, a Loan Account's terms included, are computed, so a change to a transaction, account or Planned amount alone doesn't make a Goal reappear; read the list in full for those.",
 		tag: "Goals",
 		access: "read",
 		query: z.object(deltaSyncQuery),

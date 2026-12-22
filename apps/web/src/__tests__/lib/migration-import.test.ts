@@ -2,6 +2,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as schema from "@/db/schema";
+import { isLoanAccountType, LOAN_ACCOUNT_TYPES } from "@/lib/contracts/common";
 import { BACKUP_FORMAT_VERSION } from "@/lib/contracts/export";
 import { generateId } from "@/lib/id";
 import { commitNormalizedImport } from "@/lib/migration/commit";
@@ -3095,6 +3096,132 @@ describe("Migration Import: Scheduled Transactions and Account Balance Snapshots
 			expect(orphanPreview.canCommit).toBe(false);
 			expect(orphanPreview.errors.join(" ")).toContain("missing account");
 		});
+	});
+
+	describe("Loan Accounts", () => {
+		const terms = (aprBasisPoints: number) => ({
+			aprBasisPoints,
+			minimumPayment: 40_000,
+			monthlyEscrowFees: 5_000,
+			paymentDueDay: 31,
+		});
+
+		/** One loan of every type, each with its own APR, and a closed one. */
+		function seedLoans(budgetId: string) {
+			const accounts = new AccountService(db);
+			for (const [index, type] of LOAN_ACCOUNT_TYPES.entries())
+				accounts.create(budgetId, {
+					name: type,
+					type,
+					openingBalance: -(index + 1) * 100_000,
+					openingDate: "2026-01-01",
+					loanTerms: terms((index + 1) * 100),
+				});
+			const { id } = accounts.create(budgetId, {
+				name: "Paid off",
+				type: "loan_auto",
+				loanTerms: terms(999),
+			});
+			accounts.update(budgetId, id, { closed: true });
+		}
+
+		const loansOf = (budgetId: string) =>
+			new AccountService(db)
+				.list(budgetId)
+				.filter(({ type }) => isLoanAccountType(type))
+				.map(({ name, type, onBudget, closed, workingBalance, loanTerms }) => ({
+					name,
+					type,
+					onBudget,
+					closed,
+					workingBalance,
+					loanTerms,
+				}));
+
+		it("round-trips every loan type with its terms", async () => {
+			const source = seedWorkedExample(db, ownerId);
+			seedLoans(source.budget.id);
+			const contents = backupOf(source.budget.id);
+
+			const preview = await service.preview({ source: SOURCE, contents });
+			expect(preview.errors).toEqual([]);
+			expect(preview.counts).toMatchObject({
+				loanAccounts: 7,
+				trackingAccounts: 0,
+			});
+			expect(
+				preview.accounts.find(({ name }) => name === "Paid off"),
+			).toMatchObject({ family: "loan" });
+
+			const restored = await service.commit(restorerId, {
+				source: SOURCE,
+				contents,
+				name: "Restored",
+			});
+			const loans = loansOf(restored.id);
+			expect(loans).toHaveLength(7);
+			expect(loans).toEqual(loansOf(source.budget.id));
+			expect(loans[0]).toMatchObject({
+				type: "loan_mortgage",
+				workingBalance: -100_000,
+				loanTerms: terms(100),
+			});
+		});
+
+		it("restores a formatVersion 11 backup, and rejects a v11 file that has loan profiles", async () => {
+			const source = seedWorkedExample(db, ownerId);
+			const v11 = backupAtVersion(JSON.parse(backupOf(source.budget.id)), 11);
+			expect(v11.loanAccountProfiles).toBeUndefined();
+
+			const restored = await service.commit(restorerId, {
+				source: SOURCE,
+				contents: JSON.stringify(v11),
+				name: "Restored",
+			});
+			expect(balances(db, restored.id)).toEqual(balances(db, source.budget.id));
+
+			const smuggled = await service.preview({
+				source: SOURCE,
+				contents: JSON.stringify({ ...v11, loanAccountProfiles: [] }),
+			});
+			expect(smuggled.canCommit).toBe(false);
+			expect(smuggled.errors[0]).toContain(
+				"formatVersion 11 backups can't have Loan Account terms",
+			);
+		});
+
+		it.each<
+			[string, (profiles: Record<string, unknown>[]) => unknown[], string]
+		>([
+			["missing", (rows) => rows.slice(1), "must have loan terms"],
+			["duplicated", (rows) => [...rows, rows[0]], "two sets of loan terms"],
+			[
+				"on a missing account",
+				(rows) => [...rows, { ...rows[0], accountId: "gone" }],
+				"refer to a missing account (gone)",
+			],
+			[
+				"out of range",
+				([first, ...rows]) => [{ ...first, aprBasisPoints: 10_001 }, ...rows],
+				"APR cannot exceed 100%",
+			],
+		])(
+			"refuses a backup whose loan terms are %s",
+			async (_, damage, message) => {
+				const source = seedWorkedExample(db, ownerId);
+				seedLoans(source.budget.id);
+				const backup = JSON.parse(backupOf(source.budget.id));
+				backup.loanAccountProfiles = damage(backup.loanAccountProfiles);
+
+				const preview = await service.preview({
+					source: SOURCE,
+					contents: JSON.stringify(backup),
+				});
+
+				expect(preview.canCommit).toBe(false);
+				expect(preview.errors.join(" ")).toContain(message);
+			},
+		);
 	});
 
 	describe("Investment Transactions", () => {
