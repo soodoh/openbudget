@@ -80,6 +80,8 @@ function getConversionPreview(
 	carriesOver: string[];
 	transforms: string[];
 	staysArchived: string;
+	/** What happens to Goals when the Budget Mode changes (ADR-0005). */
+	goalsNotice?: string;
 } {
 	const sharedCarryOver = [
 		"Currency, timezone, and open Budget Accounts & Tracking Accounts (non-zero net balances become opening balances on the start month).",
@@ -105,9 +107,10 @@ function getConversionPreview(
 				...sharedCarryOver,
 				"Income Category Groups and Categories (no Credit Card Payment Categories or Targets are created).",
 				"Forecast Layout, By Group and By Category settings, Flex Buckets, and Rollover settings. You choose each Rollover's starting balance before creating the budget.",
+				"Active Save Up and Pay Down Goals with their Fund Allocations and linked liabilities on open accounts, including completed Goals. Save Up progress restarts from Fund Allocations, without linked transactions. A Pay Down Goal with no tracked liability left carries over with no Monthly Planned.",
 			],
 			transforms: [],
-			staysArchived: `Transaction history, Investment Transactions, Account Balance Snapshots, monthly plans, Rollover history, and closed accounts stay archived in ${budgetName}.`,
+			staysArchived: `Transaction history, Investment Transactions, Account Balance Snapshots, monthly plans, Rollover history, archived Goals, transaction links to Goals, and closed accounts stay archived in ${budgetName}.`,
 		};
 	}
 
@@ -121,6 +124,8 @@ function getConversionPreview(
 				"Cloned credit card accounts become plain Budget Accounts without payment categories.",
 			],
 			staysArchived: `Transaction history, Investment Transactions, Account Balance Snapshots, monthly assignments, Targets, Credit Card Payment Categories, and closed accounts stay archived in ${budgetName}.`,
+			goalsNotice:
+				"No Goals are created for you, and Targets don't become Goals. Add Save Up and Pay Down Goals in the new budget.",
 		};
 	}
 
@@ -133,6 +138,7 @@ function getConversionPreview(
 			"Removes Flex Bucket and income Category filters from Saved Reports, and groups Income vs. Expense reports by Payee.",
 		],
 		staysArchived: `Transaction history, Investment Transactions, Account Balance Snapshots, Income Category Groups, Forecast-only metadata, and closed accounts stay archived in ${budgetName}.`,
+		goalsNotice: `Goals and Fund Allocations stay archived in ${budgetName}. Zero-Based Mode has no Goals, so none are created, and Transaction Rules that link to one are turned off with a warning.`,
 	};
 }
 
@@ -461,6 +467,14 @@ function FreshStartDetails({
 							))}
 						</ul>
 					</div>
+				)}
+				{preview.goalsNotice && (
+					<p
+						role="note"
+						className="rounded-md border border-foreground/20 bg-background p-2 font-medium text-foreground"
+					>
+						{preview.goalsNotice}
+					</p>
 				)}
 				<div>
 					<p className="font-medium text-foreground">Stays archived</p>

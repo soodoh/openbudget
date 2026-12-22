@@ -44,6 +44,8 @@ export interface TransactionRuleCloneContext {
 	categoryIds: ReadonlyMap<string, string>;
 	payeeIds: ReadonlyMap<string, string>;
 	tagIds: ReadonlyMap<string, string>;
+	/** Empty unless both Budgets are in Forecast Mode. */
+	goalIds: ReadonlyMap<string, string>;
 }
 
 /** A kind whose lost references the warning names (not Reviewer). */
@@ -89,8 +91,7 @@ function carriedOverId(
 		case "tag":
 			return context.tagIds.get(id);
 		case "goal":
-			// Fresh Start doesn't copy Goals.
-			return undefined;
+			return context.goalIds.get(id);
 		case "reviewer": {
 			// Only an Owner or Editor can review, so a carried Viewer is Anyone.
 			const role = context.carriedMembers

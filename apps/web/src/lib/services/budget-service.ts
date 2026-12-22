@@ -54,6 +54,7 @@ import { cloneDashboardPreference } from "./dashboard-preferences-service";
 import { cloneFocusedViews } from "./focused-view-service";
 import { forecastFreshStartHooks } from "./forecast-fresh-start";
 import { readAccountCarryOvers } from "./fresh-start-accounts";
+import { cloneGoals } from "./goal-fresh-start";
 import { requireWriteRole, ServiceError } from "./payee-service";
 import { cloneSavedReports } from "./saved-report-service";
 import { cloneTransactionRules } from "./transaction-rule-fresh-start";
@@ -1000,6 +1001,18 @@ export class BudgetService {
 					startDate,
 				});
 			}
+			// Only Forecast Mode has Goals, and they go before the rules that link
+			// to them. Forecast → Zero-Based leaves them in the source (ADR-0005).
+			const goalIds =
+				sourceMode === "forecast" && targetMode === "forecast"
+					? cloneGoals(tx, {
+							sourceBudgetId,
+							targetBudgetId: created.id,
+							accounts: accounts.map(({ account }) => account),
+							accountIds,
+							categoryIds,
+						})
+					: new Map<string, string>();
 			cloneTransactionRules(tx, {
 				sourceBudgetId,
 				targetBudgetId: created.id,
@@ -1010,6 +1023,7 @@ export class BudgetService {
 				categoryIds,
 				payeeIds,
 				tagIds,
+				goalIds,
 			});
 
 			const allHooks = [
