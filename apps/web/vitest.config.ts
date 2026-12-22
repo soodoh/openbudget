@@ -1,3 +1,4 @@
+import { availableParallelism } from "node:os";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { playwright } from "@vitest/browser-playwright";
@@ -17,6 +18,8 @@ export default defineConfig({
 	plugins: [tailwindcss(), react()],
 	resolve: { tsconfigPaths: true },
 	test: {
+		// Several agent worktrees run the suite on one host at once.
+		maxWorkers: Math.max(1, Math.min(availableParallelism() - 1, 6)),
 		projects: [
 			{
 				test: {
