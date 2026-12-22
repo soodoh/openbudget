@@ -44,6 +44,7 @@ export const MONARCH_PREVIEW: MigrationPreview = {
 		budgetAccounts: 3,
 		trackingAccounts: 0,
 		investmentAccounts: 0,
+		loanAccounts: 0,
 		closedAccounts: 0,
 		categoryGroups: 3,
 		categories: 6,
