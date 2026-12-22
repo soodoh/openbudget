@@ -112,6 +112,8 @@ interface TransactionRegisterProps {
 	/** Shows only rows whose Payee, or any split line's Payee, is this one. */
 	payeeId?: string;
 	onClearPayeeFilter?: () => void;
+	/** Opens the Register with the Needs Review filter active. */
+	reviewStatus?: "needs_review";
 }
 
 const INITIAL_FILTERS: RegisterFilterState = {
@@ -131,7 +133,7 @@ const INITIAL_FILTERS: RegisterFilterState = {
 export function TransactionRegister(props: TransactionRegisterProps) {
 	return (
 		<TransactionRegisterInner
-			key={`${props.budgetId}:${props.accountId ?? "all"}:${props.focusedTransactionId ?? ""}:${props.payeeId ?? ""}`}
+			key={`${props.budgetId}:${props.accountId ?? "all"}:${props.focusedTransactionId ?? ""}:${props.payeeId ?? ""}:${props.reviewStatus ?? ""}`}
 			{...props}
 		/>
 	);
@@ -180,11 +182,15 @@ function TransactionRegisterInner({
 	focusedTransactionId,
 	payeeId,
 	onClearPayeeFilter,
+	reviewStatus,
 }: TransactionRegisterProps) {
 	const isAllAccounts = !accountId;
 	const currentMonth = useMemo(() => getCurrentMonth(), []);
 
-	const [filters, setFilters] = useState<RegisterFilterState>(INITIAL_FILTERS);
+	const [filters, setFilters] = useState<RegisterFilterState>(() => ({
+		...INITIAL_FILTERS,
+		pill: reviewStatus ?? INITIAL_FILTERS.pill,
+	}));
 	const [showAddForm, setShowAddForm] = useState(false);
 	const [editingId, setEditingId] = useState<string | null>(null);
 	/** The last register edit a Quick Rule can repeat (⚡ Make Rule). */
