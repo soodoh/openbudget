@@ -92,6 +92,7 @@ export async function renderReports() {
 					budgetId="report-budget"
 					currency="USD"
 					timezone="America/Los_Angeles"
+					mode="zero_based"
 				/>
 			</AmountsWorkspace>
 		</QueryClientProvider>,
@@ -158,6 +159,7 @@ export async function renderReportsInShell(width: number) {
 									budgetId="report-budget"
 									currency="USD"
 									timezone="America/Los_Angeles"
+									mode="zero_based"
 								/>
 							</AppShell>
 						</TooltipProvider>
@@ -233,6 +235,7 @@ export function mayIncomeExpense(
 	return {
 		...MAY,
 		rows: [{ month: "2026-05", income, expenses, net }],
+		completedMonths: 1,
 		total: { income, expenses, net },
 		incomeRows: income
 			? [{ source: "payee", id: "acme", name: "Acme", ...row(income) }]
@@ -308,7 +311,9 @@ export function stubReports({
 	members?: { userId: string; name: string }[];
 	showAttributionOnSolo?: boolean;
 	drillDown?: (params: URLSearchParams) => ReportDrillDown;
-	incomeExpense?: IncomeExpenseReport;
+	incomeExpense?:
+		| IncomeExpenseReport
+		| ((params: URLSearchParams) => IncomeExpenseReport);
 	trends?: (
 		params: URLSearchParams,
 	) => Pick<SpendingTrendsReport, "months" | "groups">;
@@ -348,7 +353,12 @@ export function stubReports({
 				positiveInflowCategories,
 			});
 		if (path.endsWith("/income-expense"))
-			return Response.json({ ...incomeExpense, ...range });
+			return Response.json({
+				...(typeof incomeExpense === "function"
+					? incomeExpense(params)
+					: incomeExpense),
+				...range,
+			});
 		if (path.endsWith("/net-worth"))
 			return Response.json({ ...range, points: netWorth });
 		if (path.endsWith("/accounts")) return Response.json(ACCOUNTS);

@@ -440,8 +440,8 @@ export interface IncomeExpenseAmounts {
 }
 
 /**
- * Income from one source: a Payee in Zero-Based Mode, an income Category in
- * Forecast Mode. A `null` ID is No Payee or Uncategorized Income.
+ * Income from one source: a Payee, or in Forecast Mode an income Category unless
+ * grouped by Payee. A `null` ID is No Payee or Uncategorized Income.
  */
 export interface IncomeExpenseIncomeRow extends IncomeExpenseAmounts {
 	source: "payee" | "category";
@@ -468,6 +468,8 @@ export interface IncomeExpenseGroupRow extends IncomeExpenseAmounts {
  */
 export interface IncomeExpenseReport extends ReportDateRange {
 	rows: IncomeExpenseMonthRow[];
+	/** How many of `rows`, from the first, are months that have ended. */
+	completedMonths: number;
 	total: Omit<IncomeExpenseMonthRow, "month">;
 	incomeRows: IncomeExpenseIncomeRow[];
 	/** Category Groups and their Categories, in the Budget's own order. */
