@@ -8,6 +8,7 @@ import {
 	transactionSplitTag,
 	transactionTag,
 } from "@/db/schema";
+import type { FlexBucket } from "@/lib/contracts/common";
 import { classifyDashboardAccountFamily } from "@/lib/contracts/dashboard";
 import {
 	REPORT_FILTER_DIMENSION_FIELDS,
@@ -16,6 +17,9 @@ import {
 	type ReportFilterRule,
 	type ReportFilters,
 } from "@/lib/contracts/report-filters";
+import { flexBucketsByCategory } from "@/lib/planning/forecast-month-engine";
+import { requireForecastMode } from "../budget-mode-guard";
+import { loadForecastStructure } from "../forecast-planning-service";
 import {
 	type EffectiveLedgerLineItem,
 	type LedgerReadDb,
@@ -26,8 +30,8 @@ import { ServiceError } from "../payee-service";
 /** Which account balances and ledger lines a report covers under its filters. */
 export interface ReportFilter {
 	/**
-	 * A balance has no Category, Payee or Tag, so only the account filters and
-	 * the account's own Member Attribution apply.
+	 * A balance has no Category, Flex Bucket, Payee or Tag, so only the account
+	 * filters and the account's own Member Attribution apply.
 	 */
 	matchesAccountBalance(accountId: string): boolean;
 	/** Matches a line by its own Member Attribution, not the account's. */
@@ -45,8 +49,8 @@ export interface ReportFilter {
 }
 
 /**
- * Checks that everything `filters` names belongs to the Budget, and returns the
- * one implementation of the filter rules.
+ * Checks that everything `filters` names belongs to the Budget and its mode, and
+ * returns the one implementation of the filter rules.
  */
 export function loadReportFilter(
 	db: LedgerReadDb,
@@ -100,8 +104,11 @@ export function loadReportFilter(
 		"Member",
 	);
 
+	const bucketByCategory = loadFlexBuckets(db, budgetId, filters);
+
 	const account = dimensionMatcher(filters, "account");
 	const category = dimensionMatcher(filters, "category");
+	const flexBucket = dimensionMatcher(filters, "flexBucket");
 	const payeeMatches = dimensionMatcher(filters, "payee");
 	const member = dimensionMatcher(filters, "member");
 	const tagsMatch = tagMatcher(db, filters);
@@ -125,10 +132,36 @@ export function loadReportFilter(
 						: categoryById.get(line.categoryId)?.groupId,
 				categoryIds: line.categoryId,
 			}) &&
+			flexBucket({
+				flexBuckets:
+					line.categoryId === null
+						? undefined
+						: bucketByCategory.get(line.categoryId),
+			}) &&
 			payeeMatches({ payeeIds: line.payeeId }) &&
 			member({ attributedUserIds: line.attributedUserId }) &&
 			tagsMatch(line),
 	};
+}
+
+/**
+ * The Flex Bucket of each expense Category, or none when the filters list no
+ * bucket. Throws 422 for a listed bucket outside Forecast Mode.
+ */
+function loadFlexBuckets(
+	db: LedgerReadDb,
+	budgetId: string,
+	{ include, exclude }: ReportFilters,
+): Map<string, FlexBucket> {
+	if (include.flexBuckets.length + exclude.flexBuckets.length === 0) {
+		return new Map();
+	}
+	requireForecastMode(db, budgetId, {
+		message: "The Flex Bucket filter is only available in Forecast Mode",
+		createError: (message, status) => new ServiceError(status, message),
+	});
+	const { groups, categories } = loadForecastStructure(db, budgetId);
+	return flexBucketsByCategory(groups, categories);
 }
 
 /**
@@ -196,7 +229,7 @@ function memberUserIds(db: LedgerReadDb, budgetId: string): Set<string> {
 }
 
 /** Every filter field that names rows by ID. */
-type IdField = Exclude<ReportFilterField, "accountFamilies">;
+type IdField = Exclude<ReportFilterField, "accountFamilies" | "flexBuckets">;
 
 function listedIds(filters: ReportFilters, field: IdField): string[] {
 	return [...filters.include[field], ...filters.exclude[field]].filter(

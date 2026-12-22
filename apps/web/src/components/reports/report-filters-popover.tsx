@@ -26,7 +26,6 @@ import { TAG_FILTER_MODE_LABELS } from "@/lib/contracts/common";
 import {
 	listReportFilters,
 	NO_REPORT_FILTERS,
-	REPORT_FILTER_DIMENSIONS,
 	REPORT_TAG_MATCH_MODES,
 	type ReportFilterDimension,
 	type ReportFilterEntry,
@@ -50,6 +49,7 @@ export interface ReportFilterScope {
 const DIMENSION_LABELS: Record<ReportFilterDimension, string> = {
 	account: "Accounts",
 	category: "Categories",
+	flexBucket: "Flex Buckets",
 	payee: "Payees",
 	tag: "Tags",
 	member: "Member Attribution",
@@ -59,6 +59,7 @@ const FIELD_LABELS: Record<ReportFilterField, string> = {
 	accountIds: "Account",
 	categoryGroupIds: "Category Group",
 	categoryIds: "Category",
+	flexBuckets: "Flex Bucket",
 	payeeIds: "Payee",
 	tagIds: "Tag",
 	attributedUserIds: "Member Attribution",
@@ -153,9 +154,7 @@ function FilterEditor({
 
 	const term = search.trim().toLocaleLowerCase();
 	const entries = listReportFilters(filters);
-	const sections = REPORT_FILTER_DIMENSIONS.filter(
-		(dimension) => dimension !== "member" || data.showsAttribution,
-	).map((dimension) => ({
+	const sections = data.dimensions.map((dimension) => ({
 		dimension,
 		applies: scope.dimensions.includes(dimension),
 		groups: searchGroups(data.options[dimension], term),

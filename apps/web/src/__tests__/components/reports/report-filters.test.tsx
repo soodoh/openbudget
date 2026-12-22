@@ -333,6 +333,58 @@ it("applies Member Attribution, but not Tags, to Net Worth", async () => {
 		.toEqual({ tagIds: ["vacation"], attributedUserIds: ["ana"] });
 });
 
+it("includes and excludes Flex Buckets in Forecast Mode, but not on Net Worth", async () => {
+	const { urls } = stubReports({ mode: "forecast" });
+	await renderReports();
+	await openFilters();
+	await button("Flex Buckets").click();
+	await button("Include Flex Bucket Fixed").click();
+	await button("Include Flex Bucket Flex").click();
+	await button("Exclude Flex Bucket Non-Monthly").click();
+	const filters = {
+		include: { flexBuckets: ["fixed", "flex"] },
+		exclude: { flexBuckets: ["non_monthly"] },
+	};
+	await expect
+		.poll(() => lastFilters(urls(), "spending-breakdown"))
+		.toEqual(filters);
+	expect(selectedChips()).toEqual([
+		"Flex Bucket is Fixed",
+		"Flex Bucket is Flex",
+		"Flex Bucket is not Non-Monthly",
+	]);
+	await closeFilters();
+	await page.getByRole("tab", { name: "Income vs. Expense" }).click();
+	await expect
+		.poll(() => lastFilters(urls(), "income-expense"))
+		.toEqual(filters);
+
+	await page.getByRole("tab", { name: "Net Worth" }).click();
+	await button("Filters").click();
+	await expect
+		.element(page.getByRole("list", { name: "Selected filters" }))
+		.toMatchTextContent(/Flex Bucket is FixedNot applicable to Net Worth/);
+	await expect.element(button("Flex Buckets")).not.toBeInTheDocument();
+	await expect
+		.element(page.getByText("Flex Buckets", { exact: true }))
+		.toBeVisible();
+});
+
+it("never shows the Flex Bucket filter in a Zero-Based Budget", async () => {
+	stubReports();
+	await renderReports();
+	await openFilters();
+	await expect.element(button("Categories")).toBeVisible();
+	expect(page.getByText("Flex Bucket").elements()).toHaveLength(0);
+	await page.getByLabelText("Search filters").fill("fixed");
+	await expect.element(page.getByText("No matching filters.")).toBeVisible();
+	await closeFilters();
+	await page.getByRole("tab", { name: "Net Worth" }).click();
+	await openFilters();
+	await expect.element(page.getByText("Tags", { exact: true })).toBeVisible();
+	expect(page.getByText("Flex Bucket").elements()).toHaveLength(0);
+});
+
 it("explains a report that the filters leave empty", async () => {
 	vi.stubGlobal(
 		"fetch",

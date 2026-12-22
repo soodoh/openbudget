@@ -3,6 +3,7 @@ import { vi } from "vitest";
 import { render } from "vitest-browser-react";
 import { AmountsWorkspace } from "@/__tests__/components/amounts-workspace";
 import { Reports } from "@/components/reports/reports";
+import type { BudgetMode } from "@/lib/contracts/common";
 
 export const MAY = { startDate: "2026-05-01", endDate: "2026-05-31" };
 
@@ -82,11 +83,13 @@ export const requestUrl = (report: string, query: string) =>
 
 /**
  * Answers every report, for May 2026 or the custom dates asked for, and the
- * lists the filters offer. The Budget is Ana's alone unless told otherwise.
+ * lists the filters offer. The Budget is Ana's alone, and Zero-Based, unless
+ * told otherwise.
  */
 export function stubReports({
 	members = [ANA],
 	showAttributionOnSolo = false,
+	mode = "zero_based" as BudgetMode,
 } = {}) {
 	const requests = vi.fn(async (url: string) => {
 		const [path, query] = url.split("?");
@@ -128,7 +131,7 @@ export function stubReports({
 		if (path.endsWith("/tags")) return Response.json(TAGS);
 		if (path === "/api/budgets")
 			return Response.json([
-				{ id: "report-budget", members, showAttributionOnSolo },
+				{ id: "report-budget", mode, members, showAttributionOnSolo },
 			]);
 		throw new Error(`Unexpected request ${url}`);
 	});

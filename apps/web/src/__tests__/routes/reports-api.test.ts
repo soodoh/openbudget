@@ -193,4 +193,25 @@ describe("in-app report routes", () => {
 			expect(await foreign.json()).toEqual({ error: "Account not found" });
 		},
 	);
+
+	it.each(REPORTS)(
+		"%s takes a Flex Bucket filter in Forecast Mode, and answers 422 in Zero-Based Mode",
+		async (report) => {
+			const zeroBasedId = new BudgetService(db).create(userId, {
+				name: "Envelopes",
+			}).id;
+			const handler = await loadHandler(report);
+			const query = `${new URLSearchParams({
+				preset: "last_year",
+				filters: '{"include":{"flexBuckets":["fixed"]}}',
+			})}`;
+
+			expect((await get(handler, query)).status).toBe(200);
+			const refused = await get(handler, query, zeroBasedId);
+			expect(refused.status).toBe(422);
+			expect(await refused.json()).toEqual({
+				error: "The Flex Bucket filter is only available in Forecast Mode",
+			});
+		},
+	);
 });
