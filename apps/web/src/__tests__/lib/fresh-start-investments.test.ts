@@ -193,7 +193,7 @@ describe("Fresh Start and Investment Accounts", () => {
 					name: "Old 401k",
 					valuationMode: "balance_only",
 					holdingsCount: 0,
-					cashSettlementBalance: 0,
+					cashSettlementBalance: 7_700,
 					openingBalance: 1_500_000,
 				},
 			]);
@@ -246,7 +246,8 @@ describe("Fresh Start and Investment Accounts", () => {
 			expect(old401k.account).toMatchObject({
 				type: "inv_401k_403b",
 				valuationMode: "balance_only",
-				cashSettlementBalance: 0,
+				// Not part of its value, but there if it goes back to Holdings.
+				cashSettlementBalance: 7_700,
 			});
 			expect(old401k.ledger).toEqual([
 				expect.objectContaining({

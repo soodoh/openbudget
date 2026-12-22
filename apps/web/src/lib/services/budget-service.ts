@@ -466,12 +466,7 @@ export class BudgetService {
 				name: string;
 			}> = [];
 			const accounts = readAccountCarryOvers(tx, sourceBudgetId);
-			for (const {
-				account,
-				holdings,
-				cashSettlementBalance,
-				openingBalance,
-			} of accounts) {
+			for (const { account, holdings, openingBalance } of accounts) {
 				const id = generateId();
 				accountIds.set(account.id, id);
 				if (account.type === "credit_card" && account.onBudget) {
@@ -492,7 +487,7 @@ export class BudgetService {
 						onBudget: account.onBudget,
 						notes: account.notes,
 						valuationMode: account.valuationMode,
-						cashSettlementBalance,
+						cashSettlementBalance: account.cashSettlementBalance,
 						sortOrder: account.sortOrder,
 						attributedUserId,
 					})

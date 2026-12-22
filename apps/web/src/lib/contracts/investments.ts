@@ -290,7 +290,8 @@ export interface InvestmentPortfolioSummary {
 /**
  * One open **Investment Account** as a **Fresh Start** carries it over: its
  * Holdings and cash settlement balance in `holdings` mode, or its balance as an
- * Opening Balance in `balance_only` mode. The figures of the other mode are 0.
+ * Opening Balance in `balance_only` mode (where the cash settlement balance is
+ * kept but not part of its value).
  */
 export interface FreshStartInvestmentAccount {
 	accountId: string;

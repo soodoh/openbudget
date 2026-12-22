@@ -2,7 +2,6 @@ import { and, asc, eq, sql } from "drizzle-orm";
 import { financialAccount, investmentHolding, transaction } from "@/db/schema";
 import {
 	type BudgetRole,
-	DEFAULT_CASH_SETTLEMENT_BALANCE,
 	isInvestmentAccountType,
 	type Minor,
 } from "@/lib/contracts/common";
@@ -18,7 +17,6 @@ export interface AccountCarryOver {
 	account: typeof financialAccount.$inferSelect;
 	/** Current **Holdings** to copy: only for an account valued from them. */
 	holdings: (typeof investmentHolding.$inferSelect)[];
-	cashSettlementBalance: Minor;
 	/** Posted as the copy's Opening Balance unless it is 0. */
 	openingBalance: Minor;
 }
@@ -28,8 +26,8 @@ export interface AccountCarryOver {
  * (ADR-0005). An **Investment Account** in `Holdings` mode keeps its Holdings
  * and cash settlement balance, and any leftover ledger balance stays behind.
  * Every other account, `Balance Only` ones included, keeps its ledger balance,
- * and inactive Holdings and cash settlement stay behind. The one rule behind
- * both the review step and the copy.
+ * and inactive Holdings stay behind. The one rule behind both the review step
+ * and the copy.
  */
 export function readAccountCarryOvers(
 	db: DbExecutor,
@@ -73,13 +71,11 @@ export function readAccountCarryOvers(
 				? {
 						account,
 						holdings: holdingsByAccount.get(account.id) ?? [],
-						cashSettlementBalance: account.cashSettlementBalance,
 						openingBalance: 0,
 					}
 				: {
 						account,
 						holdings: [],
-						cashSettlementBalance: DEFAULT_CASH_SETTLEMENT_BALANCE,
 						openingBalance: ledgerBalance,
 					},
 		);
@@ -97,12 +93,12 @@ export function readFreshStartInvestmentAccounts(
 	requireFreshStartOwner(actorRole);
 	return readAccountCarryOvers(db, sourceBudgetId)
 		.filter(({ account }) => isInvestmentAccountType(account.type))
-		.map(({ account, holdings, cashSettlementBalance, openingBalance }) => ({
+		.map(({ account, holdings, openingBalance }) => ({
 			accountId: account.id,
 			name: account.name,
 			valuationMode: account.valuationMode,
 			holdingsCount: holdings.length,
-			cashSettlementBalance,
+			cashSettlementBalance: account.cashSettlementBalance,
 			openingBalance,
 		}));
 }
