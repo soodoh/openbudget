@@ -287,6 +287,21 @@ export interface InvestmentPortfolioSummary {
 	allocation: AssetAllocationSlice[];
 }
 
+/**
+ * One open **Investment Account** as a **Fresh Start** carries it over: its
+ * Holdings and cash settlement balance in `holdings` mode, or its balance as an
+ * Opening Balance in `balance_only` mode (where the cash settlement balance is
+ * kept but not part of its value).
+ */
+export interface FreshStartInvestmentAccount {
+	accountId: string;
+	name: string;
+	valuationMode: InvestmentValuationMode;
+	holdingsCount: number;
+	cashSettlementBalance: Minor;
+	openingBalance: Minor;
+}
+
 /** A valid Holding quantity that is greater than zero. */
 export function isPositiveHoldingQuantity(value: unknown): value is string {
 	return isValidHoldingQuantity(value) && /[1-9]/.test(value);

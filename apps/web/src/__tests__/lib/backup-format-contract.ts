@@ -820,6 +820,42 @@ const FORMAT_10 = {
 } satisfies BackupFormatContract;
 
 /**
+ * The contract of backup `formatVersion` 11: version 10 plus Investment
+ * Transactions (`investmentTransactions`). Frozen: never edit this constant.
+ */
+const FORMAT_11 = {
+	...FORMAT_10,
+	investmentTransactions: {
+		fields: [
+			"accountId",
+			"createdAt",
+			"currency",
+			"date",
+			"fees",
+			"holdingId",
+			"id",
+			"kind",
+			"memo",
+			"quantity",
+			"totalAmount",
+			"unitPrice",
+			"updatedAt",
+		],
+		enums: {
+			kind: [
+				"buy",
+				"contribution",
+				"dividend",
+				"interest",
+				"sell",
+				"split",
+				"withdrawal",
+			],
+		},
+	},
+} satisfies BackupFormatContract;
+
+/**
  * The backup contract each `formatVersion` promised, frozen. A new version adds
  * a `FORMAT_<n>` constant (spreading `FORMAT_<n-1>`, listing only what changed)
  * and one line here; it never edits an existing constant, because older files
@@ -839,6 +875,7 @@ export const BACKUP_FORMAT_CONTRACTS: Readonly<
 	8: FORMAT_8,
 	9: FORMAT_9,
 	10: FORMAT_10,
+	11: FORMAT_11,
 };
 
 /**
@@ -915,6 +952,7 @@ export const BACKUP_CONTRACT_FINGERPRINTS: Readonly<Record<number, string>> = {
 	8: "e36ac3e7a2d49d9747753744467534c2d659182241e2142b977bbbd03078704a",
 	9: "65df930bdef3ee8dac4662071f066a2ca2c574902b73aba186ff31d8ab796080",
 	10: "1ef43da52ebc1ce472fc2e0acd7f0ae99f140a7fa76d7f181757b35513f0b926",
+	11: "bc9669836d3241a704122e6507d3581bf402f1f4f0264853668d649d4e65a178",
 };
 
 /**

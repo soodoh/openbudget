@@ -7,6 +7,7 @@ import {
 	TRACKING_ACCOUNT_TYPES,
 } from "@/lib/contracts/common";
 import { FOCUSED_VIEW_NAME_MAX_LENGTH } from "@/lib/contracts/focused-views";
+import type { NormalizedInvestmentTransaction } from "@/lib/migration/normalized-import";
 import { validateNormalizedImport } from "@/lib/migration/validate";
 import {
 	makeAccount,
@@ -16,6 +17,8 @@ import {
 	makeCategoryGroup,
 	makeFocusedView,
 	makeImportMapping,
+	makeInvestmentHolding,
+	makeInvestmentTransaction,
 	makeNormalizedImport,
 	makePayee,
 	makePlannedEntry,
@@ -38,7 +41,7 @@ import {
  * `validateNormalizedImport` called directly on a hand-built IR. Failing rows
  * here cover settings, refs, Category Group kind, transfers, splits, unique
  * indexes, dates, tombstones, Scheduled Transactions, Account Balance
- * Snapshots, Assigned, Planned, Move/Reset Rollovers, Targets, Target Snoozes,
+ * Snapshots, Investment Transactions, Assigned, Planned, Move/Reset Rollovers, Targets, Target Snoozes,
  * Transaction Rules, Focused Views and import mappings, with the Budget Mode
  * gates, the Budget Mode metadata refusals (scope, Flex Bucket, Rollover and
  * linked Account modes) and the Category-kind rules for Planned (Credit Card
@@ -2293,6 +2296,122 @@ describe("validateNormalizedImport", () => {
 				]);
 			},
 		);
+	});
+
+	describe("Investment Transactions", () => {
+		const brokerage = makeAccount({
+			name: "Brokerage",
+			type: "inv_brokerage",
+			onBudget: false,
+		});
+		const problems = (
+			transaction: Partial<NormalizedInvestmentTransaction>,
+			overrides: NormalizedImportOverrides = {},
+		) =>
+			validateNormalizedImport(
+				makeNormalizedImport({
+					accounts: [brokerage],
+					investmentHoldings: [makeInvestmentHolding()],
+					investmentTransactions: [makeInvestmentTransaction(transaction)],
+					...overrides,
+				}),
+			);
+		const cashOnly = {
+			holdingRef: null,
+			quantity: "0",
+			unitPrice: 0,
+			totalAmount: 500,
+		};
+
+		it.each<[string, Partial<NormalizedInvestmentTransaction>]>([
+			["a buy", {}],
+			["a sell with fees", { kind: "sell", fees: 100 }],
+			["a buy whose Holding was deleted", { holdingRef: null }],
+			["a buy in the currency its Holding had then", { currency: "EUR" }],
+			[
+				"a split",
+				{ kind: "split", quantity: "2", unitPrice: 0, totalAmount: 0 },
+			],
+			[
+				"a dividend on a Holding",
+				{ ...cashOnly, kind: "dividend", holdingRef: "holding-1" },
+			],
+			["interest without a Holding", { ...cashOnly, kind: "interest" }],
+			["a contribution", { ...cashOnly, kind: "contribution" }],
+			["a withdrawal", { ...cashOnly, kind: "withdrawal" }],
+		])("accepts %s", (_what, transaction) => {
+			expect(problems(transaction)).toEqual([]);
+		});
+
+		it.each<[string, Partial<NormalizedInvestmentTransaction>, string]>([
+			["an invalid date", { date: "2025-02-30" }, "valid YYYY-MM-DD date"],
+			["a buy of nothing", { quantity: "0" }, "Quantity must be greater"],
+			[
+				"a total that isn't quantity times unit price",
+				{ totalAmount: 99_999 },
+				"total isn't its quantity times its unit price",
+			],
+			[
+				"a split with an amount",
+				{ kind: "split", quantity: "2", unitPrice: 0, totalAmount: 5 },
+				"A split carries no amount",
+			],
+			[
+				"a contribution on a Holding",
+				{ ...cashOnly, kind: "contribution", holdingRef: "holding-1" },
+				"A contribution has no holding",
+			],
+			["negative fees", { fees: -1 }, "non-negative integer"],
+			["an unknown currency", { currency: "usd" }, "Invalid currency usd"],
+			[
+				"a missing Holding",
+				{ holdingRef: "holding-9" },
+				"missing Holding (holding-9)",
+			],
+			[
+				"a missing account",
+				{ accountRef: "account-9" },
+				"missing account (account-9)",
+			],
+		])("rejects %s", (_what, transaction, message) => {
+			expect(problems(transaction).join(" ")).toContain(message);
+		});
+
+		it("rejects an entry on another account's Holding", () => {
+			expect(
+				problems(
+					{ accountRef: "account-2" },
+					{ accounts: [brokerage, { ...brokerage, ref: "account-2" }] },
+				),
+			).toEqual([
+				"An Investment Transaction on 2025-01-15 is on a Holding of another account.",
+			]);
+		});
+
+		it("rejects an entry on an account that isn't an Investment Account", () => {
+			expect(
+				problems(
+					{ holdingRef: null },
+					{ accounts: [makeAccount()], investmentHoldings: [] },
+				),
+			).toEqual([
+				"An Investment Transaction on 2025-01-15 belongs to an account that isn't an Investment Account.",
+			]);
+		});
+
+		it("rejects two Holdings with the same id", () => {
+			expect(
+				problems(
+					{},
+					{
+						investmentHoldings: [
+							makeInvestmentHolding(),
+							makeInvestmentHolding({ name: "Copy" }),
+						],
+					},
+				),
+			).toEqual(["Two Holdings share the id holding-1."]);
+		});
 	});
 
 	describe("error cap", () => {

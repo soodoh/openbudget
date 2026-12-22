@@ -24,7 +24,7 @@ import { type DbExecutor, ServiceError } from "./payee-service";
 import { loadScheduledCategoryLines } from "./scheduled-outflow-projections";
 
 /** Only a budget's Owner can start, or prepare, a Fresh Start (403). */
-function requireFreshStartOwner(actorRole: BudgetRole): void {
+export function requireFreshStartOwner(actorRole: BudgetRole): void {
 	if (actorRole !== "owner") throw new ServiceError(403, "Forbidden");
 }
 

@@ -3,9 +3,13 @@ import {
 	type InvestmentHoldingEffect,
 	type InvestmentTransactionKind,
 	investmentTransactionMovesCash,
+	isIsoCurrencyCode,
 	type Minor,
 } from "@/lib/contracts/common";
-import { isValidHoldingQuantity } from "@/lib/contracts/investments";
+import {
+	createInvestmentTransactionInputSchema,
+	isValidHoldingQuantity,
+} from "@/lib/contracts/investments";
 import {
 	addDecimalStrings,
 	alignScales,
@@ -70,6 +74,64 @@ export function investmentTransactionTotal(
 		}
 		throw error;
 	}
+}
+
+/**
+ * The `totalAmount` an Investment Transaction is stored with: quantity times
+ * unit price for a kind with a unit price, else the entered amount, 0 when the
+ * kind carries none.
+ */
+export function recordedTotalAmount({
+	kind,
+	quantity,
+	unitPrice,
+	totalAmount,
+}: Pick<InvestmentTransactionAmounts, "kind" | "quantity" | "unitPrice"> & {
+	totalAmount: Minor | undefined;
+}): Minor {
+	const traits = INVESTMENT_TRANSACTION_KIND_TRAITS[kind];
+	if (traits.unitPrice) return investmentTransactionTotal(quantity, unitPrice);
+	return traits.amount ? (totalAmount ?? 0) : 0;
+}
+
+/** A stored **Investment Transaction**'s fields that carry a rule. */
+export interface InvestmentTransactionRecord
+	extends Omit<InvestmentTransactionAmounts, "adjustCashSettlement"> {
+	date: string;
+	holdingId: string | null;
+	currency: string;
+	memo: string | null;
+}
+
+/**
+ * Why `record` isn't one the app could have stored, or `null` when it is: the
+ * rules for recording one, except that its Holding may have been deleted since.
+ */
+export function investmentTransactionRecordRefusal(
+	record: InvestmentTransactionRecord,
+): string | null {
+	const traits = INVESTMENT_TRANSACTION_KIND_TRAITS[record.kind];
+	const parsed = createInvestmentTransactionInputSchema.safeParse({
+		...record,
+		holdingId:
+			record.holdingId ??
+			(traits.holding === "required" ? "deleted-holding" : null),
+		// Kinds without an entered amount store a derived one, checked below.
+		totalAmount: traits.amount ? record.totalAmount : undefined,
+	});
+	if (!parsed.success)
+		return parsed.error.issues[0]?.message ?? "Invalid Investment Transaction";
+	if (!isIsoCurrencyCode(record.currency))
+		return `Invalid currency ${record.currency}`;
+	try {
+		if (record.totalAmount === recordedTotalAmount(record)) return null;
+	} catch (error) {
+		if (error instanceof InvestmentTransactionRefusal) return error.message;
+		throw error;
+	}
+	return traits.unitPrice
+		? "The total isn't its quantity times its unit price"
+		: `A ${record.kind} carries no amount`;
 }
 
 function toSafeMinor(value: bigint, what: string): Minor {
