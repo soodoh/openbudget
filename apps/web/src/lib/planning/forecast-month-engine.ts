@@ -124,6 +124,24 @@ export function buildForecastRows(
 	];
 }
 
+/**
+ * The **Flex Bucket** each expense Category's spending counts in, by Category ID:
+ * the bucket of the row it plans in, so a `By Group` group's replaces its
+ * Categories' own. Income and Credit Card Payment Categories have none.
+ */
+export function flexBucketsByCategory(
+	groups: readonly ForecastEngineGroup[],
+	categories: readonly ForecastEngineCategory[],
+): Map<string, FlexBucket> {
+	return new Map(
+		buildForecastRows("category", groups, categories).flatMap((row) => {
+			const { flexBucket } = row;
+			if (flexBucket === null) return [];
+			return row.actualCategoryIds.map((id) => [id, flexBucket] as const);
+		}),
+	);
+}
+
 /** An expense Category Group as a `By Group` row. */
 function groupRowTarget(
 	group: ForecastEngineGroup,
