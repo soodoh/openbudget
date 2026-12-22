@@ -1,10 +1,11 @@
 import "@/styles/globals.css";
-import { afterEach, beforeEach } from "vitest";
+import { afterAll, afterEach, beforeEach } from "vitest";
 import { page } from "vitest/browser";
 import {
 	VISUAL_DISABLE_MOTION_CSS,
 	VISUAL_VIEWPORTS,
 } from "../visual-browser-options.mjs";
+import { failOnUnstubbedRequests } from "./fixtures";
 import { parkPointer } from "./fixtures/pointer";
 
 const VISUAL_STYLE_ID = "openbudget-visual-freeze";
@@ -38,4 +39,8 @@ beforeEach(async () => {
 
 afterEach(async () => {
 	await resetVisualState();
+	failOnUnstubbedRequests("test");
 });
+
+// For a request made after the last test's afterEach.
+afterAll(() => failOnUnstubbedRequests("test file's teardown"));

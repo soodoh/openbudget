@@ -110,6 +110,9 @@ cd apps/web && bun run test:run <file> --silent=false
     `visual/fixtures.ts`), and Playwright clock/theme/seeding helpers
     in `e2e/helpers/visual.ts`. Downstream specs placed under `visual/` or
     `e2e/visual/` are discovered automatically with zero config edits.
+  - Component specs stub the API with `stubVisualApi` from `visual/fixtures.ts`.
+    A request the stub returns `undefined` for fails the test with its method and
+    URL, under `--update` too. For an error state, return an error `Response`.
   - Component specs capture with `captureVisual` from `visual/capture.ts`, never
     `toMatchScreenshot` directly. It parks the pointer in a corner
     (`userEvent.unhover` hovers the body's centre instead), blurs focus
