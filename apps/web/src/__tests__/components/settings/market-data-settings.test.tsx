@@ -322,6 +322,50 @@ describe("Settings > Market Data", () => {
 			},
 		);
 
+		it("keeps saved keys visible, and lets the Owner turn off or remove them, without an encryption key", async () => {
+			const initial = marketDataSettings("owner", {
+				vault: {
+					enabled: false,
+					reason: "missing_key",
+					message: "Set OPENBUDGET_ENCRYPTION_KEY_FILE.",
+				},
+			});
+			stubProviderApi({
+				...initial,
+				providers: initial.providers.map((provider) =>
+					provider.provider === "tiingo"
+						? {
+								...provider,
+								configured: true,
+								enabled: true,
+								lastError: "The server's encryption key is not set up.",
+							}
+						: provider,
+				),
+			});
+			await renderPage();
+
+			await expect
+				.element(
+					page.getByRole("heading", { name: "Market prices are not set up" }),
+				)
+				.toBeVisible();
+			await expect
+				.element(tiingo())
+				.toMatchTextContent("The server's encryption key is not set up.");
+			await expect
+				.element(page.getByLabelText(/API key/))
+				.not.toBeInTheDocument();
+			await expect
+				.element(page.getByTestId("market-data-provider-twelve_data"))
+				.not.toBeInTheDocument();
+
+			await tiingo().getByRole("button", { name: "Disable Tiingo" }).click();
+			await expect.element(tiingo()).toMatchTextContent("Disabled");
+			await tiingo().getByRole("button", { name: "Remove Tiingo key" }).click();
+			await expect.element(tiingo()).not.toBeInTheDocument();
+		});
+
 		it("shows the setup notice without an encryption key, keeping Frankfurter usable", async () => {
 			stubApi(
 				marketDataSettings("owner", {

@@ -40,7 +40,6 @@ import {
 } from "@/lib/in-process-scheduler";
 import type { InvestmentValuationResolvers } from "@/lib/investments/resolvers";
 import type { SafeFetchDeps } from "@/lib/net/ssrf";
-import { writeAccountBalanceSnapshot } from "@/lib/services/account-balance-snapshot-service";
 import { AccountService } from "@/lib/services/account-service";
 import {
 	type DbExecutor,
@@ -48,6 +47,7 @@ import {
 	requireBudget,
 	requireWriteRole,
 } from "@/lib/services/payee-service";
+import { writeAccountBalanceSnapshot } from "@/lib/services/write-account-balance-snapshot";
 import { budgetValuationDate } from "./budget-valuation-date";
 import { createInvestmentValuationResolvers } from "./fx-cache";
 import type { FxRateRefresher } from "./fx-rate-service";
@@ -64,6 +64,8 @@ import { createMarketDataProvider, type ProviderQuotes } from "./providers";
 /** How long a run may hold a Budget before another run may take over. */
 const REFRESH_LEASE_MINUTES = 15;
 
+const VAULT_DISABLED =
+	"The server's encryption key is not set up, so the saved API key can't be used. Ask the server administrator to restore it.";
 const UNREADABLE_KEY =
 	"The saved API key can't be decrypted. Enter the API key again.";
 
@@ -400,9 +402,13 @@ export class PriceRefreshService {
 		config: ProviderConfigRow,
 		wanted: readonly WantedSymbol[],
 	): Promise<ProviderQuotes> {
+		const vault = this.deps.vault();
+		if (!vault.status.enabled) {
+			return { quotes: new Map(), error: VAULT_DISABLED };
+		}
 		let apiKey: string;
 		try {
-			apiKey = this.deps.vault().open(config.encryptedApiKey);
+			apiKey = vault.open(config.encryptedApiKey);
 		} catch (error) {
 			if (!(error instanceof VaultError)) throw error;
 			return { quotes: new Map(), error: UNREADABLE_KEY };

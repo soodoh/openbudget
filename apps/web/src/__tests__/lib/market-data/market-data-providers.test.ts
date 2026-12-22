@@ -60,6 +60,15 @@ describe("Tiingo", () => {
 		expect([...result.quotes.keys()]).toEqual(["AAPL"]);
 	});
 
+	it("never asks for the all-digit tickers of its Chinese listings, which are not in US dollars", async () => {
+		const { adapter, requests } = provider("tiingo", () => tiingoBar(1_400));
+
+		const result = await adapter.fetchQuotes(["600519", "000001", "00700"]);
+
+		expect(result).toEqual({ quotes: new Map(), error: null });
+		expect(requests).toEqual([]);
+	});
+
 	it("never puts a symbol that could change the path in a URL", async () => {
 		const { adapter, requests } = provider("tiingo", () => tiingoBar(1));
 

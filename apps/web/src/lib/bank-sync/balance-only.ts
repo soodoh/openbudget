@@ -15,8 +15,8 @@ import {
 	isImmutableToSync,
 } from "@/lib/bank-sync/reconciliation";
 import type { Day, Minor } from "@/lib/contracts/common";
-import { writeAccountBalanceSnapshot } from "@/lib/services/account-balance-snapshot-service";
 import { postSystemBalanceEntry } from "@/lib/services/account-service";
+import { writeAccountBalanceSnapshot } from "@/lib/services/write-account-balance-snapshot";
 
 /**
  * Makes the account's working balance equal the bank's `balance` with that

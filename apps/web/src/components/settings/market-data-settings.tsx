@@ -53,21 +53,11 @@ export function MarketDataSettings({ budgetId }: { budgetId: string }) {
 			) : (
 				<>
 					{settings.vault.enabled ? (
-						<>
-							{!settings.permissions.canConfigure && (
-								<p className="text-sm text-muted-foreground">
-									Only the budget Owner can add or change API keys.
-								</p>
-							)}
-							{settings.providers.map((provider) => (
-								<MarketDataProviderCard
-									key={provider.provider}
-									budgetId={budgetId}
-									provider={provider}
-									canConfigure={settings.permissions.canConfigure}
-								/>
-							))}
-						</>
+						!settings.permissions.canConfigure && (
+							<p className="text-sm text-muted-foreground">
+								Only the budget Owner can add or change API keys.
+							</p>
+						)
 					) : (
 						<VaultSetupNotice
 							title="Market prices are not set up"
@@ -76,6 +66,18 @@ export function MarketDataSettings({ budgetId }: { budgetId: string }) {
 							secrets="Saved API keys"
 						/>
 					)}
+					{settings.providers
+						// Without the vault no key can be saved, only managed.
+						.filter(({ configured }) => settings.vault.enabled || configured)
+						.map((provider) => (
+							<MarketDataProviderCard
+								key={provider.provider}
+								budgetId={budgetId}
+								provider={provider}
+								canConfigure={settings.permissions.canConfigure}
+								canSaveKey={settings.vault.enabled}
+							/>
+						))}
 					<FrankfurterSettingsCard budgetId={budgetId} settings={settings} />
 				</>
 			)}

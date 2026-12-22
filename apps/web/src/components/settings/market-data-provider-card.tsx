@@ -42,10 +42,13 @@ export function MarketDataProviderCard({
 	budgetId,
 	provider,
 	canConfigure,
+	canSaveKey,
 }: {
 	budgetId: string;
 	provider: MarketDataProviderDto;
 	canConfigure: boolean;
+	/** False while the credential vault is not set up. */
+	canSaveKey: boolean;
 }) {
 	const label = MARKET_DATA_PROVIDER_LABELS[provider.provider];
 	return (
@@ -85,6 +88,7 @@ export function MarketDataProviderCard({
 						budgetId={budgetId}
 						provider={provider}
 						label={label}
+						canSaveKey={canSaveKey}
 					/>
 				)}
 			</CardContent>
@@ -96,10 +100,12 @@ function ProviderKeyControls({
 	budgetId,
 	provider: { provider, configured, enabled },
 	label,
+	canSaveKey,
 }: {
 	budgetId: string;
 	provider: MarketDataProviderDto;
 	label: string;
+	canSaveKey: boolean;
 }) {
 	const update = useUpdateMarketDataProvider(budgetId, provider);
 	const remove = useRemoveMarketDataProvider(budgetId, provider);
@@ -117,27 +123,39 @@ function ProviderKeyControls({
 				update.mutate({ apiKey }, { onSuccess: () => setApiKey("") });
 			}}
 		>
-			<Label htmlFor={inputId}>
-				{configured ? `New ${label} API key` : `${label} API key`}
-			</Label>
-			<Input
-				id={inputId}
-				type="password"
-				autoComplete="off"
-				spellCheck={false}
-				placeholder={configured ? "Saved. Enter a new key to replace it." : ""}
-				value={apiKey}
-				onChange={(event) => setApiKey(event.target.value)}
-			/>
+			{canSaveKey && (
+				<>
+					<Label htmlFor={inputId}>
+						{configured ? `New ${label} API key` : `${label} API key`}
+					</Label>
+					<Input
+						id={inputId}
+						type="password"
+						autoComplete="off"
+						spellCheck={false}
+						placeholder={
+							configured ? "Saved. Enter a new key to replace it." : ""
+						}
+						value={apiKey}
+						onChange={(event) => setApiKey(event.target.value)}
+					/>
+				</>
+			)}
 			{error && (
 				<Alert variant="destructive">
 					<AlertDescription>{error.message}</AlertDescription>
 				</Alert>
 			)}
 			<div className="flex flex-wrap gap-2">
-				<Button type="submit" size="sm" disabled={busy || apiKey.trim() === ""}>
-					{configured ? "Replace key" : "Save key"}
-				</Button>
+				{canSaveKey && (
+					<Button
+						type="submit"
+						size="sm"
+						disabled={busy || apiKey.trim() === ""}
+					>
+						{configured ? "Replace key" : "Save key"}
+					</Button>
+				)}
 				{configured && (
 					<>
 						<Button

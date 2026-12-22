@@ -13,12 +13,17 @@ import type { MarketDataProvider, MarketDataProviderOptions } from "./types";
 const BASE_URL = "https://api.tiingo.com/tiingo/daily";
 /** The endpoint takes one ticker, so this many requests run at a time. */
 const CONCURRENT_REQUESTS = 5;
-/** Tiingo's tickers, once the dot of a share class (`BRK.B`) is a dash. */
-const TICKER_RE = /^[A-Z0-9]+(?:-[A-Z0-9]+)*$/;
+/**
+ * Tiingo's US tickers, once the dot of a share class (`BRK.B`) is a dash. They
+ * have a letter; the all-digit ones are its Chinese listings, which are quoted
+ * in yuan or Hong Kong dollars.
+ */
+const TICKER_RE = /^(?=.*[A-Z])[A-Z0-9]+(?:-[A-Z0-9]+)*$/;
 
 /**
  * Tiingo's end-of-day endpoint, for US-listed stocks, ETFs and mutual funds.
- * It never names a currency: everything it lists is quoted in US dollars.
+ * Its answer never names a currency, so only US tickers, quoted in US dollars,
+ * are asked for. Any other symbol is left unpriced for another provider.
  */
 export function createTiingoProvider({
 	apiKey,

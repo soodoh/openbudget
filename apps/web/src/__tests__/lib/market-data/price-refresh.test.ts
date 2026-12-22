@@ -104,9 +104,13 @@ describe("PriceRefreshService", () => {
 			vault: () => vault,
 			now: clock,
 		});
-	const accounts = () => new AccountService(db, resolvers(), fx());
+	const accounts = () => new AccountService(db, resolvers(), fx(), clock);
 	const investments = () =>
-		new InvestmentService(db, { resolvers: resolvers(), fxRates: fx() });
+		new InvestmentService(db, {
+			resolvers: resolvers(),
+			fxRates: fx(),
+			now: clock,
+		});
 	const netWorth = async (start: string, end = start, budgetId = "b1") =>
 		(
 			await new ReportService(db, resolvers(), fx()).getNetWorth(
@@ -450,9 +454,17 @@ describe("PriceRefreshService", () => {
 		});
 
 		it.each([
-			["the encryption key was replaced", () => createVault({ key: KEY_B })],
-			["the encryption key is missing", () => createVault({})],
-		])("asks for the API key again when %s", async (_label, next) => {
+			[
+				"the encryption key was replaced",
+				() => createVault({ key: KEY_B }),
+				"Enter the API key again",
+			],
+			[
+				"the encryption key is missing",
+				() => createVault({}),
+				"encryption key is not set up",
+			],
+		])("says what to fix when %s", async (_label, next, message) => {
 			configure("tiingo");
 			addHolding(addAccount("A"), "AAPL");
 			vault = next();
@@ -463,7 +475,7 @@ describe("PriceRefreshService", () => {
 			expect(result.providerErrors).toEqual([
 				{
 					provider: "tiingo",
-					message: expect.stringContaining("can't be decrypted"),
+					message: expect.stringContaining(message),
 				},
 			]);
 		});
@@ -666,6 +678,67 @@ describe("PriceRefreshService", () => {
 			]);
 			// A snapshot from before the range still counts.
 			expect(await netWorth("2026-03")).toEqual([20_000]);
+		});
+
+		it("counts an emptied and closed account as nothing from the month it closed", async () => {
+			const a = addAccount("A");
+			const fund = addHolding(a, "FUND", { manualPrice: 1_000_000 });
+			now = new Date("2026-05-20T12:00:00Z");
+			await refresher().refreshDue();
+			now = new Date("2026-06-15T12:00:00Z");
+			await refresher().refreshDue();
+			expect(await netWorth("2026-05", "2026-06")).toEqual([
+				1_000_000, 1_000_000,
+			]);
+
+			investments().deleteHolding("b1", a, fund, "editor");
+			accounts().update("b1", a, { closed: true }, "editor");
+			now = new Date("2026-06-16T12:00:00Z");
+			await refresher().refreshDue();
+
+			expect(snapshots(a)[0]).toEqual({
+				date: "2026-06-15",
+				balance: 0,
+				source: "valuation",
+			});
+			expect(await netWorth("2026-05", "2026-08")).toEqual([
+				1_000_000, 0, 0, 0,
+			]);
+		});
+
+		it("records the final value of an account closed with Holdings, once", async () => {
+			const a = addAccount("A", { cashSettlementBalance: 2_500 });
+			addHolding(a, "FUND", { manualPrice: 5_000 });
+
+			accounts().update("b1", a, { closed: true }, "editor");
+			now = new Date("2026-06-20T12:00:00Z");
+			accounts().update("b1", a, { closed: true, name: "Old" }, "editor");
+
+			expect(snapshots(a)).toEqual([
+				{ date: "2026-06-15", balance: 7_500, source: "valuation" },
+			]);
+		});
+
+		it("records no valuation when a Balance Only account closes, but does when it then switches to Holdings", async () => {
+			const a = addAccount("A", { openingBalance: 200_000 });
+			const fund = addHolding(a, "FUND", { manualPrice: 1_000_000 });
+			await refresher().refreshNow("b1", "owner");
+			investments().deleteHolding("b1", a, fund, "editor");
+			now = new Date("2026-06-16T12:00:00Z");
+			const setMode = (valuationMode: "holdings" | "balance_only") =>
+				investments().updateAccountSettings(
+					"b1",
+					a,
+					{ valuationMode },
+					"editor",
+				);
+			await setMode("balance_only");
+			accounts().update("b1", a, { closed: true }, "editor");
+			expect(snapshots(a)).toHaveLength(1);
+			expect(await netWorth("2026-06")).toEqual([200_000]);
+
+			await setMode("holdings");
+			expect(await netWorth("2026-06")).toEqual([0]);
 		});
 
 		it("ignores the snapshots of Balance Only and non-investment accounts", async () => {

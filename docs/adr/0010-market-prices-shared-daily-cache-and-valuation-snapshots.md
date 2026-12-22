@@ -6,7 +6,7 @@ Three rules decide what a price means:
 
 - **`price_date` is the Budget's valuation date**, not the trading day, so weekends and holidays do not cause a refetch. The provider's own day is kept in `provider_date`.
 - **Rows are shared by every Budget on the instance.** Unlike a custom Frankfurter server, the providers' addresses are fixed, so no Owner can change the prices another Budget is valued with, and a symbol held in two Budgets is fetched once.
-- **A price keeps the currency its provider quotes.** When that is not the Holding's quote currency, valuation converts it with the cached FX Rates. Tiingo's end-of-day endpoint names no currency and lists only US securities, so its prices are US dollars: `SAP` held in EUR gets the New York listing's dollar price converted to euros, never a dollar figure read as euros. A symbol held only in other currencies is therefore asked of Twelve Data first when both are enabled.
+- **A price keeps the currency its provider quotes.** When that is not the Holding's quote currency, valuation converts it with the cached FX Rates. Tiingo's end-of-day endpoint names no currency, and besides US securities it lists Chinese ones in yuan and Hong Kong dollars, all with all-digit tickers. Those are never asked of it, so the prices it gives are US dollars: `SAP` held in EUR gets the New York listing's dollar price converted to euros, never a dollar figure read as euros. A symbol held only in other currencies is therefore asked of Twelve Data first when both are enabled.
 
 ## Considered Options
 
@@ -21,3 +21,5 @@ Three rules decide what a price means:
 - A failed run is retried with the Bank Sync backoff (15 minutes, doubling up to a day), and only for symbols still missing, so a provider's rate limit spreads a large portfolio over several runs.
 - With `OPENBUDGET_SYNC_SCHEDULER_ENABLED=false`, prices and snapshots update only through Refresh Prices. The external cron trigger runs Bank Sync only.
 - The snapshot of a day replaces one entered by hand for the same day and account.
+- A snapshot is written even when some Holdings have no price or FX Rate yet, and leaves them out as the account's balance does. An account whose prices start arriving later therefore shows a rise in Net Worth on that day.
+- The daily refresh skips closed accounts, so closing a `Holdings`-mode account, or switching a closed one to `Holdings`, writes its final snapshot. An account emptied and then closed counts as zero from that month on.

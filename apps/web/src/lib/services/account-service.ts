@@ -61,6 +61,7 @@ import {
 	requireWriteRole,
 	ServiceError,
 } from "./payee-service";
+import { recordClosedAccountValuation } from "./write-account-balance-snapshot";
 
 const accountFields = z.object({
 	name: z.string().trim().min(1),
@@ -521,6 +522,7 @@ export class AccountService {
 			db,
 		),
 		private readonly fxRates: FxRateRefresher = createFxRateService(db),
+		private readonly now: () => Date = () => new Date(),
 	) {}
 
 	/** `list`, after caching today's FX rates for the budget. */
@@ -756,7 +758,16 @@ export class AccountService {
 							.run();
 					}
 				}
-				return getAccountSummary(tx, budgetId, accountId, this.resolvers);
+				const updated = getAccountSummary(
+					tx,
+					budgetId,
+					accountId,
+					this.resolvers,
+				);
+				if (input.closed && !current.closed) {
+					recordClosedAccountValuation(tx, budgetId, updated, this.now());
+				}
+				return updated;
 			},
 			{ behavior: "immediate" },
 		);
