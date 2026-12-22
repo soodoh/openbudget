@@ -6,6 +6,7 @@ import type {
 	SpendingTrendsReport,
 } from "@/lib/contracts/planning";
 import { queryKeys } from "@/lib/contracts/query-keys";
+import type { ReportComparisonKind } from "@/lib/contracts/report-comparison";
 import {
 	type ReportDrillDown,
 	type ReportDrillDownTargetInput,
@@ -50,58 +51,37 @@ function reportParams(period: ReportPeriod, filters: ReportFilters) {
 	return params;
 }
 
-export function useSpendingBreakdown(
+/**
+ * A report with its headline comparison. It stays on screen while only its view
+ * options change, such as the comparison; `queryKey` ends with them for that.
+ * `setViewParams` adds any others to the request.
+ */
+function useComparedReport<T>(
 	budgetId: string,
+	report: string,
+	queryKey: readonly unknown[],
 	period: ReportPeriod,
 	filters: ReportFilters,
+	comparison: ReportComparisonKind,
+	fallbackMessage: string,
+	setViewParams?: (params: URLSearchParams) => void,
 ) {
-	return useQuery({
-		queryKey: queryKeys.spendingBreakdown(budgetId, period, filters),
-		queryFn: () =>
-			fetchReport<SpendingBreakdownReport>(
-				`/api/budgets/${budgetId}/reports/spending-breakdown?${reportParams(period, filters)}`,
-				"Failed to fetch spending breakdown report",
-			),
-		enabled: Boolean(budgetId),
-	});
-}
-
-export function useSpendingTrends(
-	budgetId: string,
-	period: ReportPeriod,
-	filters: ReportFilters,
-) {
-	return useQuery({
-		queryKey: queryKeys.spendingTrends(budgetId, period, filters),
-		queryFn: () =>
-			fetchReport<SpendingTrendsReport>(
-				`/api/budgets/${budgetId}/reports/spending-trends?${reportParams(period, filters)}`,
-				"Failed to fetch spending trends report",
-			),
-		enabled: Boolean(budgetId),
-	});
-}
-
-/** A new grouping keeps the previous rows until its own arrive. */
-export function useIncomeExpense(
-	budgetId: string,
-	period: ReportPeriod,
-	filters: ReportFilters,
-	grouping: ReportGroupingMode,
-) {
-	const queryKey = queryKeys.incomeExpense(budgetId, period, filters, grouping);
 	const reportKey = hashKey(queryKey.slice(0, -1));
 	return useQuery({
 		queryKey,
 		queryFn: () => {
 			const params = reportParams(period, filters);
-			setReportGroupingParam(params, grouping);
-			return fetchReport<IncomeExpenseReport>(
-				`/api/budgets/${budgetId}/reports/income-expense?${params}`,
-				"Failed to fetch income vs expense report",
+			setViewParams?.(params);
+			params.set("comparison", comparison);
+			return fetchReport<T>(
+				`/api/budgets/${budgetId}/reports/${report}?${params}`,
+				fallbackMessage,
 			);
 		},
-		placeholderData: (previous, previousQuery) =>
+		placeholderData: <Data>(
+			previous: Data | undefined,
+			previousQuery: { queryKey: readonly unknown[] } | undefined,
+		) =>
 			previousQuery &&
 			hashKey(previousQuery.queryKey.slice(0, -1)) === reportKey
 				? previous
@@ -110,20 +90,74 @@ export function useIncomeExpense(
 	});
 }
 
+export function useSpendingBreakdown(
+	budgetId: string,
+	period: ReportPeriod,
+	filters: ReportFilters,
+	comparison: ReportComparisonKind,
+) {
+	return useComparedReport<SpendingBreakdownReport>(
+		budgetId,
+		"spending-breakdown",
+		queryKeys.spendingBreakdown(budgetId, period, filters, comparison),
+		period,
+		filters,
+		comparison,
+		"Failed to fetch spending breakdown report",
+	);
+}
+
+export function useSpendingTrends(
+	budgetId: string,
+	period: ReportPeriod,
+	filters: ReportFilters,
+	comparison: ReportComparisonKind,
+) {
+	return useComparedReport<SpendingTrendsReport>(
+		budgetId,
+		"spending-trends",
+		queryKeys.spendingTrends(budgetId, period, filters, comparison),
+		period,
+		filters,
+		comparison,
+		"Failed to fetch spending trends report",
+	);
+}
+
+export function useIncomeExpense(
+	budgetId: string,
+	period: ReportPeriod,
+	filters: ReportFilters,
+	grouping: ReportGroupingMode,
+	comparison: ReportComparisonKind,
+) {
+	return useComparedReport<IncomeExpenseReport>(
+		budgetId,
+		"income-expense",
+		queryKeys.incomeExpense(budgetId, period, filters, grouping, comparison),
+		period,
+		filters,
+		comparison,
+		"Failed to fetch income vs expense report",
+		(params) => setReportGroupingParam(params, grouping),
+	);
+}
+
 export function useNetWorth(
 	budgetId: string,
 	period: ReportPeriod,
 	filters: ReportFilters,
+	comparison: ReportComparisonKind,
 ) {
-	return useQuery({
-		queryKey: queryKeys.netWorth(budgetId, period, filters),
-		queryFn: () =>
-			fetchReport<NetWorthReport>(
-				`/api/budgets/${budgetId}/reports/net-worth?${reportParams(period, filters)}`,
-				"Failed to fetch net worth report",
-			),
-		enabled: Boolean(budgetId),
-	});
+	return useComparedReport<NetWorthReport>(
+		budgetId,
+		"net-worth",
+		queryKeys.netWorth(budgetId, period, filters, comparison),
+		period,
+		filters,
+		comparison,
+		"Failed to fetch net worth report",
+	);
 }
 
 /**
