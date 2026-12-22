@@ -86,6 +86,7 @@ function historyEntry(
 		transferAccountName: null,
 		payeeName: "City Power",
 		categoryName: "Utilities",
+		cannotPost: false,
 		expectedAmount: -5_500,
 		status: changed ? "paid_amount_changed" : "paid_as_expected",
 		override: via === "link" ? "linked" : null,

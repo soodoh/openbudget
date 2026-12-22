@@ -196,6 +196,7 @@ function makeOccurrence(
 		accountName: "Checking",
 		transferAccountName: null,
 		categoryName: null,
+		cannotPost: false,
 		expectedAmount: -150_000,
 		status: "upcoming",
 		override: null,
@@ -1340,6 +1341,32 @@ describe("Dashboard activity bands", () => {
 
 		await page.getByRole("button", { name: "Hide Upcoming Recurring" }).click();
 		await expect.element(upcomingBand()).not.toBeInTheDocument();
+	});
+
+	it("offers no Enter Now for an occurrence posting to a closed account", async () => {
+		createFakeDashboardApi({
+			budget: zeroBasedBudget,
+			budgetSnapshot: zeroBasedSnapshot,
+			upcomingRecurring: {
+				...upcomingPayload,
+				occurrences: upcomingPayload.occurrences.map((occurrence) => ({
+					...occurrence,
+					cannotPost: occurrence.scheduleId === "rent",
+				})),
+			},
+			recentTransactions: recentPayload,
+		});
+		await renderDashboardApp({ budget: zeroBasedBudget });
+
+		await expect
+			.element(
+				upcomingBand().getByRole("button", { name: /^Enter Now Internet/ }),
+			)
+			.toBeVisible();
+		await expect.element(upcomingBand().getByText("Rent")).toBeVisible();
+		await expect
+			.element(upcomingBand().getByRole("button", { name: /^Enter Now Rent/ }))
+			.not.toBeInTheDocument();
 	});
 
 	it("masks every amount and locks Enter Now while Hide Amounts is on", async () => {
