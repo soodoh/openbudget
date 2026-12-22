@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-cd "$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)"
+# A copy outside any repo (as PR reviewers run it) uses the caller's repo. The
+# root has its own assignment so that a failed lookup stops the script.
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+root="$(git -C "$script_dir" rev-parse --show-toplevel 2>/dev/null || git rev-parse --show-toplevel)"
+cd "$root"
 
 BASE="${1:-main}"
 HEAD_REF="${2:-HEAD}"
