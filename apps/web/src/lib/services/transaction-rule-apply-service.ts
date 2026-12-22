@@ -48,12 +48,13 @@ import {
 	type RuleEngineCatalog,
 	type RuleSubject,
 	resolveRulePayeeName,
+	ruleSplitLineToWrite,
 } from "@/lib/services/rule-engine-service";
-import { writeRuleSplitLines } from "@/lib/services/rule-split-writer";
 import {
 	findTransferCounterpart,
 	linkTransferCounterpart,
 } from "@/lib/services/rule-transfer-counterpart";
+import { replaceSplitLines } from "@/lib/services/split-lines";
 
 /** How long Undo stays available after an apply. */
 export const RULE_APPLY_UNDO_WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -374,11 +375,10 @@ function writeRuleOutcome(
 	// Set only on rows the rules split; already-split rows keep their lines,
 	// with inherited split lines following any parent attribution change.
 	if (after.splitLines) {
-		writeRuleSplitLines(
+		replaceSplitLines(
 			db,
 			transactionId,
-			after.splitLines,
-			after.attributedUserId ?? null,
+			after.splitLines.map(ruleSplitLineToWrite),
 		);
 	} else if (before.isSplit) {
 		propagateAttributionToInheritedSplits(

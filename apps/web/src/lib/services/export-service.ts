@@ -47,6 +47,7 @@ import { version as appVersion } from "../../../package.json";
 import type { TargetType } from "../contracts/common";
 import { toTargetSpec } from "../planning/target-definition";
 import { ServiceError } from "./payee-service";
+import { splitLineOrder } from "./split-lines";
 
 type Db = BunSQLiteDatabase<typeof schema>;
 
@@ -682,6 +683,7 @@ export class ExportService {
 					.select()
 					.from(transactionSplit)
 					.where(inArray(transactionSplit.transactionId, chunk))
+					.orderBy(splitLineOrder())
 					.all(),
 			);
 			appendRows(

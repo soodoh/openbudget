@@ -24,7 +24,6 @@ import {
 	scheduledTransactionSplitTag,
 	scheduledTransactionTag,
 	transaction,
-	transactionSplit,
 	transactionTag,
 } from "../../db/schema";
 import type { BudgetRole, Day, ScheduleStatus } from "../contracts/common";
@@ -79,8 +78,8 @@ import {
 	type ReviewDecision,
 	type ReviewPolicy,
 } from "./review-policy";
+import { replaceSplitLines, type SplitLine } from "./split-lines";
 import { loadTagsByOwnerId, requireTags } from "./tag-service";
-import { insertSplitTags } from "./transaction-split-persistence";
 import {
 	requireCrossBoundaryCategory,
 	transferCategoryAccountId,
@@ -1295,13 +1294,7 @@ function writeOccurrence(
 		});
 	}
 	const postedSplits = splits.map(
-		({ template, destination, categoryAccountId }) => {
-			const {
-				id: _templateId,
-				tags,
-				transferAccountId: _transferAccountId,
-				...split
-			} = template;
+		({ template: split, destination, categoryAccountId }): SplitLine => {
 			let transferTransactionId: string | null = null;
 			if (destination) {
 				transferTransactionId = generateId();
@@ -1320,12 +1313,13 @@ function writeOccurrence(
 				});
 			}
 			return {
-				...split,
-				id: generateId(),
-				transactionId,
+				categoryId: split.categoryId,
+				payeeId: split.payeeId,
 				transferTransactionId,
-				attributedUserId: account.attributedUserId,
-				tags,
+				amount: split.amount,
+				memo: split.memo,
+				goalLink: null,
+				tagIds: split.tags.map((tag) => tag.id),
 			};
 		},
 	);
@@ -1333,16 +1327,7 @@ function writeOccurrence(
 	// Rules or payee autofill on either leg. Callers decide whether to relearn.
 	tx.insert(transaction).values(entries).run();
 	if (postedSplits.length) {
-		tx.insert(transactionSplit)
-			.values(postedSplits.map(({ tags: _tags, ...split }) => split))
-			.run();
-		insertSplitTags(
-			tx,
-			postedSplits.map(({ id, tags }) => ({
-				id,
-				tagIds: tags.map((tag) => tag.id),
-			})),
-		);
+		replaceSplitLines(tx, transactionId, postedSplits);
 	}
 	if (attachedTags.length > 0) {
 		const taggedEntryIds = counterpartId
