@@ -150,7 +150,7 @@ export interface ComputeSaveUpProjectionInput {
 	monthlyPlanned: Minor;
 	expectedAnnualGrowthBps: number | null;
 	currentMonth: Month;
-	/** Funded balance in minor units; defaults to `0` before Fund Allocations land. */
+	/** Funded balance in minor units; defaults to `0` without Fund Allocations. */
 	netFunded?: Minor;
 	spendFromGoal?: Minor;
 	contributionsLinked?: Minor;

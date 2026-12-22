@@ -1,4 +1,5 @@
 import {
+	AlertTriangle,
 	Archive,
 	ArchiveRestore,
 	ArrowDown,
@@ -57,6 +58,7 @@ export function PlannerRail({
 	onToggleArchive: (goal: GoalDto) => void;
 	onReorderGoals: (goalIds: string[]) => void;
 	extraSections?: PlannerRailSection[];
+	/** Pinned below every section (the **Account Allocation Guard**). */
 	footerSlot?: React.ReactNode;
 }) {
 	const formatAmount = useFormatAmount();
@@ -117,6 +119,17 @@ export function PlannerRail({
 									<CheckCircle2
 										className="size-3 shrink-0 opacity-80"
 										aria-label="Completed"
+									/>
+								)}
+								{goal.hasOverAllocatedAccount && (
+									<AlertTriangle
+										className={cn(
+											"size-3 shrink-0",
+											isSelected
+												? "text-primary-foreground"
+												: "text-destructive",
+										)}
+										aria-label="Over-allocated"
 									/>
 								)}
 							</div>
@@ -304,8 +317,12 @@ export function PlannerRail({
 				</CardContent>
 			</Card>
 
-			{/* Extension seam for pinned Account Allocation Guard stack (T2) */}
-			{footerSlot}
+			{/* Pinned to the bottom of the viewport while a long rail scrolls. */}
+			{footerSlot && (
+				<div className="bg-background lg:sticky lg:bottom-0 lg:max-h-[45dvh] lg:overflow-y-auto lg:pb-2">
+					{footerSlot}
+				</div>
+			)}
 		</div>
 	);
 }

@@ -280,4 +280,124 @@ describe("Goals API routes", () => {
 		).toBe(404);
 		expect((await callItem("DELETE", budgetId, "missing")).status).toBe(404);
 	});
+
+	async function callAllocationRoute(
+		route: "set" | "trim",
+		params: { budgetId: string; goalId: string; accountId: string },
+		body?: unknown,
+	): Promise<Response> {
+		vi.doMock("@/db", () => ({ db }));
+		vi.doMock("@/lib/auth-middleware", () => ({
+			requireBudgetAccess: vi.fn(async () => ({
+				user: { id: userId },
+				budgetRole: actorRole,
+			})),
+		}));
+		const mod =
+			route === "set"
+				? await import(
+						"@/routes/api/budgets/$budgetId/goals/$goalId.allocations.$accountId"
+					)
+				: await import(
+						"@/routes/api/budgets/$budgetId/goals/allocations.$accountId.trim"
+					);
+		const handlers = mod.Route.options.server?.handlers as Record<
+			string,
+			RouteHandler
+		>;
+		const method = route === "set" ? "PUT" : "POST";
+		const res = await handlers[method]({
+			request: new Request("http://localhost/allocation", {
+				method,
+				...(body !== undefined && {
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify(body),
+				}),
+			}),
+			params,
+		});
+		if (!(res instanceof Response)) throw new Error("Expected Response");
+		return res;
+	}
+
+	it("sets Fund Allocations, reports the overflow, and trims it to fit", async () => {
+		const budgetId = seedBudget("forecast");
+		const { AccountService } = await import("@/lib/services/account-service");
+		const open = (name: string, type: "savings" | "credit_card") =>
+			new AccountService(db).create(
+				budgetId,
+				{ name, type, openingBalance: 100_000, openingDate: "2026-01-01" },
+				"owner",
+			).id;
+		const accountId = open("Savings", "savings");
+		const cardId = open("Visa", "credit_card");
+		const goalIds: string[] = [];
+		for (const name of ["First", "Second"]) {
+			const res = await callCollection("POST", budgetId, {
+				name,
+				targetAmount: 500_000,
+			});
+			goalIds.push(((await res.json()) as GoalDto).id);
+		}
+		const [first, second] = goalIds;
+		const fixed = (allocatedAmount: number) => ({
+			allocationMode: "fixed_amount",
+			allocatedAmount,
+		});
+
+		const setFirst = await callAllocationRoute(
+			"set",
+			{ budgetId, goalId: first, accountId },
+			fixed(70_000),
+		);
+		expect(setFirst.status).toBe(200);
+		await callAllocationRoute(
+			"set",
+			{ budgetId, goalId: second, accountId },
+			{ allocationMode: "full_balance" },
+		);
+		const listed = (await (
+			await callCollection("GET", budgetId)
+		).json()) as GoalListResponse;
+		expect(listed.accountAllocations).toMatchObject([
+			{ accountId, allocatedTotal: 170_000, overAllocated: 70_000 },
+		]);
+
+		const target = { budgetId, goalId: second, accountId };
+		expect((await callAllocationRoute("set", target, fixed(-1))).status).toBe(
+			400,
+		);
+		expect(
+			(
+				await callAllocationRoute(
+					"set",
+					{ ...target, accountId: cardId },
+					fixed(100),
+				)
+			).status,
+		).toBe(422);
+		actorRole = "viewer";
+		expect((await callAllocationRoute("set", target, fixed(100))).status).toBe(
+			403,
+		);
+		expect((await callAllocationRoute("trim", target)).status).toBe(403);
+
+		actorRole = "editor";
+		const trimmed = await callAllocationRoute("trim", target);
+		expect(trimmed.status).toBe(200);
+		expect(((await trimmed.json()) as GoalListResponse).goals).toMatchObject([
+			{ id: first, projection: { netFunded: 70_000 } },
+			{
+				id: second,
+				allocations: [{ allocationMode: "fixed_amount", amount: 30_000 }],
+				projection: { netFunded: 30_000 },
+			},
+		]);
+
+		const zeroBased = { ...target, budgetId: seedBudget("zero_based") };
+		expect(
+			(await callAllocationRoute("set", zeroBased, fixed(100))).status,
+		).toBe(422);
+		expect((await callAllocationRoute("trim", zeroBased)).status).toBe(422);
+	});
 });

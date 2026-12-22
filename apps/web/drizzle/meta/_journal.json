@@ -393,6 +393,13 @@
       "when": 1797921113755,
       "tag": "0055_forecast_goals",
       "breakpoints": true
+    },
+    {
+      "idx": 56,
+      "version": "6",
+      "when": 1797921996575,
+      "tag": "0056_goal_fund_allocations",
+      "breakpoints": true
     }
   ]
 }

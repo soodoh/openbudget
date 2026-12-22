@@ -2,10 +2,12 @@ import { createFileRoute } from "@tanstack/react-router";
 import { db } from "@/db";
 import { requireBudgetAccess } from "@/lib/auth-middleware";
 import type { UpdateGoalInput } from "@/lib/contracts/goals";
+import { BudgetLoadService } from "@/lib/services/budget-load-service";
 import { GoalService } from "@/lib/services/goal-service";
 import { ledgerResponse, readLedgerJson } from "@/lib/services/payee-service";
 
 const service = new GoalService(db);
+const loadService = new BudgetLoadService(db);
 
 export const Route = createFileRoute("/api/budgets/$budgetId/goals/$goalId")({
 	server: {
@@ -13,7 +15,7 @@ export const Route = createFileRoute("/api/budgets/$budgetId/goals/$goalId")({
 			GET: ({ request, params: { budgetId, goalId } }) =>
 				ledgerResponse(async () => {
 					await requireBudgetAccess(request, budgetId);
-					return service.get(budgetId, goalId);
+					return loadService.loadGoal(budgetId, goalId);
 				}),
 			PATCH: ({ request, params: { budgetId, goalId } }) =>
 				ledgerResponse(async () => {
