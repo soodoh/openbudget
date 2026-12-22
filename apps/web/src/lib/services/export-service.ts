@@ -41,6 +41,7 @@ import {
 	EXPORTS_DISABLED_MESSAGE,
 } from "@/lib/contracts/export";
 import { getMinorUnitExponent } from "@/lib/currency";
+import { splitLineOrder } from "@/lib/services/split-lines";
 import { UserSettingsService } from "@/lib/services/user-settings-service";
 import { scrubRuleUserReferences } from "@/lib/transaction-rule-references";
 import { version as appVersion } from "../../../package.json";
@@ -682,6 +683,7 @@ export class ExportService {
 					.select()
 					.from(transactionSplit)
 					.where(inArray(transactionSplit.transactionId, chunk))
+					.orderBy(splitLineOrder())
 					.all(),
 			);
 			appendRows(

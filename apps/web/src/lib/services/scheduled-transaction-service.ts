@@ -24,7 +24,6 @@ import {
 	scheduledTransactionSplitTag,
 	scheduledTransactionTag,
 	transaction,
-	transactionSplit,
 	transactionTag,
 } from "../../db/schema";
 import type { BudgetRole, Day, ScheduleStatus } from "../contracts/common";
@@ -79,8 +78,8 @@ import {
 	type ReviewDecision,
 	type ReviewPolicy,
 } from "./review-policy";
+import { replaceSplitLines } from "./split-lines";
 import { loadTagsByOwnerId, requireTags } from "./tag-service";
-import { insertSplitTags } from "./transaction-split-persistence";
 import {
 	requireCrossBoundaryCategory,
 	transferCategoryAccountId,
@@ -1296,12 +1295,6 @@ function writeOccurrence(
 	}
 	const postedSplits = splits.map(
 		({ template, destination, categoryAccountId }) => {
-			const {
-				id: _templateId,
-				tags,
-				transferAccountId: _transferAccountId,
-				...split
-			} = template;
 			let transferTransactionId: string | null = null;
 			if (destination) {
 				transferTransactionId = generateId();
@@ -1309,41 +1302,31 @@ function writeOccurrence(
 					...occurrence,
 					id: transferTransactionId,
 					accountId: destination.id,
-					amount: -split.amount,
+					amount: -template.amount,
 					payeeId: null,
 					categoryId:
-						categoryAccountId === destination.id ? split.categoryId : null,
-					memo: split.memo,
+						categoryAccountId === destination.id ? template.categoryId : null,
+					memo: template.memo,
 					cleared: destination.type === "cash",
 					transferTransactionId: transactionId,
 					attributedUserId: destination.attributedUserId,
 				});
 			}
 			return {
-				...split,
-				id: generateId(),
-				transactionId,
+				categoryId: template.categoryId,
+				payeeId: template.payeeId,
 				transferTransactionId,
-				attributedUserId: account.attributedUserId,
-				tags,
+				amount: template.amount,
+				memo: template.memo,
+				goalLink: null,
+				tagIds: template.tags.map((tag) => tag.id),
 			};
 		},
 	);
 	// Scheduled occurrences write directly to the ledger: no automatic Transaction
 	// Rules or payee autofill on either leg. Callers decide whether to relearn.
 	tx.insert(transaction).values(entries).run();
-	if (postedSplits.length) {
-		tx.insert(transactionSplit)
-			.values(postedSplits.map(({ tags: _tags, ...split }) => split))
-			.run();
-		insertSplitTags(
-			tx,
-			postedSplits.map(({ id, tags }) => ({
-				id,
-				tagIds: tags.map((tag) => tag.id),
-			})),
-		);
-	}
+	replaceSplitLines(tx, transactionId, postedSplits);
 	if (attachedTags.length > 0) {
 		const taggedEntryIds = counterpartId
 			? [transactionId, counterpartId]

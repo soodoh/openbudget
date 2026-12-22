@@ -13,14 +13,31 @@ import {
 const srcRoot = join(import.meta.dirname, "..");
 const servicesDir = join(srcRoot, "lib/services");
 
-// Matches `insert(transaction)` and calls to an `insert*` helper that takes the
-// `transaction` table as its first or second argument, e.g.
-// `insertAll(tx, transaction, rows)`. `transaction\s*[,)]` keeps sibling tables
-// such as `transactionTag` and `transactionSplit` out.
-const LEDGER_INSERT = /\binsert\w*\(\s*(?:\w+\s*,\s*)?transaction\s*[,)]/g;
+// Counts `insert(transaction)` and calls to an `insert*` helper that takes the
+// table as its first or second argument, e.g.
+// `insertAll(tx, transaction, rows)`. The closing `[,)]` keeps tables whose
+// names start with `table`, such as `transactionTag`, out.
+function countInserts(source: string, table: string): number {
+	const insert = new RegExp(
+		`\\binsert\\w*\\(\\s*(?:\\w+\\s*,\\s*)?${table}\\s*[,)]`,
+		"g",
+	);
+	return source.match(insert)?.length ?? 0;
+}
 
-function countLedgerInserts(source: string): number {
-	return source.match(LEDGER_INSERT)?.length ?? 0;
+/** Inserts into `table` per production source file that has any. */
+function insertsByFile(table: string): Record<string, number> {
+	const inserts: Record<string, number> = {};
+	for (const file of readdirSync(srcRoot, { recursive: true })) {
+		const path = String(file);
+		if (!/\.tsx?$/.test(path) || path.startsWith("__tests__")) continue;
+		const count = countInserts(
+			readFileSync(join(srcRoot, path), "utf8"),
+			table,
+		);
+		if (count) inserts[path] = count;
+	}
+	return inserts;
 }
 
 // Display-label maps whose values must not be retyped as whole string literals.
@@ -336,14 +353,27 @@ console.log(z);`,
 	});
 
 	it("counts ledger transaction inserts, including through insert helpers", () => {
-		expect(countLedgerInserts("tx.insert(transaction)")).toBe(1);
-		expect(countLedgerInserts("db.insert( transaction )")).toBe(1);
-		expect(countLedgerInserts("insertAll(tx, transaction, rows)")).toBe(1);
+		expect(countInserts("tx.insert(transaction)", "transaction")).toBe(1);
+		expect(countInserts("db.insert( transaction )", "transaction")).toBe(1);
 		expect(
-			countLedgerInserts("insertAll(\n\ttx,\n\ttransaction,\n\trows,\n)"),
+			countInserts("insertAll(tx, transaction, rows)", "transaction"),
 		).toBe(1);
-		expect(countLedgerInserts("insertAll(tx, transactionTag, rows)")).toBe(0);
-		expect(countLedgerInserts("tx.insert(transactionSplit)")).toBe(0);
+		expect(
+			countInserts(
+				"insertAll(\n\ttx,\n\ttransaction,\n\trows,\n)",
+				"transaction",
+			),
+		).toBe(1);
+		expect(
+			countInserts("insertAll(tx, transactionTag, rows)", "transaction"),
+		).toBe(0);
+		expect(countInserts("tx.insert(transactionSplit)", "transaction")).toBe(0);
+		expect(
+			countInserts("tx.insert(transactionSplit)", "transactionSplit"),
+		).toBe(1);
+		expect(
+			countInserts("tx.insert(transactionSplitTag)", "transactionSplit"),
+		).toBe(0);
 	});
 
 	it("uses canonical contract constants instead of inline enum literals in schema.ts", () => {
@@ -394,20 +424,11 @@ console.log(z);`,
 	});
 
 	it("writes ledger transactions only from known save paths", () => {
-		const actual: Record<string, number> = {};
-		for (const file of readdirSync(srcRoot, { recursive: true })) {
-			const path = String(file);
-			if (!/\.tsx?$/.test(path) || path.startsWith("__tests__")) continue;
-			const source = readFileSync(join(srcRoot, path), "utf8");
-			const inserts = countLedgerInserts(source);
-			if (inserts) actual[path] = inserts;
-		}
-
 		// Per-save hooks (Payee category learning, Transaction Rules) run only on the
 		// paths that opt in. A new path fails here until you decide which hooks it runs,
 		// then add it below with that decision.
 		expect(
-			actual,
+			insertsByFile("transaction"),
 			"New transaction save path: decide which per-save hooks it runs",
 		).toEqual({
 			// Create and edit: Payee learning on every qualifying save. Never
@@ -432,6 +453,17 @@ console.log(z);`,
 			"lib/services/paired-transfer.ts": 1,
 			// Migration Import restore: rows are copied as the source holds them
 			// into a new Budget, so no Transaction Rules and no Payee learning.
+			"lib/migration/commit.ts": 1,
+		});
+	});
+
+	it("writes split lines only through split-lines.ts and Migration Import", () => {
+		expect(
+			insertsByFile("transactionSplit"),
+			"Write split lines with replaceSplitLines, which owns their order, inherited Member Attribution and Tags",
+		).toEqual({
+			"lib/services/split-lines.ts": 1,
+			// Migration Import's bulk insert follows the source's line order.
 			"lib/migration/commit.ts": 1,
 		});
 	});

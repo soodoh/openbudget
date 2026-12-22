@@ -18,9 +18,10 @@ import {
 	type BudgetRuleSet,
 	loadBudgetRuleSet,
 	resolveRulePayeeName,
+	ruleSplitLineToWrite,
 } from "@/lib/services/rule-engine-service";
-import { writeRuleSplitLines } from "@/lib/services/rule-split-writer";
 import { linkTransferCounterpart } from "@/lib/services/rule-transfer-counterpart";
+import { replaceSplitLines } from "@/lib/services/split-lines";
 
 /**
  * A posted row from a statement or a bank feed, already parsed. The caller
@@ -206,11 +207,10 @@ export function ingestPostedRow(
 			.run();
 	}
 	if (result.splitLines) {
-		writeRuleSplitLines(
+		replaceSplitLines(
 			tx,
 			transactionId,
-			result.splitLines,
-			result.attributedUserId ?? null,
+			result.splitLines.map(ruleSplitLineToWrite),
 		);
 	}
 	if (result.transferAccountId !== null) {
