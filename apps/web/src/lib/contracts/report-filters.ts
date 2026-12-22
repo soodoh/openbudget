@@ -110,6 +110,55 @@ export function withReportFilter(
 	return { ...filters, include: side("include"), exclude: side("exclude") };
 }
 
+/** The fields that name records. Account families and Flex Buckets are fixed lists. */
+export const REPORT_FILTER_ID_FIELDS = [
+	"accountIds",
+	"categoryGroupIds",
+	"categoryIds",
+	"payeeIds",
+	"tagIds",
+	"attributedUserIds",
+] as const satisfies readonly ReportFilterField[];
+export type ReportFilterIdField = (typeof REPORT_FILTER_ID_FIELDS)[number];
+
+/**
+ * `filters` with every record ID replaced by what `map` returns for it, without
+ * duplicates; an ID it returns `undefined` for is dropped, and its field is
+ * listed in `removedFields`. `null` values name no record, so they stay.
+ */
+export function mapReportFilterReferences(
+	filters: ReportFilters,
+	map: (field: ReportFilterIdField, id: string) => string | undefined,
+): { filters: ReportFilters; removedFields: ReportFilterIdField[] } {
+	const removed = new Set<ReportFilterIdField>();
+	const side = (rule: ReportFilterRule) => ({
+		...filters[rule],
+		...Object.fromEntries(
+			REPORT_FILTER_ID_FIELDS.map((field) => {
+				const values: readonly (string | null)[] = filters[rule][field];
+				const mapped = values.flatMap((value) => {
+					if (value === null) return [null];
+					const next = map(field, value);
+					if (next !== undefined) return [next];
+					removed.add(field);
+					return [];
+				});
+				return [field, [...new Set(mapped)]];
+			}),
+		),
+	});
+	return {
+		filters: {
+			...filters,
+			include: side("include"),
+			exclude: side("exclude"),
+		},
+		removedFields: REPORT_FILTER_ID_FIELDS.filter((field) =>
+			removed.has(field),
+		),
+	};
+}
+
 /** Adds the filters to a report request's parameters, when there are any. */
 export function setReportFiltersParam(
 	params: URLSearchParams,

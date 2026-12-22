@@ -35,6 +35,7 @@ const saved = (
 	reportType: "spending_breakdown",
 	groupingMode: null,
 	period: { kind: "relative", preset: "this_month" },
+	removedFilters: [],
 	...report,
 	filters: reportFiltersInput.parse(report.filters ?? {}),
 });
@@ -57,8 +58,13 @@ function lastQuery(urls: string[], report: string) {
 async function load(name: string) {
 	await menuButton.click();
 	await reportItem(new RegExp(`^${name}`)).click();
+	// A report that lost filters loads as modified.
 	await expect
-		.element(page.getByRole("button", { name: `Saved Report: ${name}` }))
+		.element(
+			page.getByRole("button", {
+				name: new RegExp(`^Saved Report: ${name}( Modified)?$`),
+			}),
+		)
 		.toBeVisible();
 }
 
@@ -375,4 +381,261 @@ it("keeps a long name and its modified marker inside the command bar on a phone"
 	const right = (element: Element) => element.getBoundingClientRect().right;
 	expect(right(menuButton.element())).toBeLessThan(right(bar.element()));
 	expect(right(modified.element())).toBeLessThan(right(menuButton.element()));
+});
+
+/** The body of every request the page made with `method`, and where it went. */
+function sent(
+	requests: ReturnType<typeof stubReports>["requests"],
+	method: string,
+) {
+	return requests.mock.calls
+		.filter(([, init]) => init?.method === method)
+		.map(([url, init]) => ({
+			url,
+			body:
+				init?.body === undefined ? undefined : JSON.parse(String(init.body)),
+		}));
+}
+
+const SAVED_REPORTS_URL = "/api/budgets/report-budget/saved-reports";
+const saveChanges = button("Save changes");
+const dialog = page.getByRole("dialog");
+const notice = page.getByRole("alert");
+
+async function manage() {
+	await page.getByRole("button", { name: /^Saved Report/ }).click();
+	await page.getByRole("menuitem", { name: "Manage Saved Reports" }).click();
+	await expect.element(dialog).toBeVisible();
+}
+
+async function closeDialog() {
+	await userEvent.keyboard("{Escape}");
+	await expect.element(dialog).not.toBeInTheDocument();
+}
+
+async function listed() {
+	await page.getByRole("button", { name: /^Saved Report/ }).click();
+	await expect.element(page.getByRole("menuitemradio").first()).toBeVisible();
+	const names = page
+		.getByRole("menuitemradio")
+		.elements()
+		.map((item) => item.querySelector("[title]")?.getAttribute("title"));
+	await userEvent.keyboard("{Escape}");
+	await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
+	return names;
+}
+
+it("saves changes over the loaded report", async () => {
+	const { requests } = stubReports({
+		savedReports: savedReportsStub([saved({ name: "Food" })]),
+	});
+	await renderReportsPage();
+	expect(saveChanges.elements()).toHaveLength(0);
+	await load("Food");
+	await expect.element(saveChanges).toBeDisabled();
+
+	await tab("Spending Trends").click();
+	await setFilter("Categories", "Include Category Group Food");
+	await saveChanges.click();
+
+	await expect.element(modified).not.toBeInTheDocument();
+	await expect.element(saveChanges).toBeDisabled();
+	expect(sent(requests, "PATCH")).toEqual([
+		{
+			url: `${SAVED_REPORTS_URL}/Food`,
+			body: {
+				reportType: "spending_trends",
+				groupingMode: null,
+				period: { kind: "relative", preset: "this_month" },
+				filters: reportFiltersInput.parse({
+					include: { categoryGroupIds: ["food"] },
+				}),
+			},
+		},
+	]);
+	expect(sent(requests, "POST")).toEqual([]);
+});
+
+it("says why changes couldn't be saved, and stays modified", async () => {
+	stubReports({
+		savedReports: savedReportsStub([saved({ name: "Food" })], undefined, {
+			writeError: "Tag not found",
+		}),
+	});
+	await renderReportsPage();
+	await load("Food");
+	await tab("Spending Trends").click();
+	await saveChanges.click();
+
+	await expect.element(notice).toHaveTextContent("Tag not found");
+	await expect.element(modified).toBeVisible();
+	await expect.element(saveChanges).toBeEnabled();
+});
+
+it("renames the loaded report, keeping unsaved changes", async () => {
+	const { requests } = stubReports({
+		savedReports: savedReportsStub([saved({ name: "Food" })]),
+	});
+	await renderReportsPage();
+	await load("Food");
+	await tab("Spending Trends").click();
+
+	await manage();
+	await button("Rename Food").click();
+	const name = dialog.getByLabelText("Report name");
+	await expect.element(name).toHaveValue("Food");
+	await name.fill("  ");
+	await expect.element(button("Save name")).toBeDisabled();
+	await name.fill(" Meals ");
+	await button("Save name").click();
+	await expect.element(button("Rename Meals")).toBeVisible();
+	await closeDialog();
+
+	await expect.element(button("Saved Report: Meals Modified")).toBeVisible();
+	await expect
+		.element(tab("Spending Trends"))
+		.toHaveAttribute("aria-selected", "true");
+	expect(sent(requests, "PATCH")).toEqual([
+		{ url: `${SAVED_REPORTS_URL}/Food`, body: { name: "Meals" } },
+	]);
+});
+
+it("moves reports up and down the shared list", async () => {
+	const { requests } = stubReports({
+		savedReports: savedReportsStub([
+			saved({ name: "One" }),
+			saved({ name: "Two" }),
+			saved({ name: "Three" }),
+		]),
+	});
+	await renderReportsPage();
+	await manage();
+	await expect.element(button("Move One up")).toBeDisabled();
+	await expect.element(button("Move Three down")).toBeDisabled();
+
+	await button("Move Three up").click();
+	await expect.element(button("Move Two down")).toBeDisabled();
+	await button("Move One down").click();
+	await expect.element(button("Move Three up")).toBeDisabled();
+	await closeDialog();
+
+	expect(await listed()).toEqual(["Three", "One", "Two"]);
+	expect(sent(requests, "PUT")).toEqual([
+		{
+			url: SAVED_REPORTS_URL,
+			body: { reportIds: ["One", "Three", "Two"] },
+		},
+		{
+			url: SAVED_REPORTS_URL,
+			body: { reportIds: ["Three", "One", "Two"] },
+		},
+	]);
+});
+
+it("deletes after confirmation, leaving the loaded view on screen as an unsaved setup", async () => {
+	const { requests, urls } = stubReports({
+		savedReports: savedReportsStub([
+			saved({
+				name: "Trends",
+				reportType: "spending_trends",
+				period: { kind: "relative", preset: "last_3_months" },
+				filters: FOOD_WITHOUT_STORE_B,
+			}),
+			saved({ name: "Other" }),
+		]),
+	});
+	await renderReportsPage();
+	await load("Trends");
+
+	await manage();
+	await button("Delete Trends").click();
+	await expect
+		.element(dialog)
+		.toMatchTextContent("will be deleted for everyone in this Budget");
+	await button("Cancel").click();
+	expect(sent(requests, "DELETE")).toEqual([]);
+	await button("Delete Trends").click();
+	await button("Confirm Delete").click();
+	await expect.element(button("Delete Other")).toBeVisible();
+	await expect.element(button("Delete Trends")).not.toBeInTheDocument();
+	await closeDialog();
+
+	await expect.element(button("Saved Reports")).toBeVisible();
+	await expect
+		.element(tab("Spending Trends"))
+		.toHaveAttribute("aria-selected", "true");
+	await expect.element(button("Date preset: Last 3 Months")).toBeVisible();
+	await expect.element(button("Filters 2 active")).toBeVisible();
+	await expect
+		.poll(() => lastQuery(urls(), "spending-trends"))
+		.toMatchObject({ filters: FOOD_WITHOUT_STORE_B });
+	expect(saveChanges.elements()).toHaveLength(0);
+	expect(modified.elements()).toHaveLength(0);
+	expect(sent(requests, "DELETE")).toEqual([
+		{ url: `${SAVED_REPORTS_URL}/Trends`, body: undefined },
+	]);
+});
+
+it("says which kinds of filter a load removed, until the cleaned report is saved", async () => {
+	const { requests, urls } = stubReports({
+		savedReports: savedReportsStub([
+			saved({
+				name: "Food",
+				filters: { include: { payeeIds: ["cafe"] } },
+				removedFilters: ["categoryIds", "tagIds"],
+			}),
+			saved({ name: "Clean" }),
+		]),
+	});
+	await renderReportsPage();
+	expect(notice.elements()).toHaveLength(0);
+	await load("Food");
+
+	await expect
+		.element(notice)
+		.toMatchTextContent("Filters removed: Category, Tag.");
+	await expect
+		.element(notice)
+		.toMatchTextContent("may cover more than it was saved to cover");
+	await expect
+		.poll(() => lastQuery(urls(), "spending-breakdown"))
+		.toMatchObject({ filters: { include: { payeeIds: ["cafe"] } } });
+	await expect.element(modified).toBeVisible();
+	expect(sent(requests, "PATCH")).toEqual([]);
+
+	await load("Clean");
+	await expect.element(notice).not.toBeInTheDocument();
+	await load("Food");
+	await expect.element(notice).toBeVisible();
+
+	await saveChanges.click();
+	await expect.element(notice).not.toBeInTheDocument();
+	await expect.element(modified).not.toBeInTheDocument();
+	expect(sent(requests, "PATCH")[0].body).toMatchObject({
+		filters: reportFiltersInput.parse({ include: { payeeIds: ["cafe"] } }),
+	});
+});
+
+it("shows a Viewer the notice, and no way to change Saved Reports", async () => {
+	const { requests } = stubReports({
+		role: "viewer",
+		savedReports: savedReportsStub([
+			saved({ name: "Food", removedFilters: ["categoryIds"] }),
+		]),
+	});
+	await renderReportsPage();
+	await load("Food");
+	await expect.element(notice).toMatchTextContent("Filters removed: Category.");
+	await tab("Spending Trends").click();
+
+	await page.getByRole("button", { name: /^Saved Report/ }).click();
+	await expect.element(reportItem(/^Food/)).toBeVisible();
+	expect(
+		page.getByRole("menuitem", { name: "Manage Saved Reports" }).elements(),
+	).toHaveLength(0);
+	expect(saveChanges.elements()).toHaveLength(0);
+	expect(button("Save Report").elements()).toHaveLength(0);
+	expect(
+		requests.mock.calls.filter(([, init]) => init?.method !== undefined),
+	).toEqual([]);
 });
