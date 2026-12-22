@@ -106,7 +106,8 @@ cd apps/web && bun run test:run <file> --silent=false
     `OPENBUDGET_DATA_DIR`, a mode-`0400` `OPENBUDGET_BETTER_AUTH_SECRET_FILE`,
     loopback `OPENBUDGET_ORIGIN`, and `0` tick/sweep intervals).
   - Shared browser options live in `visual-browser-options.mjs`, component render
-    helpers in `visual/helpers.tsx`, and Playwright clock/theme/seeding helpers
+    helpers in `visual/helpers.tsx` (frozen date, fake API and dialog settling in
+    `visual/fixtures.ts`), and Playwright clock/theme/seeding helpers
     in `e2e/helpers/visual.ts`. Downstream specs placed under `visual/` or
     `e2e/visual/` are discovered automatically with zero config edits.
   - Run compare-only locally or in CI:
