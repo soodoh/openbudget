@@ -416,7 +416,7 @@ export const HOLDINGS_CSV_REQUIRED_COLUMNS = [
 export const HOLDINGS_CSV_OPTIONAL_COLUMNS = ["manual_price"] as const;
 
 export interface HoldingsCsvPreviewRow {
-	/** 1-based line in the file, counting the header as row 1. */
+	/** 1-based row in the file, counting the header as row 1 and skipping blank lines. */
 	rowNumber: number;
 	/** `null` when the row has errors. */
 	action: "create" | "update" | null;

@@ -53,6 +53,15 @@ const sap: HoldingDto = {
 	quoteCurrency: "EUR",
 };
 
+const toyota: HoldingDto = {
+	...acme,
+	id: "h-7203",
+	symbol: "7203",
+	name: "Toyota Motor",
+	assetClass: "intl_equity",
+	quoteCurrency: "JPY",
+};
+
 function buildDetail(): InvestmentAccountDetail {
 	return {
 		account: {
@@ -82,7 +91,7 @@ function buildDetail(): InvestmentAccountDetail {
 		unrealizedGainLossPercent: "26.88",
 		unpricedHoldingsCount: 0,
 		fxUnavailableCount: 0,
-		holdings: [acme, sap],
+		holdings: [acme, sap, toyota],
 		allocation: [],
 	};
 }
@@ -330,6 +339,38 @@ describe("Investment Transactions tab and Import CSV Holdings dialog", () => {
 			totalAmount: 1_200,
 			fees: 0,
 			adjustCashSettlement: false,
+			memo: null,
+		});
+	});
+
+	it("records a withdrawal in the budget currency after a foreign Holding was selected", async () => {
+		const { requests } = stubApi();
+		await renderDetail();
+
+		await page.getByRole("tab", { name: "Investment Transactions" }).click();
+		await page.getByRole("button", { name: "Record Transaction" }).click();
+		const dialog = page.getByRole("dialog", { name: "Record Transaction" });
+		await dialog.getByLabelText("Holding").click();
+		await page.getByRole("option", { name: "7203 — Toyota Motor" }).click();
+		await expect
+			.element(dialog.getByLabelText("Unit Price (JPY)"))
+			.toBeVisible();
+
+		await dialog.getByLabelText("Type").click();
+		await page.getByRole("option", { name: "Withdrawal" }).click();
+		await dialog.getByLabelText("Date").fill("2026-03-12");
+		await dialog.getByLabelText("Amount (USD)").fill("500");
+		await dialog.getByRole("button", { name: "Record" }).click();
+		await expect.element(dialog).not.toBeInTheDocument();
+		expect(
+			requests.find(
+				(r) => r.method === "POST" && r.url.endsWith("/transactions"),
+			)?.body,
+		).toEqual({
+			kind: "withdrawal",
+			date: "2026-03-12",
+			totalAmount: 50_000,
+			fees: 0,
 			memo: null,
 		});
 	});

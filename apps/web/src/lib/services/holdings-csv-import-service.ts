@@ -146,16 +146,27 @@ function previewRows(
 		return index === -1 ? "" : (row[index] ?? "").trim();
 	};
 
-	const existingBySymbol = new Map<string, string[]>();
+	const existingBySymbol = new Map<
+		string,
+		Pick<
+			typeof investmentHolding.$inferSelect,
+			"id" | "quoteCurrency" | "manualPrice"
+		>[]
+	>();
 	for (const holding of db
-		.select({ id: investmentHolding.id, symbol: investmentHolding.symbol })
+		.select({
+			id: investmentHolding.id,
+			symbol: investmentHolding.symbol,
+			quoteCurrency: investmentHolding.quoteCurrency,
+			manualPrice: investmentHolding.manualPrice,
+		})
 		.from(investmentHolding)
 		.where(eq(investmentHolding.accountId, accountId))
 		.all()) {
 		if (!holding.symbol) continue;
-		const ids = existingBySymbol.get(holding.symbol) ?? [];
-		ids.push(holding.id);
-		existingBySymbol.set(holding.symbol, ids);
+		const matches = existingBySymbol.get(holding.symbol) ?? [];
+		matches.push(holding);
+		existingBySymbol.set(holding.symbol, matches);
 	}
 
 	const firstRowBySymbol = new Map<string, number>();
@@ -212,6 +223,16 @@ function previewRows(
 			);
 			if (refusal) errors.push(`${refusal} (custom holdings have no symbol)`);
 		}
+		// An update keeps its manual price, which is only valid in its old currency.
+		if (
+			parsed &&
+			existing &&
+			existing.manualPrice !== null &&
+			manualPrice === null &&
+			parsed.quoteCurrency !== existing.quoteCurrency
+		) {
+			errors.push("Manual price is required when the quote currency changes");
+		}
 
 		if (symbolKey) {
 			const earlier = firstRowBySymbol.get(symbolKey);
@@ -231,7 +252,7 @@ function previewRows(
 		rows.push({
 			rowNumber,
 			action: valid ? (existing ? "update" : "create") : null,
-			holdingId: valid ? existing : null,
+			holdingId: valid ? (existing?.id ?? null) : null,
 			symbol,
 			name: parsed?.name ?? cell(row, "name"),
 			assetClass: parsed?.assetClass ?? null,

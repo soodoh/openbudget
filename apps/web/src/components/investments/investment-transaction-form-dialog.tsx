@@ -99,7 +99,10 @@ export function InvestmentTransactionFormDialog({
 	const needsHolding = traits.holding === "required";
 	const allowsHolding = traits.holding !== "none";
 	const isSplitFactor = traits.quantity === "split_factor";
-	const holding = holdings.find((h) => h.id === holdingId) ?? null;
+	// A Holding picked under another type stays selected but hidden, so ignore it here.
+	const holding = allowsHolding
+		? (holdings.find((h) => h.id === holdingId) ?? null)
+		: null;
 	const currency = holding?.quoteCurrency ?? budgetCurrency;
 	// Cash settlement is kept in the budget currency, so foreign amounts never move it.
 	const foreignCurrency =

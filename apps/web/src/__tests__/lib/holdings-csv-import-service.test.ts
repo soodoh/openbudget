@@ -129,6 +129,84 @@ describe("HoldingsCsvImportService", () => {
 		});
 	});
 
+	it("requires a new manual price when an update changes the quote currency of a manually priced holding", () => {
+		const acmeId = investments.createHolding(
+			"b1",
+			accountId,
+			{
+				symbol: "ACME",
+				name: "Acme",
+				assetClass: "intl_equity",
+				quantity: "1",
+				averageCostBasis: 1_500,
+				quoteCurrency: "JPY",
+				pricingSource: "manual",
+				manualPrice: 2_000,
+			},
+			"owner",
+		).id;
+		const findAcme = () =>
+			investments.listHoldings("b1", accountId).find((h) => h.id === acmeId);
+
+		const blankPrice = csv("ACME,Acme,intl_equity,1,15.00,USD,");
+		const noPriceColumn = [
+			"symbol,name,asset_class,quantity,average_cost_basis,quote_currency",
+			"ACME,Acme,intl_equity,1,15.00,USD",
+		].join("\n");
+		for (const contents of [blankPrice, noPriceColumn]) {
+			expect(
+				importer.preview("b1", accountId, { contents }, "owner").rows[0],
+			).toMatchObject({
+				action: null,
+				errors: ["Manual price is required when the quote currency changes"],
+			});
+			expect(() =>
+				importer.commit("b1", accountId, { contents }, "owner"),
+			).toThrow(
+				expect.objectContaining({
+					status: 400,
+					message: expect.stringMatching(/Row 2: Manual price is required/),
+				}),
+			);
+			expect(findAcme()).toMatchObject({
+				quoteCurrency: "JPY",
+				manualPrice: 2_000,
+			});
+		}
+
+		importer.commit(
+			"b1",
+			accountId,
+			{ contents: csv("ACME,Acme,intl_equity,1,15.00,USD,20.00") },
+			"owner",
+		);
+		expect(findAcme()).toMatchObject({
+			quoteCurrency: "USD",
+			manualPrice: 2_000,
+		});
+	});
+
+	it("changes the quote currency without a manual price when the holding has none", () => {
+		investments.createHolding(
+			"b1",
+			accountId,
+			{
+				symbol: "SAP",
+				name: "SAP SE",
+				assetClass: "intl_equity",
+				quantity: "3",
+				averageCostBasis: 10_000,
+				quoteCurrency: "EUR",
+			},
+			"owner",
+		);
+		const contents = csv("SAP,SAP SE,intl_equity,3,110.00,USD,");
+		importer.commit("b1", accountId, { contents }, "owner");
+		expect(
+			investments.listHoldings("b1", accountId).find((h) => h.symbol === "SAP"),
+		).toMatchObject({ quoteCurrency: "USD", manualPrice: null });
+	});
+
 	it("reports row-numbered errors and writes nothing when any row is invalid", () => {
 		const contents = csv(
 			"AAPL,Apple,us_equity,10,150.00,USD,",
