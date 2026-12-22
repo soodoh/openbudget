@@ -153,6 +153,8 @@ export function cloneSavedReports(
 		categoryIds: (id) => context.categoryIds.get(id),
 		payeeIds: (id) => context.payeeIds.get(id),
 		tagIds: (id) => context.tagIds.get(id),
+		// Goal filters don't follow their Goals into a Fresh Start.
+		goalIds: () => undefined,
 		// A member keeps their ID; after a reset nothing is attributed to one.
 		attributedUserIds: (id) =>
 			context.keepMemberAttribution && carriedMembers.has(id) ? id : undefined,
@@ -172,6 +174,7 @@ export function cloneSavedReports(
 		if (targetMode !== "forecast") {
 			filters.include.flexBuckets = [];
 			filters.exclude.flexBuckets = [];
+			delete filters.includeSpendFromGoal;
 		}
 		tx.insert(savedReport)
 			.values({

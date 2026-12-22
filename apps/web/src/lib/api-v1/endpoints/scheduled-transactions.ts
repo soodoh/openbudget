@@ -18,7 +18,11 @@ import {
 	deltaSyncQuery,
 	readDeltaSyncWindow,
 } from "../delta-sync";
-import { dataEnvelope, defineBudgetEndpoint } from "../endpoint";
+import {
+	changesSomething,
+	dataEnvelope,
+	defineBudgetEndpoint,
+} from "../endpoint";
 import {
 	budgetCurrency,
 	currencyFields,
@@ -219,6 +223,7 @@ const updateBody = z
 				"The `next_date` you last read. Required with `next_date`, so a change that raced yours answers 409 instead of being overwritten",
 			),
 	})
+	.refine(...changesSomething())
 	.refine(
 		({ next_date, expected_next_date }) =>
 			(next_date === undefined) === (expected_next_date === undefined),

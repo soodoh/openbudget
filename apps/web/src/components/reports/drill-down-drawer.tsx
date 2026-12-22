@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
+import { GoalLinkBadge } from "@/components/goals/goal-link-controls";
 import type { ReportFigureSource } from "@/components/reports/report-figure";
 import {
 	formatReportDay,
@@ -271,6 +272,18 @@ function DrillDownTable({
 										<Badge variant="outline" className="px-1.5 text-[11px]">
 											{REVIEW_STATUS_LABELS[row.reviewStatus]}
 										</Badge>
+									)}
+									{row.goalLink && (
+										<GoalLinkBadge
+											fields={row.goalLink}
+											goals={[
+												{
+													id: row.goalLink.goalId,
+													name: row.goalLink.goalName,
+												},
+											]}
+											testId={`drill-down-goal-${row.id}`}
+										/>
 									)}
 									<TagPillList tags={row.tags} size="xs" />
 								</div>
