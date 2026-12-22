@@ -1,7 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { budget, budgetMarketDataSetting, user } from "@/db/schema";
+import {
+	budget,
+	budgetMarketDataSetting,
+	investmentHolding,
+	user,
+} from "@/db/schema";
 import { createInvestmentValuationResolvers } from "@/lib/market-data/fx-cache";
-import { FxRateService } from "@/lib/market-data/fx-rate-service";
+import {
+	FX_RETRY_BACKOFF_MS,
+	FxRateService,
+} from "@/lib/market-data/fx-rate-service";
 import type { LookupFn } from "@/lib/net/ssrf";
 import { AccountService } from "@/lib/services/account-service";
 import { InvestmentService } from "@/lib/services/investment-service";
@@ -400,6 +408,133 @@ describe("FxRateService and the cached FxRateResolver", () => {
 		expect(
 			(await investments.getAccountDetail("budget-usd", ira.id)).holdings[0],
 		).toMatchObject({ fxUnavailable: true, marketValue: null });
+	});
+
+	describe("writes that bring in a currency with no cached rate", () => {
+		const HUGE = {
+			symbol: "HUGE",
+			quantity: "1000000000000",
+			averageCostBasis: 100,
+			manualPrice: 100_000_000,
+			quoteCurrency: "EUR",
+		};
+		const SAP = {
+			symbol: "SAP",
+			quantity: "1",
+			averageCostBasis: 10_000,
+			manualPrice: 10_000,
+			quoteCurrency: "EUR",
+		};
+		const badRequest = expect.objectContaining({ status: 400 });
+
+		/** An IRA in the USD budget, and services that fetch rates as in production. */
+		function openIra(respond: Respond) {
+			const server = fxServer(respond);
+			const { fx, accounts } = services(server.fetch);
+			const resolvers = createInvestmentValuationResolvers(db, {
+				now: () => now,
+			});
+			const investments = new InvestmentService(db, { resolvers, fxRates: fx });
+			const ira = accounts.create(
+				"budget-usd",
+				{ name: "IRA", type: "inv_ira" },
+				"editor",
+			);
+			return { server, investments, ira };
+		}
+
+		it("rolls back createHolding when the converted value overflows", async () => {
+			const { investments, ira } = openIra(() =>
+				frankfurterBody("EUR", { USD: 1.1 }),
+			);
+
+			await expect(
+				addHolding(investments, "budget-usd", ira.id, HUGE),
+			).rejects.toThrow(badRequest);
+
+			expect(db.select().from(investmentHolding).all()).toEqual([]);
+			expect((await investments.getPortfolio("budget-usd")).totalValue).toBe(0);
+		});
+
+		it("rolls back updateHolding when the converted value overflows", async () => {
+			const { investments, ira } = openIra(() =>
+				frankfurterBody("EUR", { USD: 1.1 }),
+			);
+			const holding = await addHolding(investments, "budget-usd", ira.id, {
+				...SAP,
+				quoteCurrency: "USD",
+			});
+			const before = db.select().from(investmentHolding).all();
+
+			await expect(
+				investments.updateHolding(
+					"budget-usd",
+					ira.id,
+					holding.id,
+					{
+						quantity: HUGE.quantity,
+						manualPrice: HUGE.manualPrice,
+						quoteCurrency: "EUR",
+					},
+					"editor",
+				),
+			).rejects.toThrow(badRequest);
+
+			expect(db.select().from(investmentHolding).all()).toEqual(before);
+			expect((await investments.getPortfolio("budget-usd")).totalValue).toBe(
+				10_000,
+			);
+		});
+
+		it("rolls back updateAccountSettings when the converted total overflows", async () => {
+			let online = false;
+			const { investments, ira } = openIra(() =>
+				online
+					? frankfurterBody("EUR", { USD: 1.1 })
+					: new Response("down", { status: 503 }),
+			);
+			await addHolding(investments, "budget-usd", ira.id, SAP);
+			online = true;
+			now = new Date(NOW.getTime() + FX_RETRY_BACKOFF_MS);
+
+			await expect(
+				investments.updateAccountSettings(
+					"budget-usd",
+					ira.id,
+					{ cashSettlementBalance: Number.MAX_SAFE_INTEGER },
+					"editor",
+				),
+			).rejects.toThrow(badRequest);
+
+			expect(
+				await investments.getAccountDetail("budget-usd", ira.id),
+			).toMatchObject({
+				cashSettlementBalance: 0,
+				holdingsValuationTotal: 11_000,
+			});
+		});
+
+		it("returns the converted Holding after one request", async () => {
+			const { server, investments, ira } = openIra(() =>
+				frankfurterBody("EUR", { USD: 1.1 }),
+			);
+
+			expect(
+				await addHolding(investments, "budget-usd", ira.id, SAP),
+			).toMatchObject({ fxRate: "1.1", marketValue: 11_000 });
+			expect(server.fetch).toHaveBeenCalledTimes(1);
+		});
+
+		it("still saves the Holding when no provider supplies a rate", async () => {
+			const { investments, ira } = openIra(
+				() => new Response("down", { status: 503 }),
+			);
+
+			expect(
+				await addHolding(investments, "budget-usd", ira.id, SAP),
+			).toMatchObject({ fxUnavailable: true, marketValue: null });
+			expect(db.select().from(investmentHolding).all()).toHaveLength(1);
+		});
 	});
 
 	it("asks the budget's own Frankfurter server instead of the instance's", async () => {

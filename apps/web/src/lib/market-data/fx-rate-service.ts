@@ -110,12 +110,16 @@ export class FxRateService {
 
 	/**
 	 * Caches today's rate (in the budget's timezone) from every foreign
-	 * currency its Holdings are quoted in to the budget's currency. Provider
-	 * failures are not errors: valuation then uses the last cached rate, marked
-	 * stale, or reports the FX rate unavailable.
+	 * currency its Holdings are quoted in to the budget's currency, and from
+	 * `extraCurrencies`: those a write is about to bring in. Provider failures
+	 * are not errors: valuation then uses the last cached rate, marked stale, or
+	 * reports the FX rate unavailable.
 	 */
-	async refreshBudgetRates(budgetId: string): Promise<void> {
-		const rows = this.db
+	async refreshBudgetRates(
+		budgetId: string,
+		extraCurrencies: readonly string[] = [],
+	): Promise<void> {
+		const held = this.db
 			.selectDistinct({ currency: investmentHolding.quoteCurrency })
 			.from(investmentHolding)
 			.innerJoin(
@@ -124,14 +128,18 @@ export class FxRateService {
 			)
 			.where(eq(financialAccount.budgetId, budgetId))
 			.all();
-		if (rows.length === 0) return;
+		const currencies = [
+			...held.map(({ currency }) => currency),
+			...extraCurrencies,
+		];
+		if (currencies.length === 0) return;
 		const budgetRow = this.db
 			.select({ currency: budget.currency })
 			.from(budget)
 			.where(eq(budget.id, budgetId))
 			.get();
 		if (!budgetRow) return;
-		const requests = rows.map(({ currency }) => ({
+		const requests = currencies.map((currency) => ({
 			baseCurrency: currency,
 			quoteCurrency: budgetRow.currency,
 		}));

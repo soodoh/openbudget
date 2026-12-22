@@ -147,7 +147,9 @@ export interface InvestmentServiceDeps {
 /**
  * Investment Accounts and their Holdings. Every method that returns a
  * valuation first caches today's FX rates for the budget's foreign-currency
- * Holdings (`FxRateRefresher`), then values them from that cache.
+ * Holdings (`FxRateRefresher`), then values them from that cache. A write
+ * caches them before its transaction and values inside it, so a valuation that
+ * cannot be represented rolls the write back.
  */
 export class InvestmentService {
 	private readonly resolvers: InvestmentValuationResolvers;
@@ -315,16 +317,14 @@ export class InvestmentService {
 		return (await this.getAccountDetail(budgetId, accountId)).holdings;
 	}
 
-	/**
-	 * A Holding valued after its write: the write may bring in a currency with
-	 * no cached rate yet, so today's rates are cached first.
-	 */
-	private async freshHolding(
+	/** One Holding valued inside the transaction that wrote it. */
+	private valueHolding(
+		tx: DbExecutor,
 		budgetId: string,
 		accountId: string,
 		holdingId: string,
-	): Promise<HoldingDto> {
-		const detail = await this.getAccountDetail(budgetId, accountId);
+	): HoldingDto {
+		const detail = this.buildAccountDetail(tx, budgetId, accountId);
 		const holding = detail.holdings.find((h) => h.id === holdingId);
 		if (!holding) {
 			throw new InvestmentServiceError(404, "Holding not found");
@@ -356,8 +356,9 @@ export class InvestmentService {
 			parsed.quoteCurrency ?? budgetRow.currency
 		).toUpperCase();
 
+		await this.fxRates.refreshBudgetRates(budgetId, [quoteCurrency]);
 		const id = generateId();
-		this.db.transaction(
+		return this.db.transaction(
 			(tx) => {
 				const account = requireInvestmentAccount(tx, budgetId, accountId);
 				requireOpenInvestmentAccount(account);
@@ -377,13 +378,10 @@ export class InvestmentService {
 					})
 					.run();
 				touchAccount(tx, accountId);
-				// Value inside the transaction so a valuation that cannot be
-				// represented rolls the write back.
-				this.buildAccountDetail(tx, budgetId, accountId);
+				return this.valueHolding(tx, budgetId, accountId, id);
 			},
 			{ behavior: "immediate" },
 		);
-		return this.freshHolding(budgetId, accountId, id);
 	}
 
 	async updateHolding(
@@ -396,7 +394,11 @@ export class InvestmentService {
 		requireWriteRole(actorRole);
 		const parsed = ledgerInput(updateHoldingInputSchema, draft);
 
-		this.db.transaction(
+		await this.fxRates.refreshBudgetRates(
+			budgetId,
+			parsed.quoteCurrency === undefined ? [] : [parsed.quoteCurrency],
+		);
+		return this.db.transaction(
 			(tx) => {
 				const account = requireInvestmentAccount(tx, budgetId, accountId);
 				requireOpenInvestmentAccount(account);
@@ -453,13 +455,10 @@ export class InvestmentService {
 					.where(eq(investmentHolding.id, holdingId))
 					.run();
 				touchAccount(tx, accountId);
-				// Value inside the transaction so a valuation that cannot be
-				// represented rolls the write back.
-				this.buildAccountDetail(tx, budgetId, accountId);
+				return this.valueHolding(tx, budgetId, accountId, holdingId);
 			},
 			{ behavior: "immediate" },
 		);
-		return this.freshHolding(budgetId, accountId, holdingId);
 	}
 
 	deleteHolding(
@@ -507,7 +506,8 @@ export class InvestmentService {
 			draft,
 		);
 
-		this.db.transaction(
+		await this.fxRates.refreshBudgetRates(budgetId);
+		return this.db.transaction(
 			(tx) => {
 				const account = requireInvestmentAccount(tx, budgetId, accountId);
 				if (parsed.cashSettlementBalance !== undefined) {
@@ -526,11 +526,10 @@ export class InvestmentService {
 					.set(updateValues)
 					.where(eq(financialAccount.id, accountId))
 					.run();
-				this.buildAccountDetail(tx, budgetId, accountId);
+				return this.buildAccountDetail(tx, budgetId, accountId);
 			},
 			{ behavior: "immediate" },
 		);
-		return this.getAccountDetail(budgetId, accountId);
 	}
 
 	private buildAccountDetail(
