@@ -17,6 +17,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import type { BudgetMode, BudgetRole } from "@/lib/contracts/common";
 import type {
 	NetWorthPoint,
+	SpendingBreakdownReport,
 	SpendingTrendsReport,
 } from "@/lib/contracts/planning";
 import type { ReportDrillDown } from "@/lib/contracts/report-drill-down";
@@ -263,6 +264,7 @@ export function stubReports({
 			},
 		],
 	}),
+	positiveInflowCategories = [],
 	netWorth = MAY_NET_WORTH,
 }: {
 	mode?: BudgetMode;
@@ -273,6 +275,7 @@ export function stubReports({
 	trends?: (
 		params: URLSearchParams,
 	) => Pick<SpendingTrendsReport, "months" | "groups">;
+	positiveInflowCategories?: SpendingBreakdownReport["positiveInflowCategories"];
 	netWorth?: NetWorthPoint[];
 } = {}) {
 	const requests = vi.fn(async (url: string) => {
@@ -305,6 +308,7 @@ export function stubReports({
 				items: [
 					{ categoryId: "dining", categoryName: "Dining Out", amount: 12050 },
 				],
+				positiveInflowCategories,
 			});
 		if (path.endsWith("/income-expense"))
 			return Response.json({

@@ -190,6 +190,105 @@ describe("ReportService drill-down", () => {
 		]);
 	});
 
+	describe("Positive Inflow Categories", () => {
+		const JANUARY = monthsReportPeriod("2026-01", "2026-01");
+		const january = (categoryId: string, payeeId = "store-a") => ({
+			categoryId,
+			payeeId,
+			date: "2026-01-10",
+		});
+
+		/** Groceries spent $600; Dining spent $150 and was refunded $190. */
+		function addRefundExample() {
+			addEntry("groceries", -60_000, january("groceries"));
+			addEntry("dinner", -15_000, january("dining"));
+			addEntry("dinner-refund", 19_000, january("dining", "store-b"));
+		}
+
+		function spendingBreakdown(filters: ReportFiltersInput = {}) {
+			return new ReportService(db).getSpendingBreakdown(
+				"budget",
+				JANUARY,
+				reportFiltersInput.parse(filters),
+			);
+		}
+
+		const inflow = (id: string): ReportDrillDownTargetInput => ({
+			role: "net_inflow",
+			filters: { include: { categoryIds: [id] } },
+		});
+
+		it("worked example: Dining is a $40 inflow until the refund's Payee is excluded", () => {
+			addRefundExample();
+
+			expect(spendingBreakdown()).toMatchObject({
+				total: 60_000,
+				items: [{ categoryId: "groceries", amount: 60_000 }],
+				positiveInflowCategories: [
+					{
+						categoryId: "dining",
+						categoryName: "Dining",
+						groupName: "Food",
+						amount: 4_000,
+					},
+				],
+			});
+			const lines = drillDown(inflow("dining"), { period: JANUARY });
+			expect(lines).toMatchObject({ total: 4_000, count: 2 });
+			expect(ids(lines).sort()).toEqual(["dinner", "dinner-refund"]);
+
+			expect(
+				spendingBreakdown({ exclude: { payeeIds: ["store-b"] } }),
+			).toMatchObject({
+				total: 75_000,
+				items: [
+					{ categoryId: "groceries", amount: 60_000 },
+					{ categoryId: "dining", amount: 15_000 },
+				],
+				positiveInflowCategories: [],
+			});
+		});
+
+		it("lists them largest first, then by name, with split refunds and hidden lines left out", () => {
+			addEntry("rent-refund", 5_000, january("rent"));
+			addEntry("split", 7_000, { date: "2026-01-10" });
+			addSplit("split", "split-dining", 5_000, { categoryId: "dining" });
+			addSplit("split", "split-groceries", 2_000, { categoryId: "groceries" });
+			addEntry("more-groceries", 7_000, january("groceries"));
+			addEntry("hidden", 90_000, { ...january("rent"), isHidden: true });
+
+			const report = spendingBreakdown();
+
+			expect(report.total).toBe(0);
+			expect(report.items).toEqual([]);
+			expect(
+				report.positiveInflowCategories.map(({ categoryId, amount }) => [
+					categoryId,
+					amount,
+				]),
+			).toEqual([
+				["groceries", 9_000],
+				["dining", 5_000],
+				["rent", 5_000],
+			]);
+		});
+
+		it.each(["zero_based", "forecast"] as const)(
+			"never lists income Categories or uncategorized inflows in %s mode",
+			(mode) => {
+				db.update(schema.budget)
+					.set({ mode })
+					.where(eq(schema.budget.id, "budget"))
+					.run();
+				addEntry("paycheck", 300_000, january("salary"));
+				addEntry("gift", 2_000, { date: "2026-01-10" });
+				addEntry("fee", -500, { date: "2026-01-10" });
+
+				expect(spendingBreakdown().positiveInflowCategories).toEqual([]);
+			},
+		);
+	});
+
 	it.each(["zero_based", "forecast"] as const)(
 		"totals every connected figure as the reports do in %s mode",
 		(mode) => {

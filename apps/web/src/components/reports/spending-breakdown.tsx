@@ -1,3 +1,4 @@
+import { useId } from "react";
 import { ReportFigure } from "@/components/reports/report-figure";
 import {
 	formatReportPercent,
@@ -11,6 +12,7 @@ import {
 	ReportTable,
 	useReportAmount,
 } from "@/components/reports/report-layout";
+import type { PositiveInflowCategory } from "@/lib/contracts/planning";
 import { useSpendingBreakdown } from "@/lib/hooks/use-reports";
 
 export function SpendingBreakdown({
@@ -24,6 +26,12 @@ export function SpendingBreakdown({
 	const formatAmount = useReportAmount(currency);
 	if (error) return <ReportError error={error} />;
 	if (!data) return <ReportLoading />;
+	const inflows = (
+		<PositiveInflows
+			categories={data.positiveInflowCategories}
+			formatAmount={formatAmount}
+		/>
+	);
 	if (!data.items.length || data.total === 0)
 		return (
 			<ReportBody range={data}>
@@ -32,6 +40,7 @@ export function SpendingBreakdown({
 						? "No spending matches the filters in this date range."
 						: "No spending in this date range."}
 				</ReportEmpty>
+				{inflows}
 			</ReportBody>
 		);
 
@@ -116,6 +125,56 @@ export function SpendingBreakdown({
 					cells: [name, formatReportPercent(share), figure("table")],
 				}))}
 			/>
+			{inflows}
 		</ReportBody>
+	);
+}
+
+/** The Categories refunded more than they spent, apart from spending. */
+function PositiveInflows({
+	categories,
+	formatAmount,
+}: {
+	categories: PositiveInflowCategory[];
+	formatAmount: (amount: number) => string;
+}) {
+	const headingId = useId();
+	if (!categories.length) return null;
+	return (
+		<section aria-labelledby={headingId} className="space-y-2">
+			<h2 id={headingId} className="font-semibold">
+				Positive Inflow Categories
+			</h2>
+			<p className="text-sm text-muted-foreground">
+				These Categories were refunded more than they spent. They are left out
+				of Total Spending, the bars and the shares, so Total Spending can differ
+				from Income vs. Expense, which nets refunds across Categories.
+			</p>
+			<ReportTable
+				title="Positive Inflow Categories"
+				columns={["Category", "Category Group", "Net inflow"]}
+				rows={categories.map(
+					({ categoryId, categoryName, groupName, amount }) => ({
+						key: categoryId,
+						cells: [
+							categoryName,
+							groupName,
+							<ReportFigure
+								key={categoryId}
+								id={`spending-inflow-${categoryId}`}
+								title={categoryName}
+								target={{
+									role: "net_inflow",
+									filters: { include: { categoryIds: [categoryId] } },
+								}}
+								amount={amount}
+							>
+								{formatAmount(amount)}
+							</ReportFigure>,
+						],
+					}),
+				)}
+			/>
+		</section>
 	);
 }

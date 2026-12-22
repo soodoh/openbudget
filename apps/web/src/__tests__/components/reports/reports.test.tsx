@@ -227,6 +227,7 @@ it("masks spending amounts while preserving the 60:40 chart split", async () => 
 					{ categoryId: "food", categoryName: "Food", amount: 6000 },
 					{ categoryId: "fuel", categoryName: "Fuel", amount: 4000 },
 				],
+				positiveInflowCategories: [],
 			});
 		throw new Error(`Unexpected request ${url}`);
 	});
@@ -284,7 +285,12 @@ it("masks monthly report totals and details without hiding dates or savings rate
 	stubAmountsWorkspaceFetch(async (url) => {
 		const [path] = url.split("?");
 		if (path.endsWith("/spending-breakdown"))
-			return Response.json({ ...range, total: 0, items: [] });
+			return Response.json({
+				...range,
+				total: 0,
+				items: [],
+				positiveInflowCategories: [],
+			});
 		if (path.endsWith("/income-expense"))
 			return Response.json({
 				...range,
@@ -352,7 +358,12 @@ it("shows empty states for no spending and all-zero monthly income and expenses"
 		vi.fn(async (url: string) => {
 			const [path] = url.split("?");
 			if (path.endsWith("/spending-breakdown"))
-				return Response.json({ ...range, total: 0, items: [] });
+				return Response.json({
+					...range,
+					total: 0,
+					items: [],
+					positiveInflowCategories: [],
+				});
 			if (path.endsWith("/income-expense"))
 				return Response.json({
 					...range,
@@ -381,7 +392,12 @@ it("renders refund-only negative monthly expenses without triggering empty state
 		vi.fn(async (url: string) => {
 			const [path] = url.split("?");
 			if (path.endsWith("/spending-breakdown"))
-				return Response.json({ ...range, total: 0, items: [] });
+				return Response.json({
+					...range,
+					total: 0,
+					items: [],
+					positiveInflowCategories: [],
+				});
 			if (path.endsWith("/income-expense"))
 				return Response.json({
 					...range,
