@@ -11,21 +11,21 @@ import { expect, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { AmountsWorkspace } from "@/__tests__/components/amounts-workspace";
+import { drillDownStub } from "@/__tests__/components/reports/drill-down-stub";
+import { incomeExpenseStub } from "@/__tests__/components/reports/income-expense-stub";
+import { netWorthStub } from "@/__tests__/components/reports/net-worth-stub";
+import {
+	MAY,
+	type ReportHandler,
+} from "@/__tests__/components/reports/report-stub";
+import { spendingBreakdownStub } from "@/__tests__/components/reports/spending-breakdown-stub";
+import { spendingTrendsStub } from "@/__tests__/components/reports/spending-trends-stub";
 import { AppShell } from "@/components/app-shell";
 import { Reports } from "@/components/reports/reports";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import type { BudgetMode, BudgetRole } from "@/lib/contracts/common";
-import type {
-	IncomeExpenseReport,
-	NetWorthPoint,
-	SpendingBreakdownReport,
-	SpendingTrendsReport,
-} from "@/lib/contracts/planning";
-import type { ReportDrillDown } from "@/lib/contracts/report-drill-down";
 import { ThemeProvider } from "@/lib/theme";
 import { Route as ReportsRoute } from "@/routes/_authenticated/budgets/$budgetId/reports";
-
-export const MAY = { startDate: "2026-05-01", endDate: "2026-05-31" };
 
 const ACCOUNTS = [
 	{ id: "checking", name: "Checking", type: "checking", onBudget: true },
@@ -173,148 +173,49 @@ export async function renderReportsInShell(width: number) {
 		.toBeVisible();
 }
 
-const drillDownRow = {
-	splitId: null,
-	accountId: "checking",
-	accountName: "Checking",
-	payeeName: "Store A",
-	isTransfer: false,
-	categoryName: "Dining Out",
-	memo: null,
-	reviewStatus: "reviewed" as const,
-	tags: [],
-};
-/** Three lines behind Dining Out's $120.50; the last is one line of a split. */
-export const DRILL_DOWN: ReportDrillDown = {
-	...MAY,
-	total: 12050,
-	count: 3,
-	matchCount: 3,
-	rows: [
-		{
-			...drillDownRow,
-			id: "bought",
-			transactionId: "bought",
-			date: "2026-05-12",
-			amount: -13050,
-			memo: "Anniversary",
-			reviewStatus: "needs_review",
-			tags: [{ id: "trip", name: "Trip", color: "blue", isArchived: false }],
-		},
-		{
-			...drillDownRow,
-			id: "refund",
-			transactionId: "refund",
-			date: "2026-05-11",
-			amount: 3000,
-		},
-		{
-			...drillDownRow,
-			id: "split-line",
-			transactionId: "split-parent",
-			splitId: "split-line",
-			date: "2026-05-05",
-			accountId: "visa",
-			accountName: "Visa",
-			payeeName: null,
-			amount: -2000,
-		},
-	],
-	nextCursor: null,
-};
-
-/** Income from Acme and spending on Dining Out, each in May 2026 alone. */
-export function mayIncomeExpense(
-	income: number,
-	expenses: number,
-): IncomeExpenseReport {
-	const row = (amount: number) => ({ amounts: [amount], total: amount });
-	const net = income - expenses;
-	return {
-		...MAY,
-		rows: [{ month: "2026-05", income, expenses, net }],
-		total: { income, expenses, net },
-		incomeRows: income
-			? [{ source: "payee", id: "acme", name: "Acme", ...row(income) }]
-			: [],
-		expenseGroups: expenses
-			? [
-					{
-						groupId: "food",
-						groupName: "Food",
-						...row(expenses),
-						categories: [
-							{
-								categoryId: "dining",
-								categoryName: "Dining Out",
-								...row(expenses),
-							},
-						],
-					},
-				]
-			: [],
-		uncategorizedExpenses: null,
-	};
-}
-
-const MAY_NET_WORTH: NetWorthPoint[] = [
-	{
-		month: "2026-05",
-		isToday: false,
-		assets: 75000,
-		liabilities: 20000,
-		netWorth: 55000,
-		families: [
-			{ family: "cash", assets: 75000, liabilities: 0 },
-			{ family: "credit_cards", assets: 0, liabilities: 20000 },
-		],
-	},
-];
-
 export const requestUrl = (report: string, query: string) =>
 	`/api/budgets/report-budget/reports/${report}?${query}`;
 
+/** One line per report; its types, default response and handler are its file's. */
+const REPORT_STUBS = {
+	"drill-down": drillDownStub,
+	"income-expense": incomeExpenseStub,
+	"net-worth": netWorthStub,
+	"spending-breakdown": spendingBreakdownStub,
+	"spending-trends": spendingTrendsStub,
+};
+type ReportName = keyof typeof REPORT_STUBS;
+type ReportOverrides = {
+	[Name in ReportName]?: Parameters<(typeof REPORT_STUBS)[Name]>[0];
+};
+
 /**
- * Answers every report, for May 2026 or the custom dates asked for, the lists
- * the filters offer, and the drill-down with `drillDown`. The Budget is Ana's
- * alone, and Zero-Based, unless told otherwise.
+ * Answers every report, for May 2026 or the custom dates asked for, and the
+ * lists the filters offer. An override keyed by a report's name replaces what
+ * its stub answers. The Budget is Ana's alone, and Zero-Based, unless told
+ * otherwise.
  */
 export function stubReports({
 	role = "editor",
 	members = [ANA],
 	showAttributionOnSolo = false,
 	mode = "zero_based",
-	drillDown = () => DRILL_DOWN,
-	incomeExpense = mayIncomeExpense(25000, 12050),
-	trends = () => ({
-		months: ["2026-05"],
-		groups: [
-			{
-				id: "food",
-				name: "Food",
-				colorIndex: 0,
-				amounts: [12050],
-				categories: [
-					{ id: "dining", name: "Dining Out", colorIndex: 0, amounts: [12050] },
-				],
-			},
-		],
-	}),
-	positiveInflowCategories = [],
-	netWorth = MAY_NET_WORTH,
+	...overrides
 }: {
 	mode?: BudgetMode;
 	role?: BudgetRole;
 	members?: { userId: string; name: string }[];
 	showAttributionOnSolo?: boolean;
-	drillDown?: (params: URLSearchParams) => ReportDrillDown;
-	incomeExpense?: IncomeExpenseReport;
-	trends?: (
-		params: URLSearchParams,
-	) => Pick<SpendingTrendsReport, "months" | "groups">;
-	positiveInflowCategories?: SpendingBreakdownReport["positiveInflowCategories"];
-	netWorth?: NetWorthPoint[];
-} = {}) {
+} & ReportOverrides = {}) {
+	const handlers = new Map(
+		Object.entries(REPORT_STUBS).map(([name, stub]) => [
+			`/api/budgets/report-budget/reports/${name}`,
+			// TypeScript cannot pair each stub with its own override here.
+			(stub as (override: unknown) => ReportHandler)(
+				overrides[name as ReportName],
+			),
+		]),
+	);
 	const requests = vi.fn(async (url: string) => {
 		const [path, query] = url.split("?");
 		const params = new URLSearchParams(query);
@@ -322,6 +223,8 @@ export function stubReports({
 			startDate: params.get("startDate") ?? MAY.startDate,
 			endDate: params.get("endDate") ?? MAY.endDate,
 		};
+		const report = handlers.get(path);
+		if (report) return Response.json(report(params, range));
 		if (path === "/api/budgets")
 			return Response.json([
 				{
@@ -335,22 +238,6 @@ export function stubReports({
 					showAttributionOnSolo,
 				},
 			]);
-		if (path.endsWith("/drill-down")) return Response.json(drillDown(params));
-		if (path.endsWith("/spending-trends"))
-			return Response.json({ ...range, ...trends(params) });
-		if (path.endsWith("/spending-breakdown"))
-			return Response.json({
-				...range,
-				total: 12050,
-				items: [
-					{ categoryId: "dining", categoryName: "Dining Out", amount: 12050 },
-				],
-				positiveInflowCategories,
-			});
-		if (path.endsWith("/income-expense"))
-			return Response.json({ ...incomeExpense, ...range });
-		if (path.endsWith("/net-worth"))
-			return Response.json({ ...range, points: netWorth });
 		if (path.endsWith("/accounts")) return Response.json(ACCOUNTS);
 		if (path.endsWith("/grid")) return Response.json({ groups: GROUPS });
 		if (path.endsWith("/payees")) return Response.json(PAYEES);
