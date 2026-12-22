@@ -107,7 +107,9 @@ it("shows the server's refusal, until another report is chosen", async () => {
 
 it("locks the export under Hide Amounts, explaining why to the keyboard", async () => {
 	const { urls } = await renderWithExports();
-	await expect.element(exportButton()).not.toHaveAttribute("aria-disabled");
+	await expect
+		.element(exportButton())
+		.toHaveAttribute("aria-disabled", "false");
 
 	await page.getByRole("button", { name: "Hide Amounts" }).click();
 
