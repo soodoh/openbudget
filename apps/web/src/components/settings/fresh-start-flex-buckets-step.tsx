@@ -1,16 +1,6 @@
+import { FlexBucketSelect } from "@/components/flex-bucket-select";
 import { FreshStartReviewStep } from "@/components/settings/fresh-start-review-step";
-import {
-	Select,
-	SelectContent,
-	SelectItem,
-	SelectTrigger,
-	SelectValue,
-} from "@/components/ui/select";
-import {
-	FLEX_BUCKET_LABELS,
-	FLEX_BUCKETS,
-	type FlexBucket,
-} from "@/lib/contracts/common";
+import type { FlexBucket } from "@/lib/contracts/common";
 import type { FlexBucketSuggestion } from "@/lib/contracts/forecast";
 
 /** Each suggested Category's bucket: the member's choice, else the suggestion. */
@@ -53,27 +43,11 @@ export function FreshStartFlexBucketsStep({
 				label: name,
 				detail: groupName,
 				editor: (
-					<Select
-						items={FLEX_BUCKET_LABELS}
+					<FlexBucketSelect
+						label={`Flex Bucket for ${name}`}
 						value={buckets[categoryId]}
-						onValueChange={(value) => {
-							if (value) onChoose(categoryId, value);
-						}}
-					>
-						<SelectTrigger
-							aria-label={`Flex Bucket for ${name}`}
-							className="w-36 shrink-0"
-						>
-							<SelectValue />
-						</SelectTrigger>
-						<SelectContent>
-							{FLEX_BUCKETS.map((bucket) => (
-								<SelectItem key={bucket} value={bucket}>
-									{FLEX_BUCKET_LABELS[bucket]}
-								</SelectItem>
-							))}
-						</SelectContent>
-					</Select>
+						onChange={(bucket) => onChoose(categoryId, bucket)}
+					/>
 				),
 			}))}
 		/>

@@ -18,6 +18,10 @@ import {
 
 /** The Category Group kinds that plan: credit card payment groups never do. */
 export type PlanningGroupKind = Exclude<CategoryGroupKind, "cc_payment">;
+export const PLANNING_GROUP_KINDS = [
+	"income",
+	"expense",
+] as const satisfies readonly PlanningGroupKind[];
 
 /** A target that can hold a Forecast Mode **Planned** amount. */
 export type ForecastPlanTarget =

@@ -194,9 +194,10 @@ stages exactly what the preview showed:
 `sources/monarch-csv.ts` reads one or more Monarch Transactions CSV files
 (`bundle.transactionsFiles`), an optional Budget CSV (`bundle.budgetFile`), an
 optional Balance History CSV (`bundle.balanceHistoryFile`) and the Preview
-overrides (`bundle.overrides`) into a **Forecast Mode** IR without touching
-`commitNormalizedImport`. An account's `ref` comes from its name, not its
-position, so overrides keyed by it survive a change of files. Overlapping
+overrides (`bundle.overrides`) into an IR without touching
+`commitNormalizedImport`. The IR is in **Forecast Mode** unless an override
+changes it. Account, Category Group and Category refs come from names, not
+positions, so overrides keyed by them survive a change of files. Overlapping
 split exports deduplicate via Monarch's `Id` (`monarch:<id>`) with a
 deterministic SHA-256 content-hash fallback incorporating per-file occurrence
 index so genuine same-day duplicate purchases survive. Non-zero `Transfer` and
@@ -211,7 +212,8 @@ export has been checked against this layout yet (see the human verification
 checklist in #61).
 
 - The file defines the Category Groups and their order. A group is `income` when
-  its name reads as income (`isRecognizedIncomeName`), otherwise `expense`.
+  its name reads as income (`isRecognizedIncomeName`), otherwise `expense`. The
+  user can change that in Preview.
 - The `Transfers` group is skipped with a warning. Transactions in its
   Categories import as uncategorized.
 - Transactions attach to Categories by name, ignoring case and extra spaces. A
@@ -250,6 +252,31 @@ start mid-history:
   that is earlier. A zero amount adds no entry.
 - `sourceBalance` is the anchored balance, so the Preview's balance check covers
   it. It is `null` for an account that isn't anchored.
+
+### Monarch Preview overrides
+
+`monarchImportOverridesSchema` is strict, so a new override must be added there.
+The wizard sends the same overrides on every preview and on the commit, and the
+adapter applies them all, so the commit stages exactly what the preview showed.
+Refs the bundle doesn't have are ignored.
+
+- `accountTypes[ref]` sets an account's type, and `onBudget` follows from it.
+  Without one, `sources/monarch-account-type.ts` makes an account whose name
+  reads as a loan `other_liability`, one that reads as an investment the matching
+  Investment Account type, and any other `checking`. Investment Accounts import
+  as `balance_only`, because Monarch exports no Holdings. Types apply before
+  transfer pairing, which depends on `onBudget`.
+- `groupKinds[ref]` makes a Category Group income or expense.
+- `flexBuckets[ref]` sets an expense Category's Flex Bucket. As in the app,
+  Non-Monthly turns Rollover on from the current month.
+- `targetMode: "zero_based"` runs `convertMonarchToZeroBased`
+  (`sources/monarch-target-mode.ts`) last, so it sees the other overrides. It
+  drops Planned entries and income groups with a warning each (their
+  transactions go to Ready to Assign), resets Forecast-only settings, and adds a
+  Credit Card Payment Category for each `credit_card` account. A transfer
+  between a Budget Account and an off-budget account whose Budget Account side
+  has no Category is unpaired with a warning. Opening entries, snapshots, Payees,
+  Tags and `isHidden` are kept.
 
 ## OpenBudget JSON backups
 

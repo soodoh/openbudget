@@ -1,15 +1,19 @@
 import { z } from "zod";
 import {
 	ACCOUNT_TYPE_LABELS,
+	ACCOUNT_TYPES,
 	type AccountType,
+	BUDGET_MODES,
 	type BudgetMode,
 	type CategoryGroupKind,
 	type Day,
+	FLEX_BUCKETS,
 	type FlexBucket,
 	type ForecastLayout,
 	type Minor,
 	type TagColor,
 } from "./common";
+import { PLANNING_GROUP_KINDS } from "./forecast";
 
 /**
  * Every **Migration Import** source the wizard shows. A source is `available`
@@ -61,16 +65,24 @@ export type MigrationNamedFile = z.infer<typeof migrationNamedFileSchema>;
 /**
  * Preview overrides for a Monarch Money **Migration Import**. Preview and
  * Commit both stage with the same overrides, so the commit writes exactly what
- * the preview showed.
+ * the preview showed. Records are keyed by the preview row's `ref`; refs the
+ * bundle doesn't have are ignored.
  */
 export const monarchImportOverridesSchema = z.strictObject({
 	/**
-	 * The balance each account should end at, by `MigrationPreviewAccount.ref`,
-	 * or null to import it without a Starting Balance. An account left out is
-	 * anchored to its latest **Account Balance Snapshot**, if it has one. Refs of
-	 * unknown accounts are ignored.
+	 * The balance each account should end at, or null to import it without a
+	 * Starting Balance. An account left out is anchored to its latest **Account
+	 * Balance Snapshot**, if it has one.
 	 */
 	currentBalances: z.record(z.string(), z.int().nullable()).optional(),
+	/** Each account's type, which also decides whether it is on-budget. */
+	accountTypes: z.record(z.string(), z.enum(ACCOUNT_TYPES)).optional(),
+	/** Whether each **Category Group** is income or expense. */
+	groupKinds: z.record(z.string(), z.enum(PLANNING_GROUP_KINDS)).optional(),
+	/** Each expense **Category**'s **Flex Bucket**; Forecast Mode only. */
+	flexBuckets: z.record(z.string(), z.enum(FLEX_BUCKETS)).optional(),
+	/** The new Budget's **Budget Mode**; defaults to Forecast Mode. */
+	targetMode: z.enum(BUDGET_MODES).optional(),
 });
 export type MonarchImportOverrides = z.infer<
 	typeof monarchImportOverridesSchema
@@ -265,11 +277,13 @@ export interface MigrationPreviewAccount {
 }
 
 export interface MigrationPreviewCategory {
+	ref: string;
 	name: string;
 	flexBucket: FlexBucket;
 }
 
 export interface MigrationPreviewCategoryGroup {
+	ref: string;
 	name: string;
 	kind: CategoryGroupKind;
 	categories: MigrationPreviewCategory[];

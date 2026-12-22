@@ -1,12 +1,14 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
-import { page, userEvent } from "vitest/browser";
+import { type Locator, page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { MigrationImportWizard } from "@/components/migration/migration-import-wizard";
+import { ACCOUNT_TYPE_LABELS } from "@/lib/contracts/common";
 import type {
 	MigrationCommitResult,
 	MigrationPreview,
 	MigrationPreviewCounts,
+	MonarchImportOverrides,
 	YnabImportOptions,
 	YnabPlanSummary,
 } from "@/lib/contracts/migration";
@@ -193,16 +195,20 @@ const monarchPreview: MigrationPreview = {
 	],
 	categoryGroups: [
 		{
+			ref: "group:income",
 			name: "Income",
 			kind: "income",
-			categories: [{ name: "Paychecks", flexBucket: "flex" }],
+			categories: [
+				{ ref: "category:paychecks", name: "Paychecks", flexBucket: "flex" },
+			],
 		},
 		{
+			ref: "group:expenses",
 			name: "Expenses",
 			kind: "expense",
 			categories: [
-				{ name: "Coffee", flexBucket: "flex" },
-				{ name: "Transit", flexBucket: "flex" },
+				{ ref: "category:coffee", name: "Coffee", flexBucket: "flex" },
+				{ ref: "category:transit", name: "Transit", flexBucket: "flex" },
 			],
 		},
 	],
@@ -772,14 +778,28 @@ function stubMonarchBudgetPreview(
 				},
 				categoryGroups: [
 					{
+						ref: "group:income",
 						name: "Income",
 						kind: "income",
-						categories: [{ name: "Paycheck", flexBucket: "flex" }],
+						categories: [
+							{
+								ref: "category:paycheck",
+								name: "Paycheck",
+								flexBucket: "flex",
+							},
+						],
 					},
 					{
+						ref: "group:food & dining",
 						name: "Food & Dining",
 						kind: "expense",
-						categories: [{ name: "Groceries", flexBucket: "non_monthly" }],
+						categories: [
+							{
+								ref: "category:groceries",
+								name: "Groceries",
+								flexBucket: "non_monthly",
+							},
+						],
 					},
 				],
 			} satisfies MigrationPreview);
@@ -790,6 +810,21 @@ function stubMonarchBudgetPreview(
 
 const TX_FILE = { fileName: "tx.csv", contents: "Date,Account,Amount\n" };
 const BUDGET_FILE = { fileName: "budget.csv", contents: BUDGET_CSV };
+
+const accountType = (account: string) =>
+	page.getByRole("combobox", { name: `Account type for ${account}` });
+const groupKind = (group: string) =>
+	page.getByRole("combobox", { name: `Income or Expense for ${group}` });
+const flexBucket = (category: string, group: string) =>
+	page.getByRole("combobox", {
+		name: `Flex Bucket for ${category} in ${group}`,
+	});
+
+async function choose(select: Locator, option: string) {
+	await select.click();
+	await page.getByRole("option", { name: option, exact: true }).click();
+	await expect.element(select).toMatchTextContent(option);
+}
 
 async function uploadMonarchTransactions() {
 	await page.getByRole("radio", { name: "Monarch Money" }).click();
@@ -830,15 +865,16 @@ it("previews and commits a Monarch bundle with the optional Budget CSV", async (
 	await expect
 		.element(counts.getByRole("row", { name: "Planned entries 4" }))
 		.toBeVisible();
-	const hierarchy = page.getByRole("list", {
-		name: "Category Groups & Categories",
-	});
+	await expect.element(groupKind("Income")).toMatchTextContent("Income");
 	await expect
-		.element(hierarchy.getByRole("listitem").nth(0))
-		.toHaveTextContent("IncomeIncomePaycheck");
+		.element(groupKind("Food & Dining"))
+		.toMatchTextContent("Expense");
 	await expect
-		.element(hierarchy.getByRole("listitem").nth(1))
-		.toHaveTextContent("Food & DiningExpenseGroceries · Non-Monthly");
+		.element(flexBucket("Groceries", "Food & Dining"))
+		.toMatchTextContent("Non-Monthly");
+	await expect
+		.element(flexBucket("Paycheck", "Income"))
+		.not.toBeInTheDocument();
 
 	await page.getByRole("button", { name: "Import Budget" }).click();
 	await vi.waitFor(() =>
@@ -946,6 +982,176 @@ it("blocks the Monarch commit when re-staging with a Budget CSV fails", async ()
 	await expect
 		.element(page.getByRole("button", { name: "Remove Budget CSV budget.csv" }))
 		.toBeVisible();
+});
+
+/** Stages the classification overrides as the server does. */
+function classifiedPreview(
+	overrides: MonarchImportOverrides = {},
+): MigrationPreview {
+	const zeroBased = overrides.targetMode === "zero_based";
+	const accounts = monarchPreview.accounts.map((account) => {
+		const type = overrides.accountTypes?.[account.ref] ?? account.type;
+		return { ...account, type };
+	});
+	const groups = monarchPreview.categoryGroups.map((group) => ({
+		...group,
+		kind: overrides.groupKinds?.[group.ref] ?? group.kind,
+		categories: group.categories.map((cat) => ({
+			...cat,
+			flexBucket: zeroBased
+				? ("flex" as const)
+				: (overrides.flexBuckets?.[cat.ref] ?? cat.flexBucket),
+		})),
+	}));
+	const tracking = accounts.filter(({ type }) => type === "other_asset").length;
+	return {
+		...monarchPreview,
+		warnings: zeroBased
+			? [{ code: "zero_based", message: "Planned amounts are omitted." }]
+			: [],
+		budget: {
+			...(monarchPreview.budget as NonNullable<MigrationPreview["budget"]>),
+			mode: zeroBased ? "zero_based" : "forecast",
+		},
+		counts: {
+			...(monarchPreview.counts as MigrationPreviewCounts),
+			budgetAccounts: accounts.length - tracking,
+			trackingAccounts: tracking,
+		},
+		accounts,
+		categoryGroups: zeroBased
+			? [
+					...groups.filter(({ kind }) => kind !== "income"),
+					{
+						ref: "cc-payments",
+						name: "Credit Card Payments",
+						kind: "cc_payment",
+						categories: [
+							{ ref: "cc-payment:2", name: "Sapphire", flexBucket: "flex" },
+						],
+					},
+				]
+			: groups,
+	};
+}
+
+function stubClassifiedPreview() {
+	return stubMonarchBudgetPreview((body) =>
+		Response.json(
+			classifiedPreview(
+				(body as { bundle: { overrides?: MonarchImportOverrides } }).bundle
+					.overrides,
+			),
+		),
+	);
+}
+
+it("re-stages Monarch account types, group kinds and Flex Buckets, and commits the same overrides", async () => {
+	const { previewBodies, commitBodies } = stubClassifiedPreview();
+	const { onCommitted } = await renderWizard();
+	await uploadMonarchTransactions();
+	await page.getByRole("button", { name: "Preview Import" }).click();
+
+	await expect.element(accountType("Sapphire")).toMatchTextContent("Checking");
+	await accountType("Sapphire").click();
+	for (const label of Object.values(ACCOUNT_TYPE_LABELS))
+		await expect
+			.element(page.getByRole("option", { name: label, exact: true }))
+			.toBeInTheDocument();
+	await page.getByRole("option", { name: "Other Asset" }).click();
+	const counts = page.getByRole("table", { name: "Import counts" });
+	await expect
+		.element(counts.getByRole("row", { name: "Tracking Accounts 1" }))
+		.toBeVisible();
+
+	await choose(flexBucket("Coffee", "Expenses"), "Fixed");
+	await choose(flexBucket("Transit", "Expenses"), "Non-Monthly");
+	await choose(groupKind("Income"), "Expense");
+	await choose(flexBucket("Paychecks", "Income"), "Fixed");
+	// An income group's Categories have no Flex Bucket.
+	await choose(groupKind("Expenses"), "Income");
+	await expect
+		.element(flexBucket("Coffee", "Expenses"))
+		.not.toBeInTheDocument();
+
+	await page.getByRole("button", { name: "Import Budget" }).click();
+	await vi.waitFor(() => expect(onCommitted).toHaveBeenCalled());
+	const bundle = {
+		transactionsFiles: [TX_FILE],
+		overrides: {
+			accountTypes: { "account-2": "other_asset" },
+			flexBuckets: {
+				"category:coffee": "fixed",
+				"category:transit": "non_monthly",
+				"category:paychecks": "fixed",
+			},
+			groupKinds: { "group:income": "expense", "group:expenses": "income" },
+		},
+	};
+	expect(previewBodies).toHaveLength(7);
+	expect(previewBodies[1]).toEqual({
+		source: "monarch",
+		bundle: {
+			transactionsFiles: [TX_FILE],
+			overrides: { accountTypes: { "account-2": "other_asset" } },
+		},
+	});
+	expect(previewBodies.at(-1)).toEqual({ source: "monarch", bundle });
+	expect(commitBodies).toEqual([
+		{ source: "monarch", bundle, name: "Monarch Money" },
+	]);
+});
+
+it("switches a Monarch import to Zero-Based Mode and back, keeping the other choices", async () => {
+	const { previewBodies, commitBodies } = stubClassifiedPreview();
+	const { onCommitted } = await renderWizard();
+	await uploadMonarchTransactions();
+	await page.getByRole("button", { name: "Preview Import" }).click();
+
+	const forecast = page.getByRole("radio", { name: /^Forecast Mode/ });
+	const zeroBased = page.getByRole("radio", { name: /^Zero-Based Mode/ });
+	await expect.element(forecast).toBeChecked();
+	await choose(flexBucket("Coffee", "Expenses"), "Fixed");
+
+	await zeroBased.click();
+	await expect.element(zeroBased).toBeChecked();
+	await expect
+		.element(page.getByText("Planned amounts are omitted."))
+		.toBeVisible();
+	const hierarchy = page.getByRole("list", {
+		name: "Category Groups & Categories",
+	});
+	await expect
+		.element(hierarchy)
+		.toHaveTextContent(
+			"ExpensesExpenseCoffeeTransitCredit Card PaymentsCredit Card PaymentsSapphire",
+		);
+	await expect.element(groupKind("Expenses")).not.toBeInTheDocument();
+
+	await forecast.click();
+	await expect
+		.element(flexBucket("Coffee", "Expenses"))
+		.toMatchTextContent("Fixed");
+	const flexBuckets = { "category:coffee": "fixed" };
+	expect(previewBodies.at(-1)).toEqual({
+		source: "monarch",
+		bundle: { transactionsFiles: [TX_FILE], overrides: { flexBuckets } },
+	});
+
+	await zeroBased.click();
+	await expect
+		.element(page.getByText("Planned amounts are omitted."))
+		.toBeVisible();
+	await page.getByRole("button", { name: "Import Budget" }).click();
+	await vi.waitFor(() => expect(onCommitted).toHaveBeenCalled());
+	const bundle = {
+		transactionsFiles: [TX_FILE],
+		overrides: { flexBuckets, targetMode: "zero_based" },
+	};
+	expect(previewBodies.at(-1)).toEqual({ source: "monarch", bundle });
+	expect(commitBodies).toEqual([
+		{ source: "monarch", bundle, name: "Monarch Money" },
+	]);
 });
 
 const BALANCES_FILE = {
@@ -1197,17 +1403,21 @@ it("renders OpenBudget backup previews with duplicate Category Group, Category, 
 		...preview,
 		categoryGroups: [
 			{
+				ref: "group:bills",
 				name: "Bills",
 				kind: "expense",
 				categories: [
-					{ name: "Utilities", flexBucket: "flex" },
-					{ name: "Utilities", flexBucket: "flex" },
+					{ ref: "category:utilities", name: "Utilities", flexBucket: "flex" },
+					{ ref: "category:utilities", name: "Utilities", flexBucket: "flex" },
 				],
 			},
 			{
+				ref: "group:bills",
 				name: "Bills",
 				kind: "expense",
-				categories: [{ name: "Rent", flexBucket: "flex" }],
+				categories: [
+					{ ref: "category:rent", name: "Rent", flexBucket: "flex" },
+				],
 			},
 		],
 		tags: [

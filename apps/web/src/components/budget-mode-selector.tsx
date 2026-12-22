@@ -18,6 +18,7 @@ export interface BudgetModeSelectorProps {
 	name: string;
 	legend?: string;
 	currentMode?: BudgetMode;
+	disabled?: boolean;
 }
 
 export function BudgetModeSelector({
@@ -26,9 +27,10 @@ export function BudgetModeSelector({
 	name,
 	legend = "Budget Mode",
 	currentMode,
+	disabled,
 }: BudgetModeSelectorProps) {
 	return (
-		<fieldset className="space-y-2">
+		<fieldset className="space-y-2" disabled={disabled}>
 			<legend className="text-sm font-medium leading-none">{legend}</legend>
 			<div className="grid gap-2">
 				{BUDGET_MODES.map((mode) => {
