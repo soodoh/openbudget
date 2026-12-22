@@ -24,7 +24,13 @@ const WIDGET_DESCRIPTIONS = {
 		"Net Worth across Budget and Tracking Accounts over the last six months.",
 	accounts_summary:
 		"Open account balances rolled up across Cash, Credit Cards, and Tracking families.",
-} satisfies Record<keyof DashboardWidgetPayloads, string>;
+	investments_summary:
+		"Portfolio value, unrealized gain/loss, and asset allocation of open Investment Accounts.",
+	// Goals Progress is Forecast Mode only.
+} satisfies Record<
+	Exclude<keyof DashboardWidgetPayloads, "goals_progress">,
+	string
+>;
 
 const MONTHS = [
 	"2025-10",
@@ -44,14 +50,15 @@ function dashboard(payloads: DashboardWidgetPayloads): DashboardResponse {
 		month: "2026-03",
 		today: "2026-03-15",
 		preferences,
+		// As the server does, list only the widgets the Budget has data for.
 		widgets: preferences.widgetOrder.flatMap((id) =>
-			id in WIDGET_DESCRIPTIONS
+			id in payloads
 				? [
 						{
 							id,
 							label: DASHBOARD_WIDGET_LABELS[id],
 							description:
-								WIDGET_DESCRIPTIONS[id as keyof DashboardWidgetPayloads],
+								WIDGET_DESCRIPTIONS[id as keyof typeof WIDGET_DESCRIPTIONS],
 							visible: true,
 						},
 					]
@@ -86,6 +93,7 @@ function occurrence(
 		transferAccountName: null,
 		categoryName: null,
 		cannotPost: false,
+		needsCategory: false,
 		status: "upcoming",
 		override: null,
 		awaitingConfirmation: false,
@@ -247,19 +255,20 @@ export const POPULATED_DASHBOARD = dashboard({
 		})),
 	},
 	net_worth: {
-		netWorth: 2_482_310,
+		netWorth: 3_981_330,
 		change: {
 			amount: 382_310,
-			ratio: 382_310 / 2_100_000,
+			ratio: 382_310 / 3_599_020,
 			sinceMonth: "2025-10",
 		},
 		families: [
 			{ family: "cash", label: "Cash", netWorth: 1_264_310 },
 			{ family: "credit_cards", label: "Credit Cards", netWorth: -182_000 },
+			{ family: "investments", label: "Investments", netWorth: 1_499_020 },
 			{ family: "tracking", label: "Tracking", netWorth: 1_400_000 },
 		],
 		points: [
-			2_100_000, 2_090_000, 2_180_000, 2_160_000, 2_320_000, 2_482_310,
+			3_599_020, 3_589_020, 3_679_020, 3_659_020, 3_819_020, 3_981_330,
 		].map((netWorth, index) => ({
 			month: MONTHS[index],
 			isToday: index === MONTHS.length - 1,
@@ -267,13 +276,34 @@ export const POPULATED_DASHBOARD = dashboard({
 		})),
 	},
 	accounts_summary: {
-		totalBalance: 2_482_310,
-		openAccountCount: 4,
+		totalBalance: 3_981_330,
+		openAccountCount: 5,
 		families: families({
 			cash: [1_264_310, 2],
 			credit_cards: [-182_000, 1],
+			investments: [1_499_020, 1],
 			tracking: [1_400_000, 1],
 		}),
+	},
+	investments_summary: {
+		openAccountCount: 1,
+		totalValue: 1_499_020,
+		totalUnrealizedGainLoss: 202_610,
+		totalUnrealizedGainLossPercent: "16.71",
+		allocation: [
+			{
+				assetClass: "us_equity",
+				label: "US Equity",
+				marketValue: 1_153_450,
+				percentage: "81.53",
+			},
+			{
+				assetClass: "intl_equity",
+				label: "International Equity",
+				marketValue: 261_360,
+				percentage: "18.47",
+			},
+		],
 	},
 });
 
