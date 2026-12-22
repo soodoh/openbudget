@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
+import { DRILL_DOWN } from "@/__tests__/components/reports/drill-down-stub";
+import { mayIncomeExpense } from "@/__tests__/components/reports/income-expense-stub";
 import {
-	DRILL_DOWN,
-	mayIncomeExpense,
 	renderReportsPage,
 	stubReports,
 } from "@/__tests__/components/reports/reports-harness";
@@ -86,7 +86,10 @@ const REPORT: IncomeExpenseReport = {
 };
 
 async function renderMatrix(incomeExpense = REPORT) {
-	const stub = stubReports({ incomeExpense, drillDown: () => DRILL_DOWN });
+	const stub = stubReports({
+		"income-expense": incomeExpense,
+		"drill-down": () => DRILL_DOWN,
+	});
 	await renderReportsPage();
 	await page.getByRole("tab", { name: "Income vs. Expense" }).click();
 	await expect.element(matrix).toBeVisible();

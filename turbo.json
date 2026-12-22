@@ -13,8 +13,6 @@
 			"persistent": true,
 			"cache": false
 		},
-		"lint": {},
-		"lint:fix": {},
 		"db:check": {
 			"cache": false
 		},

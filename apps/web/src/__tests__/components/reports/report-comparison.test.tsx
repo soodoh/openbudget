@@ -1,9 +1,11 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
+import { mayIncomeExpense } from "@/__tests__/components/reports/income-expense-stub";
 import {
 	renderReports,
 	stubReports,
 } from "@/__tests__/components/reports/reports-harness";
+import { MAY_TRENDS } from "@/__tests__/components/reports/spending-trends-stub";
 import type { ReportComparison } from "@/lib/contracts/report-comparison";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -27,18 +29,22 @@ const compareWith = () => page.getByRole("combobox", { name: "Compare with" });
 const openTab = (name: string) => page.getByRole("tab", { name }).click();
 
 it("compares Total Spending with the prior period until another comparison is chosen", async () => {
+	const byKind = {
+		prior_period: compared({ total: 50000 }, { total: 40000 }),
+		last_year: compared({ total: 50000 }, { total: 0 }, [
+			{ startDate: "2025-03-01", endDate: "2025-03-10" },
+		]),
+		trailing_average: compared({ total: 50000 }, { total: 30000 }, [
+			{ startDate: "2026-02-01", endDate: "2026-02-10" },
+			{ startDate: "2026-01-01", endDate: "2026-01-10" },
+		]),
+	};
 	const { urls } = stubReports({
-		comparison: (_report, kind) =>
-			({
-				prior_period: compared({ total: 50000 }, { total: 40000 }),
-				last_year: compared({ total: 50000 }, { total: 0 }, [
-					{ startDate: "2025-03-01", endDate: "2025-03-10" },
-				]),
-				trailing_average: compared({ total: 50000 }, { total: 30000 }, [
-					{ startDate: "2026-02-01", endDate: "2026-02-10" },
-					{ startDate: "2026-01-01", endDate: "2026-01-10" },
-				]),
-			})[kind],
+		"spending-breakdown": { comparison: (kind) => byKind[kind] },
+		"spending-trends": (params) => ({
+			...MAY_TRENDS,
+			comparison: byKind[params.get("comparison") as keyof typeof byKind],
+		}),
 	});
 	await renderReports();
 
@@ -84,11 +90,13 @@ it("compares Total Spending with the prior period until another comparison is ch
 
 it("says which changes are favorable, in percentage points for Savings Rate", async () => {
 	stubReports({
-		comparison: () =>
-			compared(
+		"income-expense": {
+			...mayIncomeExpense(25000, 12050),
+			comparison: compared(
 				{ income: 200000, expenses: 50000, net: 150000 },
 				{ income: 100000, expenses: 80000, net: 20000 },
 			),
+		},
 	});
 	await renderReports();
 	await openTab("Income vs. Expense");
@@ -109,11 +117,13 @@ it("says which changes are favorable, in percentage points for Savings Rate", as
 
 it("has no Savings Rate change without earlier income, and calls no change none", async () => {
 	stubReports({
-		comparison: () =>
-			compared(
+		"income-expense": {
+			...mayIncomeExpense(25000, 12050),
+			comparison: compared(
 				{ income: 1000, expenses: 0, net: 1000 },
 				{ income: 0, expenses: 0, net: 0 },
 			),
+		},
 	});
 	await renderReports();
 	await openTab("Income vs. Expense");
@@ -126,11 +136,12 @@ it("has no Savings Rate change without earlier income, and calls no change none"
 
 it("compares Net Worth, assets and liabilities as balances on a day", async () => {
 	stubReports({
-		comparison: () =>
-			compared(
+		"net-worth": {
+			comparison: compared(
 				{ netWorth: 55000, assets: 75000, liabilities: 20000 },
 				{ netWorth: 60000, assets: 70000, liabilities: 10000 },
 			),
+		},
 	});
 	await renderReports();
 	await openTab("Net Worth");
@@ -152,7 +163,11 @@ it("compares Net Worth, assets and liabilities as balances on a day", async () =
 });
 
 it("says when there is no earlier data", async () => {
-	stubReports({ comparison: () => ({ status: "no_earlier_data" }) });
+	stubReports({
+		"spending-breakdown": {
+			comparison: () => ({ status: "no_earlier_data" }),
+		},
+	});
 	await renderReports();
 
 	await expect
@@ -163,7 +178,9 @@ it("says when there is no earlier data", async () => {
 
 it("masks the compared amounts under Hide Amounts", async () => {
 	stubReports({
-		comparison: () => compared({ total: 50000 }, { total: 40000 }),
+		"spending-breakdown": {
+			comparison: () => compared({ total: 50000 }, { total: 40000 }),
+		},
 	});
 	await renderReports();
 	await expect

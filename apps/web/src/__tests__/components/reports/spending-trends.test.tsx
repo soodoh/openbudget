@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
+import { DRILL_DOWN } from "@/__tests__/components/reports/drill-down-stub";
 import {
-	DRILL_DOWN,
 	renderReportsPage,
 	stubReports,
 } from "@/__tests__/components/reports/reports-harness";
@@ -88,8 +88,8 @@ const height = (locator: typeof food) =>
 
 it("stacks each month by Category Group and drills into its Categories", async () => {
 	const { urls } = stubReports({
-		trends: worked,
-		drillDown: () => ({ ...DRILL_DOWN, total: 60_000 }),
+		"spending-trends": worked,
+		"drill-down": () => ({ ...DRILL_DOWN, total: 60_000 }),
 	});
 	await renderReportsPage();
 	await openTrends();
@@ -138,7 +138,7 @@ it("stacks each month by Category Group and drills into its Categories", async (
 });
 
 it("switches views and opens transactions with the keyboard", async () => {
-	stubReports({ trends: worked });
+	stubReports({ "spending-trends": worked });
 	await renderReportsPage();
 	await openTrends();
 	const legend = button("Show Food Categories");
@@ -163,7 +163,7 @@ it("switches views and opens transactions with the keyboard", async () => {
 });
 
 it("opens the drawer from nonzero table cells at both levels", async () => {
-	const { urls } = stubReports({ trends: worked });
+	const { urls } = stubReports({ "spending-trends": worked });
 	await renderReportsPage();
 	await openTrends();
 	await expect.element(groupTable).toBeVisible();
@@ -211,7 +211,7 @@ it("opens the drawer from nonzero table cells at both levels", async () => {
 it("keeps the filters across both views", async () => {
 	const { urls } = stubReports({
 		// Excluding Store B leaves no Food spending.
-		trends: (params) => ({
+		"spending-trends": (params) => ({
 			months: ["2026-03"],
 			groups: params.has("filters") ? WORKED.slice(1) : WORKED,
 		}),
@@ -269,7 +269,7 @@ it("keeps every segment of a short stack, in proportion to its amount", async ()
 			categories: [series(`c${index}`, `Category ${index}`, 0, amounts)],
 		};
 	});
-	stubReports({ trends: () => ({ months, groups }) });
+	stubReports({ "spending-trends": () => ({ months, groups }) });
 	await renderReportsPage();
 	await openTrends();
 	const tallest = button("Group 0, Mar 2026: $20,000.00");
@@ -291,7 +291,7 @@ it("keeps every segment of a short stack, in proportion to its amount", async ()
 
 it("shows only a zero on the axis when every amount is a net refund", async () => {
 	stubReports({
-		trends: () => ({ months: ["2026-03"], groups: WORKED.slice(2) }),
+		"spending-trends": () => ({ months: ["2026-03"], groups: WORKED.slice(2) }),
 	});
 	await renderReportsPage();
 	await openTrends();
@@ -301,7 +301,9 @@ it("shows only a zero on the axis when every amount is a net refund", async () =
 });
 
 it("says when there is no spending", async () => {
-	stubReports({ trends: () => ({ months: ["2026-03"], groups: [] }) });
+	stubReports({
+		"spending-trends": () => ({ months: ["2026-03"], groups: [] }),
+	});
 	await renderReportsPage();
 	await openTrends();
 
@@ -312,7 +314,7 @@ it("says when there is no spending", async () => {
 });
 
 it("masks every amount under Hide Amounts and keeps the proportions", async () => {
-	stubReports({ trends: worked });
+	stubReports({ "spending-trends": worked });
 	await renderReportsPage();
 	await openTrends();
 	await expect.element(food).toBeVisible();
@@ -339,7 +341,7 @@ it("keeps empty months on the axis and scrolls a long range inside the chart", a
 	);
 	const amounts = months.map((_, index) => (index % 3 === 0 ? 1_000 : 0));
 	stubReports({
-		trends: () => ({
+		"spending-trends": () => ({
 			months,
 			groups: [
 				{
