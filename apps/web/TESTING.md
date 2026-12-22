@@ -88,8 +88,45 @@ cd apps/web && bun run test:run <file> --silent=false
   through `deploy/compose.yaml` to check probes, UID 1000, read-only secrets,
   and fail-closed startup.
 - **Playwright E2E:** `playwright.config.ts` and `test:e2e` scripts are reserved
-  for full-application tests in `e2e/`; no E2E tests currently exist. Vitest's
-  component tests do not use this config or start the application server.
+  for general full-application tests in `e2e/`; Vitest's component tests do not
+  use this config or start the application server.
+- **Visual regression suites:** Deterministic screenshot comparison runs inside a
+  SHA-256 digest-pinned `linux/amd64` container (`apps/web/scripts/Dockerfile.visual`)
+  via `apps/web/scripts/visual-test.sh` so font rasterization and pixel output
+  match across local Docker, remote `DOCKER_HOST` / `t3code-dind`, and GitHub Actions:
+  - **Component visual specs (`components`):** `visual/**/*.visual.test.{ts,tsx}`
+    run under Bun with `vitest.visual.config.ts` (zero-pixel `pixelmatch` diff,
+    bundled styles, `console-guard.ts`, and pointer/theme/focus reset between
+    tests). This suite is intentionally separate from `bun run test:run` so
+    unit/component runs remain fast and host-OS independent.
+  - **Full-app E2E visual specs (`app`):** `e2e/visual/**/*.visual.spec.ts` run
+    with `playwright.visual.config.ts` across `chromium-desktop-1280` (`1280x800`)
+    and `chromium-phone-390` (`390x844`) against the built production server
+    (`scripts/start-visual-server.ts` -> `bun scripts/start.ts` with a disposable
+    `OPENBUDGET_DATA_DIR`, a mode-`0400` `OPENBUDGET_BETTER_AUTH_SECRET_FILE`,
+    loopback `OPENBUDGET_ORIGIN`, and `0` tick/sweep intervals).
+  - Shared browser options live in `visual-browser-options.mjs`, component render
+    helpers in `visual/helpers.tsx`, and Playwright clock/theme/seeding helpers
+    in `e2e/helpers/visual.ts`. Downstream specs placed under `visual/` or
+    `e2e/visual/` are discovered automatically with zero config edits.
+  - Run compare-only locally or in CI:
+
+    ```sh
+    bash apps/web/scripts/visual-test.sh components
+    bash apps/web/scripts/visual-test.sh app
+    bash apps/web/scripts/visual-test.sh app --repeat 2
+    ```
+  - Regenerate committed reference PNGs (`__screenshots__/`) for a targeted spec
+    (requires an explicit filter argument; refused only when `GITHUB_ACTIONS` is
+    non-empty so self-hosted T3 agents can update baselines directly):
+
+    ```sh
+    bash apps/web/scripts/visual-test.sh components --update ready-to-assign
+    bash apps/web/scripts/visual-test.sh app --update login
+    ```
+  - Failure diff artifacts (`expected` / `actual` / `diff`) are copied to the
+    gitignored `apps/web/visual-results/<suite>/` directory (and uploaded as CI
+    artifacts on failure).
 - **Page API stubs:** Component tests for one page share one fake API and render
   helper beside them (for example, `settings/payees-settings-harness.tsx`). When
   the page starts a new request, answer it in that helper once. A page with

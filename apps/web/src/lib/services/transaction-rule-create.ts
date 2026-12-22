@@ -1,37 +1,49 @@
-import type { BudgetRole } from "@/lib/contracts/common";
 import type * as Ledger from "@/lib/contracts/ledger";
-import { type LedgerDb, requireWriteRole } from "@/lib/services/payee-service";
-import { loadBudgetRuleSet } from "@/lib/services/rule-engine-service";
+import type { DbExecutor } from "@/lib/services/payee-service";
+import {
+	addCatalogPayee,
+	type BudgetRuleSet,
+} from "@/lib/services/rule-engine-service";
 import {
 	createRuleOutcomeEntry,
 	newRowRuleSubject,
 } from "@/lib/services/rule-outcome";
-import { TransactionService } from "@/lib/services/transaction-service";
 
 /**
- * Creates one transaction after running the Budget's Transaction Rules cascade
- * (and Payee fallback) on the draft, as ingestion does. Explicit split lines
- * are kept: an already split draft is never Auto-Split. A Convert to Transfer
- * links an existing counterpart or creates one, as on import.
+ * Creates one transaction inside the caller's write transaction after running
+ * an already loaded rule set's Transaction Rules cascade (and Payee fallback)
+ * on the draft, as ingestion does. Explicit split lines are kept: an already
+ * split draft is never Auto-Split. A Convert to Transfer links an existing
+ * counterpart or creates one, as on import. A Payee the save creates is added
+ * to `ruleSet.catalog`, so later drafts in the same run reuse it. The caller
+ * checks the actor's role.
  */
-export function createTransactionApplyingRules(
-	db: LedgerDb,
+export function createEntryApplyingRules(
+	tx: DbExecutor,
 	budgetId: string,
+	ruleSet: BudgetRuleSet,
 	draft: Ledger.CreateTransactionInput,
-	actorRole: BudgetRole,
 ): Ledger.TransactionDto {
-	requireWriteRole(actorRole);
-	const id = db.transaction(
-		(tx) => {
-			const ruleSet = loadBudgetRuleSet(tx, budgetId);
-			const subject = newRowRuleSubject(tx, ruleSet.catalog, {
-				...draft,
-				isSplit: (draft.splits?.length ?? 0) > 0,
-			});
-			const outcome = ruleSet.evaluate(subject);
-			return createRuleOutcomeEntry(tx, budgetId, draft, outcome).id;
-		},
-		{ behavior: "immediate" },
+	const subject = newRowRuleSubject(tx, ruleSet.catalog, {
+		...draft,
+		isSplit: (draft.splits?.length ?? 0) > 0,
+	});
+	const created = createRuleOutcomeEntry(
+		tx,
+		budgetId,
+		draft,
+		ruleSet.evaluate(subject),
 	);
-	return new TransactionService(db).getById(budgetId, id);
+	if (
+		created.payeeId !== null &&
+		created.payeeName !== null &&
+		!ruleSet.catalog.payeesById.has(created.payeeId)
+	) {
+		addCatalogPayee(ruleSet.catalog, {
+			id: created.payeeId,
+			name: created.payeeName,
+			autoCategoryId: null,
+		});
+	}
+	return created;
 }

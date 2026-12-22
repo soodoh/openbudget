@@ -8,8 +8,8 @@ import type {
 	RuleConditionInput,
 } from "@/lib/contracts/transaction-rules";
 import { ingestPostedRows } from "@/lib/services/posted-row-ingestion";
+import { ingestTransactionBatch } from "@/lib/services/transaction-batch-ingestion";
 import { TransactionRuleApplyService } from "@/lib/services/transaction-rule-apply-service";
-import { createTransactionApplyingRules } from "@/lib/services/transaction-rule-create";
 import { TransactionRuleService } from "@/lib/services/transaction-rule-service";
 import { TransactionService } from "@/lib/services/transaction-service";
 import { createTestDb } from "../test-utils";
@@ -283,15 +283,20 @@ describe("Transaction Rule outcomes", () => {
 		rules.create("b", { name: "Rule", conditions, actions }, "owner");
 	}
 
-	const createApplyingRules = (
+	/** A create with `apply_rules`, as `/api/v1` ingests it. */
+	function createApplyingRules(
 		overrides: Partial<CreateTransactionInput> = {},
-	) =>
-		createTransactionApplyingRules(
+	) {
+		const draft = { accountId: "checking", ...FACTS, ...overrides };
+		const [outcome] = ingestTransactionBatch(
 			db,
 			"b",
-			{ accountId: "checking", ...FACTS, ...overrides },
+			[{ draft, importId: null, applyRules: true }],
 			"owner",
 		);
+		if (outcome.status === "failed") throw outcome.error;
+		return ledger.getById("b", outcome.transactionId);
+	}
 
 	/** Saves `FACTS` through one public path and returns the row's id. */
 	const PATHS = {

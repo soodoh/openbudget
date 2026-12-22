@@ -1,5 +1,23 @@
 # web
 
+## 0.51.1
+
+### Patch Changes
+
+- 67e7bcb: Load the compiled stylesheet and bundled font in production builds.
+
+## 0.51.0
+
+### Minor Changes
+
+- 1c117ce: `/api/v1` can create transactions in batches of up to 500. Sending an `import_id` again for the same account is reported as a duplicate instead of creating a second transaction, and Transaction Rules run on items that have one.
+
+## 0.50.0
+
+### Minor Changes
+
+- 9daa821: Save the current report under a name and load it again from a Saved Reports menu that every member of the Budget shares. A Saved Report keeps its report type, grouping, dates and filters, and shows when you have changed something since loading it. Viewers can load Saved Reports but not save them.
+
 ## 0.49.1
 
 ### Patch Changes
