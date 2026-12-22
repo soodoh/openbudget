@@ -46,7 +46,9 @@ import {
 import { cn } from "@/lib/utils";
 import { AccountsSummaryBand } from "./accounts-summary-band";
 import { BudgetSnapshotBand } from "./budget-snapshot-band";
+import { CashFlowBand } from "./cash-flow-band";
 import { DashboardWidgetDock } from "./dashboard-widget-dock";
+import { NetWorthTrendBand } from "./net-worth-trend-band";
 
 function WidgetBodySkeleton(): React.ReactElement {
 	return (
@@ -66,6 +68,28 @@ function renderWidgetBody(
 		if (!payload) return <WidgetBodySkeleton />;
 		return (
 			<BudgetSnapshotBand
+				payload={payload}
+				budgetId={dashboard.budgetId}
+				currency={dashboard.currency}
+			/>
+		);
+	}
+	if (widgetId === "net_worth") {
+		const payload = dashboard.payloads.net_worth;
+		if (!payload) return <WidgetBodySkeleton />;
+		return (
+			<NetWorthTrendBand
+				payload={payload}
+				budgetId={dashboard.budgetId}
+				currency={dashboard.currency}
+			/>
+		);
+	}
+	if (widgetId === "cash_flow") {
+		const payload = dashboard.payloads.cash_flow;
+		if (!payload) return <WidgetBodySkeleton />;
+		return (
+			<CashFlowBand
 				payload={payload}
 				budgetId={dashboard.budgetId}
 				currency={dashboard.currency}

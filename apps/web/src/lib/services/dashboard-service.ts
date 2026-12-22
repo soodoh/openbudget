@@ -18,12 +18,19 @@ import {
 	type DashboardBudgetSnapshotForecastFlex,
 	type DashboardBudgetSnapshotPayload,
 	type DashboardBudgetSnapshotZeroBased,
+	type DashboardCashFlowPayload,
+	type DashboardNetWorthPayload,
 	type DashboardResponse,
 	type DashboardWidgetMeta,
 	type DashboardWidgetPayloads,
 	getDefaultDashboardPreferences,
 	normalizeDashboardPreferences,
 } from "@/lib/contracts/dashboard";
+import {
+	reportChange,
+	reportSavingsRate,
+} from "@/lib/contracts/report-comparison";
+import type { ReportPeriod } from "@/lib/contracts/report-period";
 import type { FxRateRefresher } from "@/lib/market-data/fx-rate-service";
 import { createFxRateService } from "@/lib/market-data/fx-runtime";
 import { getTodayInTimezone } from "@/lib/planning/occurrences";
@@ -35,6 +42,7 @@ import {
 } from "./dashboard-preferences-service";
 import { ForecastPlanningService } from "./forecast-planning-service";
 import type { LedgerDb } from "./payee-service";
+import { ReportService } from "./report-service";
 import { ScheduledTransactionService } from "./scheduled-transaction-service";
 
 interface DashboardWidgetContext {
@@ -45,6 +53,7 @@ interface DashboardWidgetContext {
 	timezone: string;
 	today: Day;
 	month: Month;
+	reports: ReportService;
 	ensureScheduledCatchUp: () => void;
 }
 
@@ -58,7 +67,9 @@ interface DashboardWidgetDefinition<
 	isEligible?: (ctx: DashboardWidgetContext) => boolean;
 	load: (
 		ctx: DashboardWidgetContext,
-	) => NonNullable<DashboardWidgetPayloads[K]>;
+	) =>
+		| NonNullable<DashboardWidgetPayloads[K]>
+		| Promise<NonNullable<DashboardWidgetPayloads[K]>>;
 }
 
 function loadZeroBasedBudgetSnapshot(
@@ -277,6 +288,50 @@ function loadAccountsSummary(
 	};
 }
 
+/** The window both trend bands cover, ending with the current month. */
+const TREND_PERIOD: ReportPeriod = {
+	kind: "relative",
+	preset: "last_6_months",
+};
+
+async function loadNetWorth(
+	ctx: DashboardWidgetContext,
+): Promise<DashboardNetWorthPayload> {
+	ctx.ensureScheduledCatchUp();
+	const report = await ctx.reports.getNetWorth(ctx.budgetId, TREND_PERIOD);
+	// The window includes today, so it has a point for each of its months.
+	const first = report.points[0];
+	const latest = report.points[report.points.length - 1];
+	return {
+		netWorth: latest.netWorth,
+		change: {
+			...reportChange(latest.netWorth, first.netWorth),
+			sinceMonth: first.month,
+		},
+		families: latest.families.map(({ family, assets, liabilities }) => ({
+			family,
+			label: DASHBOARD_ACCOUNT_FAMILY_LABELS[family],
+			netWorth: assets - liabilities,
+		})),
+		points: report.points.map(({ month, isToday, netWorth }) => ({
+			month,
+			isToday,
+			netWorth,
+		})),
+	};
+}
+
+function loadCashFlow(ctx: DashboardWidgetContext): DashboardCashFlowPayload {
+	ctx.ensureScheduledCatchUp();
+	const { rows } = ctx.reports.getIncomeExpense(ctx.budgetId, TREND_PERIOD);
+	const current = rows[rows.length - 1];
+	return {
+		...current,
+		savingsRate: reportSavingsRate(current),
+		months: rows,
+	};
+}
+
 /**
  * Internal widget registry for the visible-only Dashboard aggregator.
  * Subsequent widget slices plug in by registering a definition here.
@@ -297,6 +352,24 @@ const DASHBOARD_WIDGET_REGISTRY: ReadonlyMap<
 		},
 	],
 	[
+		"net_worth",
+		{
+			id: "net_worth",
+			description: () =>
+				"Net Worth across Budget and Tracking Accounts over the last six months.",
+			load: loadNetWorth,
+		},
+	],
+	[
+		"cash_flow",
+		{
+			id: "cash_flow",
+			description: () =>
+				"This month's income, expenses, and Savings Rate, with a six-month comparison.",
+			load: loadCashFlow,
+		},
+	],
+	[
 		"accounts_summary",
 		{
 			id: "accounts_summary",
@@ -307,12 +380,12 @@ const DASHBOARD_WIDGET_REGISTRY: ReadonlyMap<
 	],
 ]);
 
-function assignPayload<K extends RegisteredDashboardWidgetId>(
+async function assignPayload<K extends RegisteredDashboardWidgetId>(
 	payloads: DashboardWidgetPayloads,
 	definition: DashboardWidgetDefinition<K>,
 	ctx: DashboardWidgetContext,
-): void {
-	payloads[definition.id] = definition.load(ctx);
+): Promise<void> {
+	payloads[definition.id] = await definition.load(ctx);
 }
 
 export class DashboardService {
@@ -349,6 +422,7 @@ export class DashboardService {
 			timezone: budgetRow.timezone,
 			today,
 			month,
+			reports: new ReportService(this.db, undefined, this.fxRates, () => now),
 			ensureScheduledCatchUp: () => {
 				if (caughtUp) return;
 				caughtUp = true;
@@ -377,7 +451,7 @@ export class DashboardService {
 			});
 
 			if (visible) {
-				assignPayload(payloads, definition, ctx);
+				await assignPayload(payloads, definition, ctx);
 			}
 		}
 
