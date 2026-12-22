@@ -1,5 +1,29 @@
 # web
 
+## 0.67.3
+
+### Patch Changes
+
+- 785ed1e: The Dashboard's Upcoming Recurring rows show the payee, account and Category in full at desktop width, with the status and Enter Now on a second line.
+
+## 0.67.2
+
+### Patch Changes
+
+- f510d8e: Keep the Dashboard Cash Flow chart's month labels apart on a phone, with or without Hide Amounts.
+
+## 0.67.1
+
+### Patch Changes
+
+- 31f351e: The Investment Account page no longer scrolls sideways on a phone: its tabs wrap to a second line.
+
+## 0.67.0
+
+### Minor Changes
+
+- 3775f76: Forecast Mode reports can be filtered by Goal, and can include Spend from Goal purchases as spending. Saved Reports keep both settings, and the drill-down marks rows linked to a Goal.
+
 ## 0.66.1
 
 ### Patch Changes
