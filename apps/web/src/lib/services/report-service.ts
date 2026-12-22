@@ -1,21 +1,29 @@
+import { eq, min } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import type * as schema from "@/db/schema";
 import {
-	exceedsReportRangeCap,
-	MAX_REPORT_MONTHS,
-	type Month,
-} from "@/lib/contracts/common";
+	accountBalanceSnapshot,
+	financialAccount,
+	transaction,
+} from "@/db/schema";
+import type { Day } from "@/lib/contracts/common";
 import type {
 	IncomeExpenseReport,
 	NetWorthReport,
 	SpendingBreakdownReport,
 } from "@/lib/contracts/planning";
+import {
+	type ReportDateRange,
+	type ReportPeriod,
+	reportDateRangeError,
+	resolveReportPeriod,
+} from "@/lib/contracts/report-period";
 import type { InvestmentValuationResolvers } from "@/lib/investments/resolvers";
 import { createInvestmentValuationResolvers } from "@/lib/market-data/fx-cache";
 import type { FxRateRefresher } from "@/lib/market-data/fx-rate-service";
 import { createFxRateService } from "@/lib/market-data/fx-runtime";
-import { validateMonthRange } from "./ledger-line-items";
-import { ServiceError } from "./payee-service";
+import { getTodayInTimezone } from "@/lib/planning/occurrences";
+import { requireBudget, ServiceError } from "./payee-service";
 import { computeIncomeExpense } from "./reports/income-expense";
 import { computeNetWorth } from "./reports/net-worth";
 import { computeSpendingBreakdown } from "./reports/spending-breakdown";
@@ -29,28 +37,15 @@ export class ReportServiceError extends ServiceError {
 	}
 }
 
-function validateReportRange(startMonth: Month, endMonth: Month): void {
-	validateMonthRange(
-		startMonth,
-		endMonth,
-		(status, message) => new ReportServiceError(status, message),
-	);
-	if (exceedsReportRangeCap(startMonth, endMonth)) {
-		throw new ReportServiceError(
-			400,
-			`Range must be ${MAX_REPORT_MONTHS} months or fewer`,
-		);
-	}
-}
-
 /**
- * The entry point for Reports: validates the range and hands each report to its
- * module under `./reports/`.
+ * The entry point for Reports: resolves the period to dates and hands each report
+ * to its module under `./reports/`.
  */
 export class ReportService {
 	private db: Db;
 	private readonly resolvers: InvestmentValuationResolvers;
 	private readonly fxRates: FxRateRefresher;
+	private readonly now: () => Date;
 
 	constructor(
 		db: Db,
@@ -58,44 +53,83 @@ export class ReportService {
 			db,
 		),
 		fxRates: FxRateRefresher = createFxRateService(db),
+		now: () => Date = () => new Date(),
 	) {
 		this.db = db;
 		this.resolvers = resolvers;
 		this.fxRates = fxRates;
+		this.now = now;
 	}
 
 	getSpendingBreakdown(
 		budgetId: string,
-		startMonth: Month,
-		endMonth: Month,
+		period: ReportPeriod,
 	): SpendingBreakdownReport {
-		validateReportRange(startMonth, endMonth);
-		return computeSpendingBreakdown(this.db, budgetId, startMonth, endMonth);
+		const range = this.resolveRange(budgetId, period);
+		return computeSpendingBreakdown(this.db, budgetId, range);
 	}
 
 	getIncomeExpense(
 		budgetId: string,
-		startMonth: Month,
-		endMonth: Month,
+		period: ReportPeriod,
 	): IncomeExpenseReport {
-		validateReportRange(startMonth, endMonth);
-		return computeIncomeExpense(this.db, budgetId, startMonth, endMonth);
+		const range = this.resolveRange(budgetId, period);
+		return computeIncomeExpense(this.db, budgetId, range);
 	}
 
 	/** Net worth by month, after caching today's FX rates for foreign Holdings. */
 	async getNetWorth(
 		budgetId: string,
-		startMonth: Month,
-		endMonth: Month,
+		period: ReportPeriod,
 	): Promise<NetWorthReport> {
-		validateReportRange(startMonth, endMonth);
+		const range = this.resolveRange(budgetId, period);
 		await this.fxRates.refreshBudgetRates(budgetId);
-		return computeNetWorth(
-			this.db,
-			this.resolvers,
-			budgetId,
-			startMonth,
-			endMonth,
-		);
+		return computeNetWorth(this.db, this.resolvers, budgetId, range);
+	}
+
+	/**
+	 * The dates to report on. Only fixed dates are checked against the range cap:
+	 * All Time may be longer, because its start comes from the ledger.
+	 */
+	private resolveRange(
+		budgetId: string,
+		period: ReportPeriod,
+	): ReportDateRange {
+		if (period.kind === "fixed") {
+			const error = reportDateRangeError(period.startDate, period.endDate);
+			if (error) throw new ReportServiceError(400, error);
+		}
+		const { timezone } = requireBudget(this.db, budgetId);
+		return resolveReportPeriod(period, {
+			today: getTodayInTimezone(timezone, this.now()),
+			earliestDay:
+				period.kind === "relative" && period.preset === "all_time"
+					? this.earliestDay(budgetId)
+					: null,
+		});
+	}
+
+	/** The day of the Budget's first ledger entry or Account Balance Snapshot. */
+	private earliestDay(budgetId: string): Day | null {
+		const entry = this.db
+			.select({ day: min(transaction.date) })
+			.from(transaction)
+			.innerJoin(
+				financialAccount,
+				eq(transaction.accountId, financialAccount.id),
+			)
+			.where(eq(financialAccount.budgetId, budgetId))
+			.get();
+		const snapshot = this.db
+			.select({ day: min(accountBalanceSnapshot.date) })
+			.from(accountBalanceSnapshot)
+			.innerJoin(
+				financialAccount,
+				eq(accountBalanceSnapshot.accountId, financialAccount.id),
+			)
+			.where(eq(financialAccount.budgetId, budgetId))
+			.get();
+		const days = [entry?.day, snapshot?.day].filter((day) => day != null);
+		return days.sort().at(0) ?? null;
 	}
 }

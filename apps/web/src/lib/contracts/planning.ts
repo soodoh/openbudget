@@ -26,6 +26,7 @@ import {
 	TARGET_TYPES,
 } from "./common";
 import type { TagReference } from "./ledger";
+import type { ReportDateRange } from "./report-period";
 
 export interface TargetDto extends TargetSpec {
 	id: string;
@@ -384,9 +385,7 @@ export interface SpendingBreakdownItem {
 	amount: Minor;
 }
 
-export interface SpendingBreakdownReport {
-	startMonth: Month;
-	endMonth: Month;
+export interface SpendingBreakdownReport extends ReportDateRange {
 	total: Minor;
 	items: SpendingBreakdownItem[];
 }
@@ -398,9 +397,7 @@ export interface IncomeExpenseMonthRow {
 	net: Minor;
 }
 
-export interface IncomeExpenseReport {
-	startMonth: Month;
-	endMonth: Month;
+export interface IncomeExpenseReport extends ReportDateRange {
 	rows: IncomeExpenseMonthRow[];
 }
 
@@ -411,9 +408,7 @@ export interface NetWorthPoint {
 	netWorth: Minor;
 }
 
-export interface NetWorthReport {
-	startMonth: Month;
-	endMonth: Month;
+export interface NetWorthReport extends ReportDateRange {
 	points: NetWorthPoint[];
 }
 

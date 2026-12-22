@@ -15,26 +15,27 @@ import {
 } from "@/lib/contracts/common";
 import { isHoldingsValuedAccount } from "@/lib/contracts/investments";
 import type { NetWorthPoint, NetWorthReport } from "@/lib/contracts/planning";
+import type { ReportDateRange } from "@/lib/contracts/report-period";
 import type { InvestmentValuationResolvers } from "@/lib/investments/resolvers";
 import { AccountService } from "../account-service";
 
 type Db = BunSQLiteDatabase<typeof schema>;
 
 /**
- * Month-end net worth over an already-validated range, valued with the FX rates
- * cached now. A Holdings-mode Investment Account counts with its latest Account
- * Balance Snapshot on or before the month's end, or its live valuation before it
- * has one; every other account counts with its ledger balance.
+ * Month-end net worth over an already-resolved range, valued with the FX rates
+ * cached now. The last month's point is the balance on the range's last day. A
+ * Holdings-mode Investment Account counts with its latest Account Balance
+ * Snapshot on or before the month's end, or its live valuation before it has one;
+ * every other account counts with its ledger balance.
  */
 export function computeNetWorth(
 	db: Db,
 	resolvers: InvestmentValuationResolvers,
 	budgetId: string,
-	startMonth: Month,
-	endMonth: Month,
+	{ startDate, endDate }: ReportDateRange,
 ): NetWorthReport {
-	const months = monthRange(startMonth, endMonth);
-	const endDay = lastDayOfMonth(endMonth);
+	const startMonth = monthFromDay(startDate);
+	const months = monthRange(startMonth, monthFromDay(endDate));
 
 	const txRows = db
 		.select({
@@ -47,7 +48,7 @@ export function computeNetWorth(
 		.where(
 			and(
 				eq(financialAccount.budgetId, budgetId),
-				lte(transaction.date, endDay),
+				lte(transaction.date, endDate),
 			),
 		)
 		.all();
@@ -62,7 +63,7 @@ export function computeNetWorth(
 		}
 	}
 
-	const snapshots = loadSnapshots(db, [...holdingsValued.keys()], endDay);
+	const snapshots = loadSnapshots(db, [...holdingsValued.keys()], endDate);
 
 	const runningBalance = new Map<string, number>(holdingsValued);
 	const monthlyDeltas = new Map<Month, Map<string, number>>();
@@ -127,8 +128,8 @@ export function computeNetWorth(
 	});
 
 	return {
-		startMonth,
-		endMonth,
+		startDate,
+		endDate,
 		points,
 	};
 }

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { budget, user } from "@/db/schema";
 import type { CreateInvestmentTransactionInput } from "@/lib/contracts/investments";
+import { monthsReportPeriod } from "@/lib/contracts/report-period";
 import { AccountService } from "@/lib/services/account-service";
 import { BudgetGridService } from "@/lib/services/budget-grid-service";
 import { ForecastActualService } from "@/lib/services/forecast-actual-service";
@@ -99,8 +100,14 @@ describe("InvestmentTransactionService", () => {
 
 	function budgetActivity(budgetId: string) {
 		const reports = new ReportService(db);
-		const spending = reports.getSpendingBreakdown(budgetId, MONTH, MONTH);
-		const incomeExpense = reports.getIncomeExpense(budgetId, MONTH, MONTH);
+		const spending = reports.getSpendingBreakdown(
+			budgetId,
+			monthsReportPeriod(MONTH, MONTH),
+		);
+		const incomeExpense = reports.getIncomeExpense(
+			budgetId,
+			monthsReportPeriod(MONTH, MONTH),
+		);
 		return {
 			spendingTotal: spending.total,
 			spendingItems: spending.items.length,

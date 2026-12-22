@@ -58,7 +58,12 @@ describe("loadOnBudgetVisibleNormalLineItems", () => {
 	});
 
 	const load = () =>
-		loadOnBudgetVisibleNormalLineItems(db, "budget", "2026-03", "2026-03");
+		loadOnBudgetVisibleNormalLineItems(
+			db,
+			"budget",
+			"2026-03-01",
+			"2026-03-31",
+		);
 
 	function addSplit(
 		id: string,

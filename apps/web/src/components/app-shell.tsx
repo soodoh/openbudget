@@ -214,7 +214,9 @@ export function AppShell({
 							Could not save Differentiate Without Color. Try again.
 						</p>
 					)}
-					<div className="flex-1 overflow-auto p-4 md:p-6">
+					{/* The window scrolls, not this box, so a clipped overflow here would
+					    stop the Reports command bar from sticking. */}
+					<div className="flex-1 overflow-auto p-4 has-data-[slot=report-command-bar]:overflow-visible md:p-6">
 						<DifferentiateWithoutColorProvider
 							value={differentiateWithoutColor.enabled}
 						>

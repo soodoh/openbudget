@@ -1,6 +1,7 @@
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 import { budget, budgetMember, user } from "@/db/schema";
+import { monthsReportPeriod } from "@/lib/contracts/report-period";
 import {
 	fxPairKey,
 	type InvestmentValuationResolvers,
@@ -671,8 +672,7 @@ describe("InvestmentService", () => {
 
 			const { points } = await new ReportService(db).getNetWorth(
 				"budget-zb",
-				"2026-01",
-				"2026-03",
+				monthsReportPeriod("2026-01", "2026-03"),
 			);
 			// The $500.00 ledger opening balance is not the account's value.
 			expect(points.map((p) => p.netWorth)).toEqual([
@@ -689,8 +689,7 @@ describe("InvestmentService", () => {
 				(
 					await new ReportService(db).getNetWorth(
 						"budget-zb",
-						"2026-01",
-						"2026-01",
+						monthsReportPeriod("2026-01", "2026-01"),
 					)
 				).points.map((p) => p.netWorth),
 			).toEqual([50_000]);

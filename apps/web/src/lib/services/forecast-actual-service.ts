@@ -1,4 +1,9 @@
-import { type Month, monthFromDay, monthRange } from "@/lib/contracts/common";
+import {
+	lastDayOfMonth,
+	type Month,
+	monthFromDay,
+	monthRange,
+} from "@/lib/contracts/common";
 import type { PlanningGroupKind } from "@/lib/contracts/forecast";
 import type {
 	ForecastActualsQueryResult,
@@ -70,8 +75,8 @@ export function computeForecastActuals(
 	const lines = loadOnBudgetVisibleNormalLineItems(
 		db,
 		budgetId,
-		startMonth,
-		endMonth,
+		`${startMonth}-01`,
+		lastDayOfMonth(endMonth),
 	);
 
 	const buckets = new Map<

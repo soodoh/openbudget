@@ -18,6 +18,11 @@ function BudgetReportsPage(): React.ReactElement {
 			</p>
 		);
 	return (
-		<Reports key={budget.id} budgetId={budget.id} currency={budget.currency} />
+		<Reports
+			key={budget.id}
+			budgetId={budget.id}
+			currency={budget.currency}
+			timezone={budget.timezone}
+		/>
 	);
 }

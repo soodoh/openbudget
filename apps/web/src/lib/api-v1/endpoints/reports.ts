@@ -4,6 +4,7 @@ import {
 	isValidMonth,
 	MAX_REPORT_MONTHS,
 } from "@/lib/contracts/common";
+import { monthsReportPeriod } from "@/lib/contracts/report-period";
 import { ReportService } from "@/lib/services/report-service";
 import { apiV1Component } from "../components";
 import { dataEnvelope, defineBudgetEndpoint } from "../endpoint";
@@ -114,7 +115,7 @@ export const apiV1NetWorthReportSchema = apiV1Component(
 
 /** The Budget's currency labels, which every report carries beside its amounts. */
 const reportDescription =
-	"Takes the same month range as the in-app report and gives the same totals.";
+	"Gives the same totals as the in-app report over the same dates.";
 
 export const getSpendingReport = defineBudgetEndpoint(
 	{
@@ -131,14 +132,13 @@ export const getSpendingReport = defineBudgetEndpoint(
 	({ db, budget, query }) => {
 		const report = new ReportService(db).getSpendingBreakdown(
 			budget.id,
-			query.start_month,
-			query.end_month,
+			monthsReportPeriod(query.start_month, query.end_month),
 		);
 		return {
 			data: {
 				...budgetCurrency(db, budget.id),
-				start_month: report.startMonth,
-				end_month: report.endMonth,
+				start_month: query.start_month,
+				end_month: query.end_month,
 				total: report.total,
 				items: report.items.map((item) => ({
 					category_id: item.categoryId,
@@ -165,14 +165,13 @@ export const getIncomeExpenseReport = defineBudgetEndpoint(
 	({ db, budget, query }) => {
 		const report = new ReportService(db).getIncomeExpense(
 			budget.id,
-			query.start_month,
-			query.end_month,
+			monthsReportPeriod(query.start_month, query.end_month),
 		);
 		return {
 			data: {
 				...budgetCurrency(db, budget.id),
-				start_month: report.startMonth,
-				end_month: report.endMonth,
+				start_month: query.start_month,
+				end_month: query.end_month,
 				rows: report.rows.map((row) => ({
 					month: row.month,
 					income: row.income,
@@ -199,14 +198,13 @@ export const getNetWorthReport = defineBudgetEndpoint(
 	async ({ db, budget, query }) => {
 		const report = await new ReportService(db).getNetWorth(
 			budget.id,
-			query.start_month,
-			query.end_month,
+			monthsReportPeriod(query.start_month, query.end_month),
 		);
 		return {
 			data: {
 				...budgetCurrency(db, budget.id),
-				start_month: report.startMonth,
-				end_month: report.endMonth,
+				start_month: query.start_month,
+				end_month: query.end_month,
 				points: report.points.map((point) => ({
 					month: point.month,
 					assets: point.assets,

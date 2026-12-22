@@ -4,6 +4,7 @@ import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BudgetSummary, GridData } from "../src/lib/contracts/budget";
+import { lastDayOfMonth } from "../src/lib/contracts/common";
 import type {
 	DashboardPreferences,
 	DashboardResponse,
@@ -517,7 +518,11 @@ async function checkStandardBudget(
 		invalidCount: 0,
 	});
 
-	const reportQuery = `?startMonth=${month}&endMonth=${month}`;
+	const reportRange = {
+		startDate: `${month}-01`,
+		endDate: lastDayOfMonth(month),
+	};
+	const reportQuery = `?${new URLSearchParams(reportRange)}`;
 	const reportPaths = {
 		spending: `${path}/reports/spending-breakdown${reportQuery}`,
 		income: `${path}/reports/income-expense${reportQuery}`,
@@ -527,7 +532,6 @@ async function checkStandardBudget(
 	const expenses = groceriesSpent + 475;
 	const net = 12500 - expenses;
 	const assets = openingBalance + net;
-	const reportRange = { startMonth: month, endMonth: month };
 	assert.deepEqual(
 		await owner(reportPaths.spending),
 		{

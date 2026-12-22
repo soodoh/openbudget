@@ -7,6 +7,7 @@ import type {
 	MarketDataProviderId,
 } from "@/lib/contracts/common";
 import { REFRESH_PRICES_COOLDOWN_SECONDS } from "@/lib/contracts/market-data";
+import { monthsReportPeriod } from "@/lib/contracts/report-period";
 import { createVault, type Vault } from "@/lib/crypto/vault";
 import { createInvestmentValuationResolvers } from "@/lib/market-data/fx-cache";
 import { FxRateService } from "@/lib/market-data/fx-rate-service";
@@ -115,8 +116,7 @@ describe("PriceRefreshService", () => {
 		(
 			await new ReportService(db, resolvers(), fx()).getNetWorth(
 				budgetId,
-				start,
-				end,
+				monthsReportPeriod(start, end),
 			)
 		).points.map((point) => point.netWorth);
 	const snapshots = (accountId: string, budgetId = "b1") =>

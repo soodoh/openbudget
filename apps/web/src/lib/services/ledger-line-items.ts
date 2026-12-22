@@ -23,9 +23,8 @@ import {
 import {
 	type BudgetMode,
 	type CategoryGroupKind,
+	type Day,
 	isValidMonth,
-	lastDayOfMonth,
-	type Month,
 } from "@/lib/contracts/common";
 
 export type LedgerQueryDb = BunSQLiteDatabase<typeof schema>;
@@ -132,7 +131,7 @@ export function linksToTrackingAccount(
 
 /**
  * Loads effective on-budget, visible (`isHidden = false`), normal line items within
- * [startMonth, endMonth], excluding Budget <-> Budget transfers (and orphaned
+ * [startDay, endDay], excluding Budget <-> Budget transfers (and orphaned
  * transfer links), including Budget <-> Tracking cross-boundary transfers
  * (on-budget leg only), and replacing split parent transactions with their
  * constituent split lines so amounts are never double-counted.
@@ -143,12 +142,9 @@ export function linksToTrackingAccount(
 export function loadOnBudgetVisibleNormalLineItems(
 	db: LedgerReadDb,
 	budgetId: string,
-	startMonth: Month,
-	endMonth: Month,
+	startDay: Day,
+	endDay: Day,
 ): EffectiveLedgerLineItem[] {
-	const startDay = `${startMonth}-01`;
-	const endDay = lastDayOfMonth(endMonth);
-
 	const baseConditions = and(
 		eq(financialAccount.budgetId, budgetId),
 		eq(financialAccount.onBudget, true),

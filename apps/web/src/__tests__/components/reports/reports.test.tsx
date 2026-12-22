@@ -1,4 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+	createMemoryHistory,
+	createRootRoute,
+	createRouter,
+	RouterProvider,
+} from "@tanstack/react-router";
 import { afterEach, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
@@ -6,11 +12,17 @@ import {
 	AmountsWorkspace,
 	stubAmountsWorkspaceFetch,
 } from "@/__tests__/components/amounts-workspace";
-import { currentReportMonth } from "@/components/reports/report-date-range";
+import { AppShell } from "@/components/app-shell";
 import { Reports } from "@/components/reports/reports";
-import { addMonths } from "@/lib/contracts/common";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { ThemeProvider } from "@/lib/theme";
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+	vi.unstubAllGlobals();
+	vi.useRealTimers();
+});
+
+const MAY = { startDate: "2026-05-01", endDate: "2026-05-31" };
 
 function reportStat(label: string) {
 	return page.getByTestId(`report-stat-${label}`).getByRole("definition");
@@ -23,22 +35,31 @@ async function renderReports() {
 	await render(
 		<QueryClientProvider client={client}>
 			<AmountsWorkspace>
-				<Reports budgetId="report-budget" currency="USD" />
+				<Reports
+					budgetId="report-budget"
+					currency="USD"
+					timezone="America/Los_Angeles"
+				/>
 			</AmountsWorkspace>
 		</QueryClientProvider>,
 	);
 }
 
-it("switches report tabs and carries valid preset and custom date ranges into report requests", async () => {
-	const reportRequests = vi.fn(async (url: string) => {
+const requestUrl = (report: string, query: string) =>
+	`/api/budgets/report-budget/reports/${report}?${query}`;
+
+/** Answers every report, for May 2026 or the custom dates asked for. */
+function stubReports() {
+	const requests = vi.fn(async (url: string) => {
 		const [path, query] = url.split("?");
-		const selected = new URLSearchParams(query);
-		const startMonth = selected.get("startMonth");
-		const endMonth = selected.get("endMonth");
+		const params = new URLSearchParams(query);
+		const range = {
+			startDate: params.get("startDate") ?? MAY.startDate,
+			endDate: params.get("endDate") ?? MAY.endDate,
+		};
 		if (path.endsWith("/spending-breakdown"))
 			return Response.json({
-				startMonth,
-				endMonth,
+				...range,
 				total: 12050,
 				items: [
 					{ categoryId: "dining", categoryName: "Dining Out", amount: 12050 },
@@ -46,42 +67,44 @@ it("switches report tabs and carries valid preset and custom date ranges into re
 			});
 		if (path.endsWith("/income-expense"))
 			return Response.json({
-				startMonth,
-				endMonth,
-				rows: [{ month: endMonth, income: 25000, expenses: 12050, net: 12950 }],
+				...range,
+				rows: [
+					{ month: "2026-05", income: 25000, expenses: 12050, net: 12950 },
+				],
 			});
 		if (path.endsWith("/net-worth"))
 			return Response.json({
-				startMonth,
-				endMonth,
-				points:
-					startMonth === "2020-01"
-						? [{ month: endMonth, assets: 0, liabilities: 0, netWorth: 0 }]
-						: [
-								{
-									month: startMonth,
-									assets: 60000,
-									liabilities: 20000,
-									netWorth: 40000,
-								},
-								{
-									month: endMonth,
-									assets: 75000,
-									liabilities: 20000,
-									netWorth: 55000,
-								},
-							],
+				...range,
+				points: [
+					{
+						month: "2026-05",
+						assets: 75000,
+						liabilities: 20000,
+						netWorth: 55000,
+					},
+				],
 			});
 		throw new Error(`Unexpected request ${url}`);
 	});
-	vi.stubGlobal("fetch", reportRequests);
+	vi.stubGlobal("fetch", requests);
+	return {
+		requests,
+		urls: () => requests.mock.calls.map(([url]) => url),
+	};
+}
+
+async function openCustomRange() {
+	await page.getByRole("button", { name: "Custom range" }).click();
+	return {
+		start: page.getByLabelText("Start date"),
+		end: page.getByLabelText("End date"),
+		apply: page.getByRole("button", { name: "Apply" }),
+	};
+}
+
+it("applies the chosen preset to every report tab and shows the dates it resolved to", async () => {
+	const { urls } = stubReports();
 	await renderReports();
-	await expect
-		.element(page.getByRole("heading", { name: "Reports" }))
-		.toBeVisible();
-	const month = currentReportMonth();
-	const requestUrl = (report: string, startMonth: string, endMonth = month) =>
-		`/api/budgets/report-budget/reports/${report}?startMonth=${startMonth}&endMonth=${endMonth}`;
 	await expect
 		.element(
 			page
@@ -89,55 +112,232 @@ it("switches report tabs and carries valid preset and custom date ranges into re
 				.getByRole("row", { name: "Dining Out 100% $120.50" }),
 		)
 		.toBeVisible();
-	expect(reportRequests).toHaveBeenCalledExactlyOnceWith(
-		requestUrl("spending-breakdown", month),
-	);
-	await page.getByRole("button", { name: "Last 3 Months" }).click();
 	await expect
-		.element(page.getByLabelText("Start month"))
-		.toHaveValue(addMonths(month, -2));
+		.element(page.getByText("May 1, 2026 – May 31, 2026"))
+		.toBeVisible();
+	expect(urls()).toEqual([
+		requestUrl("spending-breakdown", "preset=this_month"),
+	]);
+
+	await page.getByRole("button", { name: "Date preset: This Month" }).click();
 	await expect
-		.poll(() => reportRequests.mock.calls.map(([url]) => url))
-		.toContain(requestUrl("spending-breakdown", addMonths(month, -2)));
+		.element(page.getByRole("menuitemradio", { name: "This Month" }))
+		.toHaveAttribute("aria-checked", "true");
+	expect(
+		page
+			.getByRole("menuitemradio")
+			.elements()
+			.map((item) => item.textContent),
+	).toEqual([
+		"This Month",
+		"Last Month",
+		"Last 3 Months",
+		"Last 6 Months",
+		"Last 12 Months",
+		"This Quarter",
+		"Last 2 Quarters",
+		"YTD",
+		"Last Year",
+		"All Time",
+		"Last 7 Days",
+		"Last 30 Days",
+		"Last 90 Days",
+	]);
+	await page.getByRole("menuitemradio", { name: "Last 2 Quarters" }).click();
+	await expect
+		.element(page.getByRole("button", { name: "Date preset: Last 2 Quarters" }))
+		.toBeVisible();
+	await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
+	await expect
+		.poll(urls)
+		.toContain(requestUrl("spending-breakdown", "preset=last_2_quarters"));
+
 	const incomeTab = page.getByRole("tab", { name: "Income vs. Expense" });
 	await incomeTab.click();
 	await expect.element(incomeTab).toHaveAttribute("aria-selected", "true");
 	await expect.element(page.getByText("51.8%", { exact: true })).toBeVisible();
-	expect(reportRequests).toHaveBeenCalledWith(
-		requestUrl("income-expense", addMonths(month, -2)),
-	);
 	await page.getByRole("tab", { name: "Net Worth" }).click();
 	await expect
 		.element(page.getByRole("table", { name: "Monthly net worth details" }))
 		.toBeVisible();
-	await expect.element(page.getByText("Latest Net Worth")).toBeVisible();
-	expect(reportRequests).toHaveBeenCalledWith(
-		requestUrl("net-worth", addMonths(month, -2)),
-	);
-	await page.getByLabelText("Start month").fill("2020-01");
-	await page.getByLabelText("End month").fill("2020-03");
-	await expect
-		.element(page.getByText("No account balances in this date range."))
-		.toBeVisible();
-	await expect
-		.poll(() => reportRequests.mock.calls.map(([url]) => url))
-		.toContain(requestUrl("net-worth", "2020-01", "2020-03"));
-	await page.getByLabelText("Start month").fill("2020-04");
-	await expect
-		.element(page.getByRole("alert"))
-		.toMatchTextContent(/start month must be on or before/);
-	expect(reportRequests).not.toHaveBeenCalledWith(
-		requestUrl("net-worth", "2020-04", "2020-03"),
-	);
+	expect(urls().slice(2)).toEqual([
+		requestUrl("income-expense", "preset=last_2_quarters"),
+		requestUrl("net-worth", "preset=last_2_quarters"),
+	]);
 });
 
+it("applies a custom day range, starting from the dates of the current preset", async () => {
+	// Still May 31 in the Budget's timezone.
+	vi.useFakeTimers({
+		toFake: ["Date"],
+		now: new Date("2026-06-01T03:00:00Z"),
+	});
+	const { urls } = stubReports();
+	await renderReports();
+	const { start, end, apply } = await openCustomRange();
+	await expect.element(start).toHaveValue("2026-05-01");
+	await expect.element(end).toHaveValue("2026-05-31");
+
+	await start.fill("2026-05-10");
+	await end.fill("2026-05-20");
+	expect(urls()).toHaveLength(1);
+	await apply.click();
+
+	await expect.element(apply).not.toBeInTheDocument();
+	await expect
+		.element(
+			page.getByRole("button", {
+				name: "Custom range: May 10, 2026 – May 20, 2026",
+			}),
+		)
+		.toBeVisible();
+	await expect
+		.element(page.getByRole("button", { name: "Date presets" }))
+		.toBeVisible();
+	const query = "startDate=2026-05-10&endDate=2026-05-20";
+	await expect.poll(urls).toContain(requestUrl("spending-breakdown", query));
+	await page.getByRole("tab", { name: "Net Worth" }).click();
+	await expect.poll(urls).toContain(requestUrl("net-worth", query));
+});
+
+it("explains an invalid, reversed or over-cap range and requests no report for it", async () => {
+	const { requests, urls } = stubReports();
+	await renderReports();
+	await expect
+		.element(page.getByRole("table", { name: "Ranked spending categories" }))
+		.toBeVisible();
+	const { start, end, apply } = await openCustomRange();
+	const alert = page.getByRole("alert");
+
+	for (const [startDate, endDate, message] of [
+		["", "2026-05-20", "Choose a valid start and end date."],
+		[
+			"2026-05-21",
+			"2026-05-20",
+			"The start date must be on or before the end date.",
+		],
+		[
+			"2000-01-31",
+			"2005-01-01",
+			"Choose a range of 60 months or fewer, counting partial months.",
+		],
+	]) {
+		await start.fill(startDate);
+		await end.fill(endDate);
+		await apply.click();
+		await expect.element(alert).toHaveTextContent(message);
+		await expect.element(start).toHaveAttribute("aria-invalid", "true");
+		await expect.element(start).toHaveAccessibleDescription(message);
+	}
+	expect(requests).toHaveBeenCalledTimes(1);
+
+	await end.fill("2004-12-31");
+	await apply.click();
+	await expect
+		.poll(urls)
+		.toContain(
+			requestUrl(
+				"spending-breakdown",
+				"startDate=2000-01-31&endDate=2004-12-31",
+			),
+		);
+	await expect.element(alert).not.toBeInTheDocument();
+});
+
+it("shows the server's message when it refuses a range", async () => {
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async () =>
+			Response.json({ error: "Choose a shorter range." }, { status: 400 }),
+		),
+	);
+	await renderReports();
+	await expect
+		.element(page.getByRole("alert"))
+		.toHaveTextContent("Choose a shorter range.");
+	await expect
+		.element(page.getByRole("button", { name: "Date preset: This Month" }))
+		.toBeVisible();
+});
+
+/** The page as the app lays it out, to test scrolling. */
+async function renderReportsInShell(width: number) {
+	await page.viewport(width, 600);
+	const { requests } = stubReports();
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async (url: string) =>
+			url.includes("/reports/") ? requests(url) : Response.json([]),
+		),
+	);
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false } },
+	});
+	const router = createRouter({
+		routeTree: createRootRoute({
+			component: () => (
+				<QueryClientProvider client={client}>
+					<ThemeProvider initialTheme="light">
+						<TooltipProvider>
+							<AppShell
+								user={{ id: "user", name: "Ana", email: "ana@example.com" }}
+							>
+								<Reports
+									budgetId="report-budget"
+									currency="USD"
+									timezone="America/Los_Angeles"
+								/>
+							</AppShell>
+						</TooltipProvider>
+					</ThemeProvider>
+				</QueryClientProvider>
+			),
+		}),
+		history: createMemoryHistory(),
+	});
+	await render(<RouterProvider router={router} />);
+	await expect
+		.element(page.getByRole("table", { name: "Ranked spending categories" }))
+		.toBeVisible();
+}
+
+it.each([1280, 360])(
+	"keeps the command bar usable while the report scrolls at %ipx",
+	async (width) => {
+		await renderReportsInShell(width);
+		const scroller = document.documentElement;
+		expect(scroller.scrollWidth).toBeLessThanOrEqual(width);
+		const spacer = document.createElement("div");
+		spacer.style.height = "2000px";
+		page.getByRole("tabpanel").element().append(spacer);
+
+		window.scrollTo(0, 1500);
+		await expect.poll(() => window.scrollY).toBe(1500);
+		const bar = page.getByRole("region", { name: "Report controls" });
+		const box = bar.element().getBoundingClientRect();
+		expect(box.top).toBeGreaterThanOrEqual(0);
+		expect(box.bottom).toBeLessThan(150);
+		expect(box.right).toBeLessThanOrEqual(width);
+
+		const { start, apply } = await openCustomRange();
+		await start.fill("2026-05-10");
+		const form = apply.element().getBoundingClientRect();
+		expect(form.left).toBeGreaterThanOrEqual(0);
+		expect(form.right).toBeLessThanOrEqual(width);
+		expect(scroller.scrollWidth).toBeLessThanOrEqual(width);
+		await page.getByLabelText("End date").fill("2026-05-20");
+		await apply.click();
+		await expect
+			.element(page.getByRole("button", { name: /^Custom range: May 10/ }))
+			.toBeInViewport();
+	},
+);
+
 it("masks spending amounts while preserving the 60:40 chart split", async () => {
-	const month = currentReportMonth();
 	stubAmountsWorkspaceFetch(async (url) => {
 		if (url.includes("/reports/spending-breakdown?"))
 			return Response.json({
-				startMonth: month,
-				endMonth: month,
+				...MAY,
 				total: 10000,
 				items: [
 					{ categoryId: "food", categoryName: "Food", amount: 6000 },
@@ -195,8 +395,8 @@ it("masks spending amounts while preserving the 60:40 chart split", async () => 
 });
 
 it("masks monthly report totals and details without hiding dates or savings rates", async () => {
-	const month = currentReportMonth();
-	const range = { startMonth: month, endMonth: month };
+	const month = "2026-05";
+	const range = MAY;
 	stubAmountsWorkspaceFetch(async (url) => {
 		const [path] = url.split("?");
 		if (path.endsWith("/spending-breakdown"))
@@ -248,46 +448,9 @@ it("masks monthly report totals and details without hiding dates or savings rate
 	]);
 });
 
-it("accepts 60 months but does not fetch any report for a longer range", async () => {
-	const reportRequests = vi.fn(async (url: string) => {
-		const months = new URL(url, window.location.origin).searchParams;
-		return Response.json({
-			startMonth: months.get("startMonth"),
-			endMonth: months.get("endMonth"),
-			total: 0,
-			items: [],
-		});
-	});
-	vi.stubGlobal("fetch", reportRequests);
-	await renderReports();
-	await expect
-		.element(page.getByText("No spending in this date range."))
-		.toBeVisible();
-	const endMonth = page.getByLabelText("End month");
-	await endMonth.fill("2004-12");
-	await page.getByLabelText("Start month").fill("2000-01");
-	await expect
-		.poll(() => reportRequests.mock.lastCall?.[0])
-		.toBe(
-			"/api/budgets/report-budget/reports/spending-breakdown?startMonth=2000-01&endMonth=2004-12",
-		);
-	const requestCount = reportRequests.mock.calls.length;
-	const error = page.getByRole("alert");
-	await endMonth.fill("2005-01");
-	await expect
-		.element(error)
-		.toHaveTextContent("Please select a range of 60 months or fewer.");
-	await endMonth.fill("2026-12");
-	await expect.element(endMonth).toHaveValue("2026-12");
-	await page.getByRole("tab", { name: "Income vs. Expense" }).click();
-	await page.getByRole("tab", { name: "Net Worth" }).click();
-	await expect.element(error).toBeVisible();
-	expect(reportRequests).toHaveBeenCalledTimes(requestCount);
-});
-
 it("shows empty states for no spending and all-zero monthly income and expenses", async () => {
-	const month = currentReportMonth();
-	const range = { startMonth: month, endMonth: month };
+	const month = "2026-05";
+	const range = MAY;
 	vi.stubGlobal(
 		"fetch",
 		vi.fn(async (url: string) => {
@@ -315,8 +478,8 @@ it("shows empty states for no spending and all-zero monthly income and expenses"
 });
 
 it("renders refund-only negative monthly expenses without triggering empty state or negative bar heights", async () => {
-	const month = currentReportMonth();
-	const range = { startMonth: month, endMonth: month };
+	const month = "2026-05";
+	const range = MAY;
 	vi.stubGlobal(
 		"fetch",
 		vi.fn(async (url: string) => {
