@@ -38,6 +38,7 @@ import {
 	FX_RATE_SOURCES,
 	GOAL_ALLOCATION_MODES,
 	GOAL_KINDS,
+	GOAL_LINK_KINDS,
 	HOLDING_PRICING_SOURCES,
 	INVESTMENT_ASSET_CLASSES,
 	INVESTMENT_TRANSACTION_KINDS,
@@ -131,6 +132,17 @@ function attributedUserColumn() {
 	return text("attributed_user_id").references(() => user.id, {
 		onDelete: "set null",
 	});
+}
+
+/** The **Goal** a transaction or split line is linked to, in Forecast Mode. */
+function goalLinkColumns() {
+	return {
+		goalId: text("goal_id").references((): AnySQLiteColumn => goal.id, {
+			onDelete: "set null",
+		}),
+		/** Set exactly when `goalId` is; ignore it once `goalId` is null. */
+		goalLinkKind: text("goal_link_kind", { enum: GOAL_LINK_KINDS }),
+	};
 }
 
 /**
@@ -991,6 +1003,7 @@ export const transaction = sqliteTable(
 		reviewNote: text("review_note"),
 		/** Member Attribution: `null` is Shared. Inherited from the account. */
 		attributedUserId: attributedUserColumn(),
+		...goalLinkColumns(),
 		importId: text("import_id"),
 		/** The Bank Connection that imported this row; kept when it is removed. */
 		bankConnectionId: text("bank_connection_id").references(
@@ -1056,6 +1069,7 @@ export const transaction = sqliteTable(
 			table.externalTransactionId,
 		),
 		index("transaction_bank_connection_id_idx").on(table.bankConnectionId),
+		index("transaction_goal_id_idx").on(table.goalId),
 	],
 );
 
@@ -1080,6 +1094,7 @@ export const transactionSplit = sqliteTable(
 		memo: text("memo"),
 		/** Member Attribution: `null` is Shared. Inherits the parent, overridable. */
 		attributedUserId: attributedUserColumn(),
+		...goalLinkColumns(),
 		createdAt: integer("created_at", { mode: "timestamp_ms" })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
 			.notNull(),
@@ -1093,6 +1108,7 @@ export const transactionSplit = sqliteTable(
 		index("transaction_split_transferTransactionId_idx").on(
 			table.transferTransactionId,
 		),
+		index("transaction_split_goal_id_idx").on(table.goalId),
 	],
 );
 

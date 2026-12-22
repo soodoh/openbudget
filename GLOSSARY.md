@@ -160,6 +160,10 @@ _Avoid_: Account link, goal split
 An outflow linked to a **Save Up** **Goal** in **Forecast Mode** that reduces the goal's funded balance while excluding the purchase from monthly **Actual** budget spending.
 _Avoid_: Goal expense, goal withdrawal
 
+**Contribution**:
+A transaction or split line linked to a **Goal** in **Forecast Mode** that adds its amount to the goal's funded balance without changing monthly **Actual**.
+_Avoid_: Goal deposit, goal credit
+
 ### Debt & Wealth
 
 **Loan Account**:
