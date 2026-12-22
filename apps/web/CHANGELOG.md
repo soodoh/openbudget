@@ -1,5 +1,11 @@
 # web
 
+## 0.67.1
+
+### Patch Changes
+
+- 31f351e: The Investment Account page no longer scrolls sideways on a phone: its tabs wrap to a second line.
+
 ## 0.67.0
 
 ### Minor Changes
