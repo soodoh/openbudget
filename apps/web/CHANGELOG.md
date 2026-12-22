@@ -1,5 +1,11 @@
 # web
 
+## 0.64.0
+
+### Minor Changes
+
+- 3b6c9ac: Add off-budget Loan Accounts for mortgages and auto, student, personal, medical and other debt. Each stores its APR, minimum monthly payment, escrow and fees, and payment due day. Pay Down Goals use those terms, and Fresh Start and Budget Backups carry them over.
+
 ## 0.63.3
 
 ### Patch Changes

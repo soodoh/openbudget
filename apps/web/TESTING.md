@@ -155,7 +155,9 @@ cd apps/web && bun run test:run <file> --silent=false
   stub file and one `REPORT_STUBS` line; a changed one edits only its stub.
 - **Account fixtures:** Component tests build `AccountSummary` values with
   `makeAccount` from `src/__tests__/account-fixture.ts`, passing only the fields
-  the test cares about.
+  the test cares about. Tests and visual specs build `RecurringOccurrenceDto`
+  values the same way, with `makeRecurringOccurrence` from
+  `src/__tests__/recurring-fixture.ts`.
 
 Vitest failure screenshots and other generated artifacts are written under
 `.vitest/` and are ignored by Git.
