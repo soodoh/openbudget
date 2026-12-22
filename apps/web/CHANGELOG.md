@@ -1,5 +1,11 @@
 # web
 
+## 0.64.1
+
+### Patch Changes
+
+- c510c9d: Label Investment Accounts as "Investment" and Loan Accounts as "Loan" in the transfer suggestions and the transfer account list, instead of "Tracking".
+
 ## 0.64.0
 
 ### Minor Changes
