@@ -13,7 +13,7 @@
 		"test": "bun --bun vitest",
 		"test:run": "bun --bun vitest run",
 		"test:smoke": "bun --bun vite build --logLevel warn && bun run scripts/smoke-production.ts",
-		"typecheck": "bun run build && tsc --noEmit",
+		"typecheck": "bun scripts/generate-route-tree.ts && tsc --noEmit",
 		"test:e2e": "playwright test",
 		"test:e2e:ui": "playwright test --ui"
 	},
@@ -45,6 +45,7 @@
 	"devDependencies": {
 		"@playwright/test": "^1.66.1",
 		"@seriousme/openapi-schema-validator": "^2.12.0",
+		"@tanstack/router-generator": "^1.169.1",
 		"@types/bun": "^1.5.0",
 		"@types/react": "^19.3.4",
 		"@types/react-dom": "^19.3.0",
