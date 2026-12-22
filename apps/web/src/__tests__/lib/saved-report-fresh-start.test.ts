@@ -123,6 +123,9 @@ describe("Fresh Start Saved Reports", () => {
 			new CategoryService(db)
 				.listGroupsWithCategories(budgetId)
 				.find((row) => row.name === name)?.id as string,
+		goal: (budgetId: string, name: string) =>
+			new GoalService(db).list(budgetId).goals.find((row) => row.name === name)
+				?.id as string,
 		category: (budgetId: string, name: string) =>
 			new CategoryService(db)
 				.listGroupsWithCategories(budgetId)
@@ -183,35 +186,61 @@ describe("Fresh Start Saved Reports", () => {
 	});
 
 	it.each(["forecast", "zero_based"] as const)(
-		"drops Goal filters, and keeps Include Spend from Goal only between Forecast Budgets (to %s)",
+		"carries the worked example's Goal filters only into Forecast Mode (to %s)",
 		(targetMode) => {
 			createSource("forecast");
 			const checking = addAccount("Checking");
-			const japan = new GoalService(db).create(
-				sourceId,
-				{ name: "Japan Trip", targetAmount: 500_000 },
-				"owner",
-			).id;
-			save("Japan", {
+			const goals = new GoalService(db);
+			const [emergencyFund, oldVacation] = [
+				"Emergency Fund",
+				"Old Vacation",
+			].map(
+				(name) =>
+					goals.create(sourceId, { name, targetAmount: 500_000 }, "owner").id,
+			);
+			goals.update(sourceId, oldVacation, { isArchived: true }, "owner");
+			save("Both", {
 				filters: {
-					include: { goalIds: [japan], accountIds: [checking] },
+					include: {
+						goalIds: [emergencyFund, oldVacation],
+						accountIds: [checking],
+					},
 					includeSpendFromGoal: true,
 				},
 			});
-			save("Not Japan", { filters: { exclude: { goalIds: [japan] } } });
+			save("Old Vacation only", {
+				filters: { include: { goalIds: [oldVacation] } },
+			});
+			save("Excluded", {
+				filters: { exclude: { goalIds: [emergencyFund, oldVacation] } },
+			});
 			const originals = storedReports(sourceId);
 
 			const fresh = freshStart(targetMode);
 
+			const newEmergencyFund =
+				targetMode === "forecast"
+					? [copyOf.goal(fresh.id, "Emergency Fund")]
+					: [];
 			const setting = targetMode === "forecast" && {
 				includeSpendFromGoal: true,
 			};
-			expect(storedReports(fresh.id).map((row) => row.filters)).toEqual([
+			const copies = storedReports(fresh.id);
+			expect(copies.map((row) => row.name)).toEqual([
+				"Both",
+				"Old Vacation only",
+				"Excluded",
+			]);
+			expect(copies.map((row) => row.filters)).toEqual([
 				reportFiltersInput.parse({
-					include: { accountIds: [copyOf.account(fresh.id, "Checking")] },
+					include: {
+						goalIds: newEmergencyFund,
+						accountIds: [copyOf.account(fresh.id, "Checking")],
+					},
 					...setting,
 				}),
 				reportFiltersInput.parse({}),
+				reportFiltersInput.parse({ exclude: { goalIds: newEmergencyFund } }),
 			]);
 			expect(storedReports(sourceId)).toEqual(originals);
 		},
