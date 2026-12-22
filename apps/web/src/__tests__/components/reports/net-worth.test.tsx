@@ -55,7 +55,7 @@ const NOTE =
 	"Valuation and snapshot changes have no transactions, so this total can differ from the change in Net Worth.";
 
 async function openNetWorth(options: Parameters<typeof stubReports>[0] = {}) {
-	const stub = stubReports({ "net-worth": POINTS, ...options });
+	const stub = stubReports({ "net-worth": { points: POINTS }, ...options });
 	await renderReportsPage();
 	await page.getByRole("tab", { name: "Net Worth" }).click();
 	return stub;
@@ -220,7 +220,7 @@ it("masks figures, axis values, tooltips and labels with Hide Amounts", async ()
 });
 
 it("explains a range with no month-end and no today", async () => {
-	await openNetWorth({ "net-worth": [] });
+	await openNetWorth({ "net-worth": { points: [] } });
 	await expect
 		.element(
 			page.getByText(

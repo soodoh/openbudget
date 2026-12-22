@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { db } from "@/db";
 import { requireBudgetAccess } from "@/lib/auth-middleware";
 import { parseReportGroupingParam } from "@/lib/contracts/report-grouping";
-import { respondWithReport } from "@/lib/report-route";
+import { readReportComparison, respondWithReport } from "@/lib/report-route";
 import { ServiceError } from "@/lib/services/payee-service";
 import { ReportService } from "@/lib/services/report-service";
 
@@ -23,6 +23,7 @@ export const Route = createFileRoute(
 						period,
 						filters,
 						grouping,
+						readReportComparison(searchParams),
 					);
 				});
 			},

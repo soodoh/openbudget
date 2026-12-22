@@ -1,5 +1,5 @@
 import type { ReportHandler } from "@/__tests__/components/reports/report-stub";
-import type { NetWorthPoint } from "@/lib/contracts/planning";
+import type { NetWorthPoint, NetWorthReport } from "@/lib/contracts/planning";
 
 const MAY_NET_WORTH: NetWorthPoint[] = [
 	{
@@ -15,8 +15,9 @@ const MAY_NET_WORTH: NetWorthPoint[] = [
 	},
 ];
 
-export function netWorthStub(
-	points: NetWorthPoint[] = MAY_NET_WORTH,
-): ReportHandler {
-	return (_params, range) => ({ ...range, points });
+export function netWorthStub({
+	points = MAY_NET_WORTH,
+	comparison,
+}: Partial<Pick<NetWorthReport, "points" | "comparison">> = {}): ReportHandler {
+	return (_params, range) => ({ ...range, points, comparison });
 }

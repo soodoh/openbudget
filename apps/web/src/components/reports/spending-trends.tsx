@@ -12,6 +12,7 @@ import {
 	ReportError,
 	ReportLoading,
 	type ReportProps,
+	ReportStats,
 	ReportTable,
 	useReportAmount,
 } from "@/components/reports/report-layout";
@@ -23,7 +24,10 @@ import {
 } from "@/components/reports/spending-trends-chart";
 import { Button } from "@/components/ui/button";
 import type { Month } from "@/lib/contracts/common";
-import type { SpendingTrendsSeries } from "@/lib/contracts/planning";
+import {
+	type SpendingTrendsSeries,
+	spendingTrendsTotal,
+} from "@/lib/contracts/planning";
 import type { ReportDrillDownTargetInput } from "@/lib/contracts/report-drill-down";
 import { useSpendingTrends } from "@/lib/hooks/use-reports";
 
@@ -48,8 +52,14 @@ export function SpendingTrends({
 	period,
 	filters,
 	filtered,
+	comparison,
 }: ReportProps) {
-	const { data, error } = useSpendingTrends(budgetId, period, filters);
+	const { data, error } = useSpendingTrends(
+		budgetId,
+		period,
+		filters,
+		comparison,
+	);
 	const money = useReportAmount(currency);
 	const figureButton = useReportFigureButton();
 	const [selected, setSelected] = useState<Selected | null>(null);
@@ -192,9 +202,32 @@ export function SpendingTrends({
 		],
 	};
 
+	// The whole report's total, whichever Category Group is showing.
+	const total = spendingTrendsTotal(data);
+
 	return (
 		<div ref={view}>
 			<ReportBody range={data}>
+				<ReportStats
+					comparison={data.comparison}
+					currency={currency}
+					stats={[
+						{
+							label: "Total Spending",
+							measure: { figure: ({ total }) => total, better: "lower" },
+							value: (
+								<ReportFigure
+									id="spending-trends-total"
+									title="Total Spending"
+									target={{ role: "expense" }}
+									amount={total}
+								>
+									{money(total)}
+								</ReportFigure>
+							),
+						},
+					]}
+				/>
 				{selected && (
 					<Button
 						type="button"
