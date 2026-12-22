@@ -639,3 +639,35 @@ it("shows a Viewer the notice, and no way to change Saved Reports", async () => 
 		requests.mock.calls.filter(([, init]) => init?.method !== undefined),
 	).toEqual([]);
 });
+
+it("stays open while a delete is in flight, so the page lets go of the deleted report", async () => {
+	const { requests } = stubReports({
+		savedReports: savedReportsStub([saved({ name: "Food" })]),
+	});
+	let release = () => {};
+	const held = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async (url: string, init?: RequestInit) => {
+			if (init?.method === "DELETE") await held;
+			return requests(url, init);
+		}),
+	);
+	await renderReportsPage();
+	await load("Food");
+	await manage();
+	await button("Delete Food").click();
+	await button("Confirm Delete").click();
+	await expect.element(button("Confirm Delete")).toBeDisabled();
+
+	await expect.element(button("Close")).not.toBeInTheDocument();
+	await userEvent.keyboard("{Escape}");
+	release();
+	await expect.element(dialog.getByText("No Saved Reports yet.")).toBeVisible();
+	await closeDialog();
+
+	await expect.element(button("Saved Reports")).toBeVisible();
+	expect(saveChanges.elements()).toHaveLength(0);
+});

@@ -49,15 +49,34 @@ export function SavedReportManager({
 	onClose: () => void;
 	returnFocus: RefObject<HTMLButtonElement | null>;
 }) {
+	// Held here, and the dialog kept open while one is pending: the callbacks that
+	// tell the page about a change don't run once their component unmounts.
+	const rename = useUpdateSavedReport(props.budgetId);
+	const reorder = useReorderSavedReports(props.budgetId);
+	const remove = useDeleteSavedReport(props.budgetId);
+	const pending = rename.isPending || reorder.isPending || remove.isPending;
+
+	function reset() {
+		rename.reset();
+		reorder.reset();
+		remove.reset();
+	}
+
 	return (
 		<Dialog
 			open={open}
 			onOpenChange={(next) => {
-				if (!next) onClose();
+				if (next || pending) return;
+				reset();
+				onClose();
 			}}
 		>
-			<DialogContent className="sm:max-w-lg" finalFocus={returnFocus}>
-				<ManagerPanels {...props} />
+			<DialogContent
+				className="sm:max-w-lg"
+				finalFocus={returnFocus}
+				showCloseButton={!pending}
+			>
+				<ManagerPanels {...props} {...{ rename, reorder, remove, reset }} />
 			</DialogContent>
 		</Dialog>
 	);
@@ -69,19 +88,24 @@ function ManagerPanels({
 	reportTypes,
 	onRenamed,
 	onDeleted,
-}: ManagerProps) {
+	rename,
+	reorder,
+	remove,
+	reset,
+}: ManagerProps & {
+	rename: ReturnType<typeof useUpdateSavedReport>;
+	reorder: ReturnType<typeof useReorderSavedReports>;
+	remove: ReturnType<typeof useDeleteSavedReport>;
+	/** Clears the errors of all three. */
+	reset: () => void;
+}) {
 	const { data, isError } = useSavedReports(budgetId);
 	const [panel, setPanel] = useState<Panel>({ kind: "list" });
-	const rename = useUpdateSavedReport(budgetId);
-	const reorder = useReorderSavedReports(budgetId);
-	const remove = useDeleteSavedReport(budgetId);
 	const pending = rename.isPending || reorder.isPending || remove.isPending;
 	const error = rename.error ?? reorder.error ?? remove.error;
 
 	function navigate(next: Panel) {
-		rename.reset();
-		reorder.reset();
-		remove.reset();
+		reset();
 		setPanel(next);
 	}
 
