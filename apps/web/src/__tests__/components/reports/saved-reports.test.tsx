@@ -228,7 +228,9 @@ it.each([
 			await expect
 				.element(tab(tabName))
 				.toHaveAttribute("aria-selected", "true");
-			await expect.poll(() => lastQuery(urls(), report)).toEqual(query);
+			await expect
+				.poll(() => lastQuery(urls(), report))
+				.toEqual({ ...query, comparison: "prior_period" });
 			expect(modified.elements()).toHaveLength(0);
 		}
 	},
@@ -279,7 +281,7 @@ it("lets a Viewer load a report and explore, without a save control or changing 
 		.toMatchObject({ filters: FOOD_WITHOUT_STORE_B });
 });
 
-it("returns Include current month to its default on load", async () => {
+it("returns Include current month and the comparison to their defaults on load", async () => {
 	stubReports({
 		savedReports: savedReportsStub([
 			saved({
@@ -296,11 +298,15 @@ it("returns Include current month to its default on load", async () => {
 	});
 	await includeCurrentMonth.click();
 	await expect.element(includeCurrentMonth).toBeChecked();
-	// It is not part of the saved setup.
+	const compareWith = page.getByRole("combobox", { name: "Compare with" });
+	await compareWith.selectOptions("Trailing average");
+	await expect.element(compareWith).toHaveValue("trailing_average");
+	// Neither is part of the saved setup.
 	expect(modified.elements()).toHaveLength(0);
 
 	await load("Income");
 	await expect.element(includeCurrentMonth).not.toBeChecked();
+	await expect.element(compareWith).toHaveValue("prior_period");
 });
 
 it.each(["editor", "viewer"] as const)(

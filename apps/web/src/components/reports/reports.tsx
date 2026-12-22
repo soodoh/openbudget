@@ -4,6 +4,7 @@ import { DrillDownDrawer } from "@/components/reports/drill-down-drawer";
 import { IncomeExpense } from "@/components/reports/income-expense";
 import { NetWorth } from "@/components/reports/net-worth";
 import { ReportCommandBar } from "@/components/reports/report-command-bar";
+import { ReportComparisonSelect } from "@/components/reports/report-comparison";
 import {
 	ReportDrillDownContext,
 	type ReportFigureSource,
@@ -20,6 +21,7 @@ import {
 import { SpendingBreakdown } from "@/components/reports/spending-breakdown";
 import { SpendingTrends } from "@/components/reports/spending-trends";
 import type { BudgetMode } from "@/lib/contracts/common";
+import { DEFAULT_REPORT_COMPARISON } from "@/lib/contracts/report-comparison";
 import { NO_REPORT_FILTERS } from "@/lib/contracts/report-filters";
 import { DEFAULT_REPORT_GROUPING } from "@/lib/contracts/report-grouping";
 import type { ReportPeriod } from "@/lib/contracts/report-period";
@@ -78,6 +80,7 @@ export function Reports({
 		preset: "this_month",
 	});
 	const [filters, setFilters] = useState(NO_REPORT_FILTERS);
+	const [comparison, setComparison] = useState(DEFAULT_REPORT_COMPARISON);
 	const [grouping, setGrouping] = useState(DEFAULT_REPORT_GROUPING);
 	const [reportType, setReportType] = useState<ReportType>(reportTabs[0].type);
 	const tab =
@@ -123,6 +126,8 @@ export function Reports({
 		setPeriod(report.period);
 		setFilters(report.filters);
 		setGrouping(report.groupingMode ?? DEFAULT_REPORT_GROUPING);
+		// Not saved, so a load returns it to its default.
+		setComparison(DEFAULT_REPORT_COMPARISON);
 		setSavedReport(report);
 		setLoads((count) => count + 1);
 		setDrillDown(null);
@@ -175,6 +180,9 @@ export function Reports({
 						onFiltersChange={setFilters}
 					/>
 				}
+				comparison={
+					<ReportComparisonSelect value={comparison} onChange={setComparison} />
+				}
 			/>
 			<Tabs.Root
 				value={tab.type}
@@ -215,6 +223,7 @@ export function Reports({
 								period={period}
 								filters={filters}
 								filtered={activeReportFilters(filters, scope).length > 0}
+								comparison={comparison}
 								mode={mode}
 								grouping={grouping}
 								onGroupingChange={setGrouping}

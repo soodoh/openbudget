@@ -179,7 +179,7 @@ export async function renderReportsInShell(width: number) {
 }
 
 export const requestUrl = (report: string, query: string) =>
-	`/api/budgets/report-budget/reports/${report}?${query}`;
+	`/api/budgets/report-budget/reports/${report}?${query}&comparison=prior_period`;
 
 /** One line per report; its types, default response and handler are its file's. */
 const REPORT_STUBS = {

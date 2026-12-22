@@ -48,6 +48,7 @@ export function ReportCommandBar({
 	onPeriodChange,
 	savedReports,
 	filters,
+	comparison,
 	saveReport,
 }: {
 	period: ReportPeriod;
@@ -57,6 +58,8 @@ export function ReportCommandBar({
 	savedReports: React.ReactNode;
 	/** The filter control. */
 	filters: React.ReactNode;
+	/** The control for what headline figures are compared with. */
+	comparison: React.ReactNode;
 	/** The control that saves the report, for the members who can. */
 	saveReport: React.ReactNode;
 }) {
@@ -74,6 +77,7 @@ export function ReportCommandBar({
 				onPeriodChange={onPeriodChange}
 			/>
 			{filters}
+			{comparison}
 			{saveReport}
 		</section>
 	);

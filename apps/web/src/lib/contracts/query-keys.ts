@@ -2,6 +2,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import type { FreshStartReviewStepId } from "./budget";
 import type { Month } from "./common";
 import type { TransactionListFilter } from "./ledger";
+import type { ReportComparisonKind } from "./report-comparison";
 import type { ReportDrillDownTargetInput } from "./report-drill-down";
 import type { ReportFilters } from "./report-filters";
 import type { ReportGroupingMode } from "./report-grouping";
@@ -117,28 +118,50 @@ export const queryKeys = {
 		budgetId: string,
 		period: ReportPeriod,
 		filters: ReportFilters,
-	) => [...reports(budgetId), "spending-breakdown", period, filters] as const,
+		comparison?: ReportComparisonKind,
+	) =>
+		[
+			...reports(budgetId),
+			"spending-breakdown",
+			period,
+			filters,
+			comparison,
+		] as const,
 	spendingTrends: (
 		budgetId: string,
 		period: ReportPeriod,
 		filters: ReportFilters,
-	) => [...reports(budgetId), "spending-trends", period, filters] as const,
-	/** `grouping` comes last, so the keys of one report differ only there. */
+		comparison?: ReportComparisonKind,
+	) =>
+		[
+			...reports(budgetId),
+			"spending-trends",
+			period,
+			filters,
+			comparison,
+		] as const,
+	/** The view options come last, so the keys of one report differ only there. */
 	incomeExpense: (
 		budgetId: string,
 		period: ReportPeriod,
 		filters: ReportFilters,
 		grouping: ReportGroupingMode,
+		comparison?: ReportComparisonKind,
 	) =>
 		[
 			...reports(budgetId),
 			"income-expense",
 			period,
 			filters,
-			grouping,
+			{ grouping, comparison },
 		] as const,
-	netWorth: (budgetId: string, period: ReportPeriod, filters: ReportFilters) =>
-		[...reports(budgetId), "net-worth", period, filters] as const,
+	netWorth: (
+		budgetId: string,
+		period: ReportPeriod,
+		filters: ReportFilters,
+		comparison?: ReportComparisonKind,
+	) =>
+		[...reports(budgetId), "net-worth", period, filters, comparison] as const,
 	/** `search` comes last, so the keys of one figure differ only there. */
 	reportDrillDown: (
 		budgetId: string,

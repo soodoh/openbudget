@@ -1,9 +1,9 @@
 import type { ReportHandler } from "@/__tests__/components/reports/report-stub";
 import type { SpendingTrendsReport } from "@/lib/contracts/planning";
 
-type Trends = Pick<SpendingTrendsReport, "months" | "groups">;
+type Trends = Pick<SpendingTrendsReport, "months" | "groups" | "comparison">;
 
-const MAY_TRENDS: Trends = {
+export const MAY_TRENDS: Trends = {
 	months: ["2026-05"],
 	groups: [
 		{
