@@ -618,7 +618,6 @@ describe("Migration Import: Monarch Money multi-file Transactions CSV", () => {
 			bundle: {
 				transactionsFiles: [{ fileName: "tx.csv", contents: csv }],
 				balanceHistoryFile: { fileName: "balances.csv", contents: "Date\n" },
-				budgetFile: { fileName: "budget.csv", contents: "Category\n" },
 				overrides: { mode: "zero_based" },
 			},
 		});
@@ -628,10 +627,6 @@ describe("Migration Import: Monarch Money multi-file Transactions CSV", () => {
 				expect.objectContaining({
 					code: "monarch_balance_history_not_yet_imported",
 					message: expect.stringContaining("balances.csv"),
-				}),
-				expect.objectContaining({
-					code: "monarch_budget_csv_not_yet_imported",
-					message: expect.stringContaining("budget.csv"),
 				}),
 				expect.objectContaining({
 					code: "monarch_overrides_not_yet_applied",
