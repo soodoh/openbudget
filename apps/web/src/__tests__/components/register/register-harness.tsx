@@ -15,11 +15,13 @@ import type { PendingTransactionDto } from "@/lib/contracts/bank-sync";
 import type { BudgetMode, BudgetRole } from "@/lib/contracts/common";
 import type { GoalDto } from "@/lib/contracts/goals";
 import type {
+	AccountSummary,
 	AttachmentSummary,
 	BulkTransactionInput,
 	TagSummary,
 	TransactionDto,
 } from "@/lib/contracts/ledger";
+import type { ScheduledTransactionDto } from "@/lib/contracts/planning";
 import type {
 	PreviewTransactionRuleInput,
 	TransactionRulePreview,
@@ -61,7 +63,15 @@ export function makeTransaction(
 	};
 }
 
+type NamedRow = { id: string; name: string };
+
 export interface RegisterApiOptions {
+	/** The Budget's accounts; one Checking account by default. */
+	accounts?: AccountSummary[];
+	/** The grid's Category Groups; "Everyday" with "Coffee" by default. */
+	groups?: { id: string; name: string; categories: NamedRow[] }[];
+	/** Scheduled Transactions the Scheduled section lists. */
+	scheduled?: ScheduledTransactionDto[];
 	/** Zero-Based Mode unless a test needs Forecast Mode. */
 	mode?: BudgetMode;
 	/** The Budget's Goals, in Forecast Mode only. */
@@ -168,6 +178,22 @@ export function stubRegisterApi(
 	role: BudgetRole,
 	rows: TransactionDto[],
 	{
+		accounts = [
+			makeAccount({
+				id: registerAccountId,
+				budgetId: registerBudgetId,
+				name: "Checking",
+				type: "checking",
+			}),
+		],
+		groups = [
+			{
+				id: "g-everyday",
+				name: "Everyday",
+				categories: [{ id: "c-coffee", name: "Coffee" }],
+			},
+		],
+		scheduled = [],
 		mode = "zero_based",
 		goals = [],
 		goalLinkFailure,
@@ -208,19 +234,12 @@ export function stubRegisterApi(
 							role,
 						},
 					]);
-				if (url === `${api}/accounts`)
-					return Response.json([
-						makeAccount({
-							id: registerAccountId,
-							budgetId: registerBudgetId,
-							name: "Checking",
-							type: "checking",
-						}),
-					]);
+				if (url === `${api}/accounts`) return Response.json(accounts);
 				if (url.startsWith(`${api}/transactions?`)) {
 					const params = new URL(url, "http://localhost").searchParams;
 					transactionListRequests.push(url);
 					const tagIds = params.getAll("tagIds");
+					const reviewStatus = params.get("reviewStatus");
 					const counted = transactions
 						.map((tx) => ({
 							...tx,
@@ -232,6 +251,7 @@ export function stubRegisterApi(
 							(tx) =>
 								(params.get("hasAttachments") !== "true" ||
 									(tx.attachmentCount ?? 0) > 0) &&
+								(!reviewStatus || tx.reviewStatus === reviewStatus) &&
 								(tagIds.length === 0 ||
 									tx.tags.some((tag) => tagIds.includes(tag.id))),
 						);
@@ -244,13 +264,7 @@ export function stubRegisterApi(
 				if (url.startsWith(`${api}/grid?`))
 					return Response.json({
 						currency: "USD",
-						groups: [
-							{
-								id: "g-everyday",
-								name: "Everyday",
-								categories: [{ id: "c-coffee", name: "Coffee" }],
-							},
-						],
+						groups,
 					});
 				if (url === `${api}/goals` && mode === "forecast")
 					return Response.json({
@@ -261,7 +275,8 @@ export function stubRegisterApi(
 				if (url === `${api}/tags`) return Response.json(tags);
 				if (url === `${api}/imports/mappings`) return Response.json([]);
 				if (url === `${api}/payees`) return Response.json([]);
-				if (url === `${api}/scheduled-transactions`) return Response.json([]);
+				if (url === `${api}/scheduled-transactions`)
+					return Response.json(scheduled);
 				if (url === `${api}/bank-sync/pending`)
 					return Response.json(pendingRows);
 			}
@@ -410,6 +425,47 @@ export interface RenderRegisterOptions {
 	routes?: Record<string, () => React.ReactNode>;
 }
 
+/**
+ * The Register mounted in a memory router, so its links resolve. Omit
+ * `accountId` for the All Accounts view.
+ */
+export function registerInRouter(
+	props: React.ComponentProps<typeof TransactionRegister>,
+	queryClient: QueryClient,
+	routes: NonNullable<RenderRegisterOptions["routes"]> = {},
+) {
+	const root = createRootRoute({
+		component: () => (
+			<QueryClientProvider client={queryClient}>
+				<Outlet />
+			</QueryClientProvider>
+		),
+	});
+	const registerPath = props.accountId
+		? `budgets/$budgetId/accounts/$accountId`
+		: `budgets/$budgetId/accounts`;
+	const router = createRouter({
+		routeTree: root.addChildren([
+			createRoute({
+				getParentRoute: () => root,
+				path: registerPath,
+				component: () => <TransactionRegister {...props} />,
+			}),
+			...Object.entries(routes).map(([path, component]) =>
+				createRoute({ getParentRoute: () => root, path, component }),
+			),
+		]),
+		history: createMemoryHistory({
+			initialEntries: [
+				props.accountId
+					? `/budgets/${props.budgetId}/accounts/${props.accountId}`
+					: `/budgets/${props.budgetId}/accounts`,
+			],
+		}),
+	});
+	return { router, element: <RouterProvider router={router} /> };
+}
+
 /** Renders the Register for one account, with a fresh QueryClient by default. */
 export function renderRegister(
 	props: React.ComponentProps<typeof TransactionRegister> = {
@@ -434,34 +490,10 @@ export function renderRegister(
 			),
 		};
 	}
-	const root = createRootRoute({
-		component: () => (
-			<QueryClientProvider client={queryClient}>
-				<Outlet />
-			</QueryClientProvider>
-		),
-	});
-	const registerPath = `budgets/$budgetId/accounts/$accountId`;
-	const router = createRouter({
-		routeTree: root.addChildren([
-			createRoute({
-				getParentRoute: () => root,
-				path: registerPath,
-				component: () => <TransactionRegister {...props} />,
-			}),
-			...Object.entries(routes).map(([path, component]) =>
-				createRoute({ getParentRoute: () => root, path, component }),
-			),
-		]),
-		history: createMemoryHistory({
-			initialEntries: [
-				`/budgets/${props.budgetId}/accounts/${props.accountId}`,
-			],
-		}),
-	});
+	const { router, element } = registerInRouter(props, queryClient, routes);
 	return {
 		queryClient,
 		router,
-		renderResult: render(<RouterProvider router={router} />),
+		renderResult: render(element),
 	};
 }

@@ -1,5 +1,11 @@
 # web
 
+## 0.51.2
+
+### Patch Changes
+
+- e730acc: Keep the Register's Add Scheduled button inside its card on narrow screens.
+
 ## 0.51.1
 
 ### Patch Changes
