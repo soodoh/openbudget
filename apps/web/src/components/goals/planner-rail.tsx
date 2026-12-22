@@ -43,6 +43,23 @@ export interface PlannerRailSection {
 	content: React.ReactNode;
 }
 
+/** One rail section under its heading, on any planner rail. */
+export function PlannerRailSectionView({
+	section,
+}: {
+	section: PlannerRailSection;
+}) {
+	return (
+		<div className="p-2.5">
+			<div className="mb-1.5 flex items-center justify-between px-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+				<span>{section.title}</span>
+				{section.trailingHeader && <span>{section.trailingHeader}</span>}
+			</div>
+			{section.content}
+		</div>
+	);
+}
+
 export function PlannerRail({
 	goals,
 	selected,
@@ -369,15 +386,7 @@ export function PlannerRail({
 
 					{/* Extension seam for the Loan Planner (#51) */}
 					{extraSections.map((section) => (
-						<div key={section.id} className="p-2.5">
-							<div className="mb-1.5 flex items-center justify-between px-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-								<span>{section.title}</span>
-								{section.trailingHeader && (
-									<span>{section.trailingHeader}</span>
-								)}
-							</div>
-							{section.content}
-						</div>
+						<PlannerRailSectionView key={section.id} section={section} />
 					))}
 				</CardContent>
 			</Card>

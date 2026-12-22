@@ -1,5 +1,35 @@
 # web
 
+## 0.67.2
+
+### Patch Changes
+
+- f510d8e: Keep the Dashboard Cash Flow chart's month labels apart on a phone, with or without Hide Amounts.
+
+## 0.67.1
+
+### Patch Changes
+
+- 31f351e: The Investment Account page no longer scrolls sideways on a phone: its tabs wrap to a second line.
+
+## 0.67.0
+
+### Minor Changes
+
+- 3775f76: Forecast Mode reports can be filtered by Goal, and can include Spend from Goal purchases as spending. Saved Reports keep both settings, and the drill-down marks rows linked to a Goal.
+
+## 0.66.1
+
+### Patch Changes
+
+- 578358f: Every public API `PATCH` request that changes nothing now answers `400 invalid_request`: an empty body, one with only unrecognised fields, or a transaction update with only `allow_reconciled_override`. This applies to accounts, payees, tags, transactions, targets and scheduled transactions, which used to answer as though the update had worked. Send at least one field to change.
+
+## 0.66.0
+
+### Minor Changes
+
+- 5185731: The new Loan Planner page, in both Budget Modes, shows when each open Loan Account is paid off at its minimum payment, with total interest, an Amortization Schedule, this month's estimated interest and escrow, and a switch for posting interest automatically.
+
 ## 0.65.0
 
 ### Minor Changes

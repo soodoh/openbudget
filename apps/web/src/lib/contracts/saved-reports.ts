@@ -80,11 +80,12 @@ export function reportSetupRefusal(
 		return `${label} can't group by ${REPORT_GROUPING_LABELS[groupingMode]} in ${BUDGET_MODE_LABELS[mode]}`;
 	}
 	const dimensions = REPORT_TYPE_FILTER_DIMENSIONS[reportType];
-	return listReportFilters(filters).every(({ dimension }) =>
-		dimensions.includes(dimension),
-	)
-		? null
-		: `${label} doesn't support all of these filters`;
+	const supported =
+		listReportFilters(filters).every(({ dimension }) =>
+			dimensions.includes(dimension),
+		) &&
+		(dimensions.includes("goal") || !filters.includeSpendFromGoal);
+	return supported ? null : `${label} doesn't support all of these filters`;
 }
 
 /** Whether two setups show the same report. The order of filter values is ignored. */
@@ -99,6 +100,7 @@ function setupKey({ reportType, groupingMode, period, filters }: ReportSetup) {
 		reportPeriodParams(period).toString(),
 		filterKeys(filters),
 		filters.tagMatch,
+		filters.includeSpendFromGoal === true,
 	]);
 }
 
