@@ -7,7 +7,17 @@
  *   Match and Payee rows paired with open occurrences by global matching.
  * Write policy (which state allows which action) stays with the callers.
  */
-import { and, asc, between, eq, gt, inArray, or, sql } from "drizzle-orm";
+import {
+	and,
+	asc,
+	between,
+	eq,
+	exists,
+	gt,
+	inArray,
+	or,
+	sql,
+} from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import {
 	category,
@@ -15,6 +25,7 @@ import {
 	payee,
 	scheduledTransaction,
 	scheduledTransactionOccurrence,
+	scheduledTransactionSplit,
 	transaction,
 } from "@/db/schema";
 import {
@@ -399,6 +410,38 @@ export function loadRecordedOccurrences(
 export const RECURRING_MATCH_WINDOW_DAYS = 7;
 
 const transferAccount = alias(financialAccount, "recurring_transfer_account");
+const closedAccount = alias(financialAccount, "recurring_closed_account");
+
+/**
+ * Whether a schedule's account, transfer destination or any split's transfer
+ * destination is closed, so that posting it is refused.
+ */
+function postsToClosedAccount(db: DbExecutor) {
+	const splitDestinationIds = db
+		.select({ id: scheduledTransactionSplit.transferAccountId })
+		.from(scheduledTransactionSplit)
+		.where(
+			eq(
+				scheduledTransactionSplit.scheduledTransactionId,
+				scheduledTransaction.id,
+			),
+		);
+	return sql<boolean>`${exists(
+		db
+			.select({ id: closedAccount.id })
+			.from(closedAccount)
+			.where(
+				and(
+					eq(closedAccount.closed, true),
+					or(
+						eq(closedAccount.id, scheduledTransaction.accountId),
+						eq(closedAccount.id, scheduledTransaction.transferAccountId),
+						inArray(closedAccount.id, splitDestinationIds),
+					),
+				),
+			),
+	)}`.mapWith(Boolean);
+}
 
 /**
  * Every Scheduled Transaction of the budget with its display joins, in id
@@ -422,6 +465,7 @@ export function loadBudgetSchedules(db: DbExecutor, budgetId: string) {
 			payeeId: scheduledTransaction.payeeId,
 			payeeName: payee.name,
 			categoryName: category.name,
+			cannotPost: postsToClosedAccount(db),
 		})
 		.from(scheduledTransaction)
 		.innerJoin(
