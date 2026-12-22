@@ -5,8 +5,13 @@
  */
 import { expect } from "vitest";
 import type { Locator } from "vitest/browser";
+import { VISUAL_VIEWPORTS } from "../visual-browser-options.mjs";
 import { parkPointer } from "./fixtures/pointer";
-import { settleVisualFrame } from "./helpers";
+import {
+	settleVisualFrame,
+	setVisualViewport,
+	type VisualViewportPreset,
+} from "./helpers";
 
 export interface CaptureOptions {
 	/**
@@ -53,4 +58,28 @@ export async function captureVisual(
 	await settleVisualFrame();
 	if (!clipped) assertFits(target.element(), name);
 	await expect(target).toMatchScreenshot(name);
+}
+
+/**
+ * Screenshots the whole element at the preset's width. The viewport grows to
+ * the content's height first, as anything below it would be cut off.
+ */
+export async function captureWholeElement(
+	target: Locator,
+	viewport: VisualViewportPreset,
+	name: string,
+	options?: CaptureOptions,
+): Promise<void> {
+	const { width, height } = VISUAL_VIEWPORTS[viewport];
+	const element = target.element();
+	await setVisualViewport({
+		width,
+		// The box can end in a fraction of a pixel that `scrollHeight` rounds off.
+		height: Math.max(
+			height,
+			element.scrollHeight,
+			Math.ceil(element.getBoundingClientRect().height),
+		),
+	});
+	await captureVisual(target, name, options);
 }

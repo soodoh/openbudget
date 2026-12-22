@@ -8,13 +8,10 @@ import type {
 	RecurringOccurrenceDto,
 } from "@/lib/contracts/recurring";
 import { makeAccount } from "../src/__tests__/account-fixture";
-import { VISUAL_VIEWPORTS } from "../visual-browser-options.mjs";
-import { type CaptureOptions, captureVisual } from "./capture";
 import { restoreVisualStubs, stubVisualApi } from "./fixtures";
 import { RECURRING_TODAY, WORKED_MONTH } from "./fixtures/recurring";
 import {
 	renderVisual,
-	setVisualViewport,
 	type VisualTheme,
 	type VisualViewportPreset,
 } from "./helpers";
@@ -96,23 +93,7 @@ export async function renderRecurringVisual({
 	);
 }
 
-/**
- * Screenshots the whole element at the preset's width. The viewport grows to
- * the content's height first, as anything below it would be cut off.
- */
-export async function captureRecurring(
-	root: ReturnType<typeof page.getByTestId>,
-	viewport: VisualViewportPreset,
-	name: string,
-	options?: CaptureOptions,
-): Promise<void> {
-	const { width, height } = VISUAL_VIEWPORTS[viewport];
-	await setVisualViewport({
-		width,
-		height: Math.max(height, Math.ceil(root.element().scrollHeight)),
-	});
-	await captureVisual(root, name, options);
-}
+export { captureWholeElement as captureRecurring } from "./capture";
 
 export async function openRecurringTab(
 	name: "All Recurring" | "Detected Recurring",
