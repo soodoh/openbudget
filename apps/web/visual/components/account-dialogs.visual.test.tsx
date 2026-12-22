@@ -33,8 +33,8 @@ const SHORT_VIEWPORTS = {
 
 /** Tall enough for a Loan Account's terms without scrolling. */
 const TALL_VIEWPORTS = {
-	desktop: { width: 1280, height: 1000 },
-	phone: { width: 390, height: 1200 },
+	desktop: { width: 1280, height: 1100 },
+	phone: { width: 390, height: 1400 },
 } as const;
 
 /** Scrolls a capped-height dialog to its footer. */
@@ -143,6 +143,7 @@ describe.each(VIEWPORTS)("account dialogs on %s", (viewport) => {
 					monthlyEscrowFees: 42_000,
 					paymentDueDay: 17,
 				},
+				autoInterestEnabled: true,
 			}),
 			TALL_VIEWPORTS[viewport],
 		);

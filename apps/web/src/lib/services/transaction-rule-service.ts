@@ -26,10 +26,7 @@ import {
 	updateTransactionRuleInput,
 } from "@/lib/contracts/transaction-rules";
 import { generateId } from "@/lib/id";
-import {
-	requireAccount,
-	requireOpenAccounts,
-} from "@/lib/services/account-service";
+import { requireOpenAccounts } from "@/lib/services/account-service";
 import {
 	goalLinkColumns,
 	requireRuleGoalLink,
@@ -43,6 +40,7 @@ import {
 	requireWriteRole,
 	ServiceError,
 } from "@/lib/services/payee-service";
+import { requireAccount } from "@/lib/services/require-account";
 import {
 	countRuleMatches,
 	dryRunTransactionRules,

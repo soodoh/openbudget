@@ -171,7 +171,7 @@ _Avoid_: Duplicate check, conflict warning
 ### Debt & Wealth
 
 **Loan Account**:
-An off-budget liability account (mortgage, auto, student, personal, medical, or other debt) storing principal balance, interest rate, minimum monthly payment, payment due day, and optional escrow/fees for amortization and payoff planning.
+An off-budget liability account (mortgage, auto, student, personal, medical, or other debt) storing principal balance, interest rate, minimum monthly payment, payment due day, and optional escrow/fees for amortization and payoff planning. With auto-interest on, each payment due date posts that month's interest plus escrow/fees as one editable transaction.
 _Avoid_: Debt account, mortgage account
 
 **Loan Planner**:

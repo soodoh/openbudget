@@ -198,6 +198,7 @@ describe("EditAccountDialog", () => {
 				monthlyEscrowFees: 1_000,
 				paymentDueDay: 12,
 			},
+			autoInterestEnabled: true,
 		});
 
 		function stubPatch() {
@@ -251,6 +252,43 @@ describe("EditAccountDialog", () => {
 					notes: null,
 				},
 			]);
+		});
+
+		it.each([true, false])(
+			"turns auto-interest from %s to the opposite",
+			async (autoInterestEnabled) => {
+				const bodies = stubPatch();
+				const onOpenChange = vi.fn();
+				await renderDialog({ ...loan, autoInterestEnabled }, onOpenChange);
+				const dialog = page.getByRole("dialog", { name: "Edit Account" });
+				const toggle = dialog.getByRole("checkbox", {
+					name: "Post interest automatically",
+				});
+				if (autoInterestEnabled) await expect.element(toggle).toBeChecked();
+				else await expect.element(toggle).not.toBeChecked();
+
+				await toggle.click();
+				await dialog.getByRole("button", { name: "Save Changes" }).click();
+
+				await expect.poll(() => onOpenChange.mock.calls.length).toBe(1);
+				expect(bodies).toEqual([
+					{
+						name: "Car",
+						autoInterestEnabled: !autoInterestEnabled,
+						notes: null,
+					},
+				]);
+			},
+		);
+
+		it("shows no auto-interest toggle for other accounts", async () => {
+			await renderDialog(makeAccount({ type: "other_liability" }));
+			const dialog = page.getByRole("dialog", { name: "Edit Account" });
+			await expect.element(dialog.getByLabelText("Account Name")).toBeVisible();
+
+			await expect
+				.element(dialog.getByRole("checkbox"))
+				.not.toBeInTheDocument();
 		});
 
 		it("masks and locks the minimum and escrow with Hide Amounts", async () => {

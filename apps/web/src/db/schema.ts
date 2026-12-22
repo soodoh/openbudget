@@ -696,8 +696,8 @@ export const financialAccount = sqliteTable(
 );
 
 /**
- * A **Loan Account**'s terms, 1:1 with its `loan_*` account: every one has a
- * row and no other account does (`saveLoanTerms`).
+ * A **Loan Account**'s terms and auto-interest state, 1:1 with its `loan_*`
+ * account: every one has a row and no other account does (`saveLoanProfile`).
  */
 export const loanAccountProfile = sqliteTable("loan_account_profile", {
 	accountId: text("account_id")
@@ -709,6 +709,16 @@ export const loanAccountProfile = sqliteTable("loan_account_profile", {
 	monthlyEscrowFees: integer("monthly_escrow_fees").notNull().default(0),
 	/** Day of the month, 1 to 31. */
 	paymentDueDay: integer("payment_due_day").notNull().default(1),
+	/** Whether each due date posts that month's interest, escrow and fees. */
+	autoInterestEnabled: integer("auto_interest_enabled", { mode: "boolean" })
+		.notNull()
+		.default(true),
+	/**
+	 * `YYYY-MM`: the last month whose due date needs no posting, whether it was
+	 * posted, had no debt or came before interest started. Null only for a loan
+	 * older than this column, which starts after the day of `updatedAt`.
+	 */
+	lastInterestPostedMonth: text("last_interest_posted_month"),
 	createdAt: integer("created_at", { mode: "timestamp_ms" })
 		.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
 		.notNull(),

@@ -57,7 +57,6 @@ import {
 	keepAnchorDay,
 	usesAnchorDay,
 } from "../planning/occurrences";
-import { requireAccount } from "./account-service";
 import {
 	loadRecordedOccurrences,
 	type OccurrenceState,
@@ -71,6 +70,7 @@ import {
 	requireWriteRole,
 	ServiceError,
 } from "./payee-service";
+import { requireAccount } from "./require-account";
 import {
 	attributedReviewerId,
 	decideNewRowReview,
