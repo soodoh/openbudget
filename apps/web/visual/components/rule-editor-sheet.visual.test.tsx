@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { page, userEvent } from "vitest/browser";
+import { page } from "vitest/browser";
 import { RuleEditorSheet } from "@/components/rules/rule-editor-sheet";
 import type {
 	RulePreviewSnapshot,
@@ -7,12 +7,13 @@ import type {
 	TransactionRulePreview,
 } from "@/lib/contracts/transaction-rules";
 import type { RuleNames } from "@/lib/transaction-rule-summary";
-import { restoreVisualStubs, settleDialog, stubVisualApi } from "../fixtures";
 import {
-	renderVisual,
-	settleVisualFrame,
-	type VisualViewportPreset,
-} from "../helpers";
+	restoreVisualStubs,
+	settleDialog,
+	settleUnhovered,
+	stubVisualApi,
+} from "../fixtures";
+import { renderVisual, type VisualViewportPreset } from "../helpers";
 
 afterEach(restoreVisualStubs);
 
@@ -179,8 +180,7 @@ async function openEditor(viewport: VisualViewportPreset) {
 /** Scrolls an element to the top of whichever pane or panel holds it. */
 async function scrollTo(element: Element) {
 	element.scrollIntoView({ block: "start" });
-	await userEvent.unhover(document.body);
-	await settleVisualFrame();
+	await settleUnhovered();
 }
 
 describe("RuleEditorSheet", () => {

@@ -1,18 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { page, userEvent } from "vitest/browser";
+import { page } from "vitest/browser";
 import { TransactionFormRow } from "@/components/register/transaction-form-row";
 import type { GridGroup } from "@/lib/contracts/budget";
 import { makeAccount } from "../../src/__tests__/account-fixture";
 import {
 	freezeVisualDate,
 	restoreVisualStubs,
+	settleAtRest,
 	stubVisualApi,
 } from "../fixtures";
-import {
-	renderVisual,
-	settleVisualFrame,
-	type VisualViewport,
-} from "../helpers";
+import { renderVisual, type VisualViewport } from "../helpers";
 
 beforeEach(() => {
 	freezeVisualDate();
@@ -55,13 +52,6 @@ describe.each(["desktop", "phone"] as const)(
 			return screen;
 		}
 
-		/** Leaves no focus or hover behind from setting the row up. */
-		async function rest() {
-			(document.activeElement as HTMLElement).blur();
-			await userEvent.unhover(document.body);
-			await settleVisualFrame();
-		}
-
 		it("renders the transaction entry row", async () => {
 			const { root } = await renderRow();
 
@@ -75,7 +65,7 @@ describe.each(["desktop", "phone"] as const)(
 			await expect
 				.element(page.getByRole("combobox", { name: "Transfer account" }))
 				.toBeVisible();
-			await rest();
+			await settleAtRest();
 
 			await expect(root).toMatchScreenshot(`transfer-row-${viewport}`);
 		});
@@ -88,7 +78,7 @@ describe.each(["desktop", "phone"] as const)(
 			await expect
 				.element(page.getByRole("button", { name: "Single Category" }))
 				.toBeVisible();
-			await rest();
+			await settleAtRest();
 
 			await expect(root).toMatchScreenshot(`split-row-${viewport}`);
 		});

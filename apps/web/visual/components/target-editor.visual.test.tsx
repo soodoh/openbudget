@@ -112,7 +112,10 @@ describe.each(["desktop", "phone"] as const)(
 				</div>,
 				{
 					viewport,
-					wrapperClassName: "bg-background text-foreground w-fit min-w-90 py-4",
+					// The phone sheet is full width; the desktop aside is not.
+					wrapperClassName: `bg-background text-foreground py-4 ${
+						viewport === "phone" ? "w-full" : "w-fit min-w-90"
+					}`,
 				},
 			);
 

@@ -34,6 +34,18 @@ export function restoreVisualStubs(): void {
 	vi.unstubAllGlobals();
 }
 
+/** Removes the pointer's hover and settles the frame. */
+export async function settleUnhovered(): Promise<void> {
+	await userEvent.unhover(document.body);
+	await settleVisualFrame();
+}
+
+/** Leaves no focus or hover behind from setting a capture up. */
+export async function settleAtRest(): Promise<void> {
+	(document.activeElement as HTMLElement).blur();
+	await settleUnhovered();
+}
+
 /**
  * Waits for a modal to take its initial focus, then removes it and the pointer
  * so the capture does not depend on how the modal was opened.
@@ -42,7 +54,5 @@ export async function settleDialog(dialog: Locator): Promise<void> {
 	await expect
 		.poll(() => dialog.element().contains(document.activeElement))
 		.toBe(true);
-	(document.activeElement as HTMLElement).blur();
-	await userEvent.unhover(document.body);
-	await settleVisualFrame();
+	await settleAtRest();
 }
