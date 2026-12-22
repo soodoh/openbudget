@@ -11,6 +11,7 @@ import type {
 	FlexBucketSuggestion,
 	FreshStartRolloverBalance,
 } from "../contracts/forecast";
+import type { FreshStartInvestmentAccount } from "../contracts/investments";
 import {
 	invalidateBudgetFinancialQueries,
 	queryKeys,
@@ -130,6 +131,20 @@ export function useFreshStartRolloverBalances(
 			return res.json() as Promise<FreshStartRolloverBalance[]>;
 		},
 		enabled,
+	});
+}
+
+/** The open Investment Accounts a Fresh Start carries over. */
+export function useFreshStartInvestmentAccounts(budgetId: string) {
+	return useQuery({
+		queryKey: queryKeys.freshStartReview(budgetId, "investment-accounts"),
+		queryFn: async () => {
+			const res = await fetch(
+				`/api/budgets/${budgetId}/fresh-start/investment-accounts`,
+			);
+			if (!res.ok) throw new Error("Failed to load Investment Accounts");
+			return res.json() as Promise<FreshStartInvestmentAccount[]>;
+		},
 	});
 }
 
