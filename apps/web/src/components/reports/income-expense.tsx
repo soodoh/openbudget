@@ -37,6 +37,7 @@ export function IncomeExpense({
 	onGroupingChange,
 	includeCurrentMonth,
 	onIncludeCurrentMonthChange,
+	onIncludeSpendFromGoal,
 }: ReportProps) {
 	const { data, error } = useIncomeExpense(
 		budgetId,
@@ -61,7 +62,11 @@ export function IncomeExpense({
 	if (!hasActivity)
 		return (
 			<ReportBody range={data}>
-				<ReportEmpty>
+				<ReportEmpty
+					onIncludeSpendFromGoal={
+						data.spendFromGoalHidden && onIncludeSpendFromGoal
+					}
+				>
 					{filtered
 						? "No income or expenses match the filters in this date range."
 						: "No income or expenses in this date range."}

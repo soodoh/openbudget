@@ -41,7 +41,9 @@ export function computeSpendingTrends(
 		startDate,
 		endDate,
 	).filter(filter.matchesLine)) {
-		if (classifyReportLine(line, mode, categoryById) !== "expense") continue;
+		if (classifyReportLine(line, mode, categoryById, filter) !== "expense") {
+			continue;
+		}
 		const index = monthIndex.get(monthFromDay(line.date));
 		if (index === undefined) continue;
 		const amounts = spending.get(line.categoryId) ?? noSpending();

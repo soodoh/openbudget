@@ -124,7 +124,7 @@ function CashFlowChart({
 					</span>
 					<span className="flex h-0 items-center justify-end">{money(0)}</span>
 				</div>
-				<div className="flex">
+				<div className="@container flex">
 					{months.map((row) => (
 						<div key={row.month} className="min-w-0 flex-1 space-y-1">
 							<div className="flex h-24 justify-center gap-0.5 border-b border-border px-0.5">
@@ -146,7 +146,8 @@ function CashFlowChart({
 									);
 								})}
 							</div>
-							<p className="text-center leading-tight">
+							{/* Month over year until a column fits both, with room to spare. */}
+							<p className="mx-auto w-min text-center leading-tight @sm:w-auto">
 								{formatReportMonth(row.month)}
 							</p>
 						</div>

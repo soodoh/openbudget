@@ -5,6 +5,7 @@ import {
 	type Minor,
 	type ReviewStatus,
 } from "./common";
+import type { GoalLink } from "./goals";
 import type { TagReference } from "./ledger";
 import { reportFiltersInput } from "./report-filters";
 import type { ReportDateRange } from "./report-period";
@@ -63,6 +64,8 @@ export interface ReportDrillDownRow {
 	/** Signed as in the Register: negative is an outflow. */
 	amount: Minor;
 	reviewStatus: ReviewStatus;
+	/** The line's own Goal link, or null when it has none. */
+	goalLink: (GoalLink & { goalName: string }) | null;
 	/** A split line's Tags are its own and its parent's. */
 	tags: TagReference[];
 }
