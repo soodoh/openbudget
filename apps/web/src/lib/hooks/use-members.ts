@@ -4,9 +4,12 @@ import {
 	useQuery,
 	useQueryClient,
 } from "@tanstack/react-query";
+import type { InviteRole } from "../contracts/common";
 import type {
 	AddMemberInput,
+	BudgetInviteSummary,
 	BudgetMemberDto,
+	TransferOwnershipInput,
 	UpdateMemberRoleInput,
 } from "../contracts/planning";
 import { queryKeys } from "../contracts/query-keys";
@@ -119,4 +122,100 @@ export function useRemoveMember(
 			await invalidateMembership(queryClient, budgetId);
 		},
 	});
+}
+
+export function useInvites(budgetId: string, enabled = true) {
+	return useQuery({
+		queryKey: queryKeys.invites(budgetId),
+		queryFn: () =>
+			requestMembers<BudgetInviteSummary[]>(
+				invitesUrl(budgetId),
+				"Failed to fetch invite links",
+			),
+		enabled,
+	});
+}
+
+export function useCreateInvite(budgetId: string) {
+	const queryClient = useQueryClient();
+	return useMutation({
+		mutationFn: (input: { role: InviteRole }) =>
+			requestMembers<{ invite: { id: string }; token: string }>(
+				invitesUrl(budgetId),
+				"Failed to create invite link",
+				{
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify(input),
+				},
+			),
+		onSuccess: () =>
+			queryClient.invalidateQueries({ queryKey: queryKeys.invites(budgetId) }),
+	});
+}
+
+export function useRevokeInvite(budgetId: string) {
+	const queryClient = useQueryClient();
+	return useMutation({
+		mutationFn: (inviteId: string) =>
+			requestMembers<{ ok: true }>(
+				`${invitesUrl(budgetId)}/${encodeURIComponent(inviteId)}`,
+				"Failed to revoke invite link",
+				{ method: "DELETE" },
+			),
+		onSuccess: () =>
+			queryClient.invalidateQueries({ queryKey: queryKeys.invites(budgetId) }),
+	});
+}
+
+export function useLeaveBudget(
+	budgetId: string,
+	onLeft: () => Promise<void> | void,
+) {
+	const queryClient = useQueryClient();
+	return useMutation({
+		mutationFn: () =>
+			requestMembers<{ ok: true }>(
+				`${membersUrl(budgetId)}/leave`,
+				"Failed to leave budget",
+				{ method: "POST" },
+			),
+		onSuccess: async () => {
+			// Leave the Budget's pages before the refreshed list drops it.
+			await onLeft();
+			await invalidateMembership(queryClient, budgetId);
+		},
+	});
+}
+
+export function useTransferOwnership(budgetId: string) {
+	const queryClient = useQueryClient();
+	return useMutation({
+		mutationFn: (input: TransferOwnershipInput) =>
+			requestMembers<{ ok: true }>(
+				`${membersUrl(budgetId)}/transfer-ownership`,
+				"Failed to transfer ownership",
+				{
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify(input),
+				},
+			),
+		onSuccess: () => invalidateMembership(queryClient, budgetId),
+	});
+}
+
+/** Redeems a Shareable Invite Link for the signed-in user. */
+export async function redeemInvite(
+	token: string,
+): Promise<{ budgetId: string; role: InviteRole }> {
+	return requestMembers("/api/invites/redeem", "Failed to redeem invite link", {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({ token }),
+	});
+}
+
+function invitesUrl(budgetId: string) {
+	return `/api/budgets/${encodeURIComponent(budgetId)}/invites`;
 }

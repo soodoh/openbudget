@@ -1,8 +1,9 @@
 import { Plus, Trash2 } from "lucide-react";
+import { MemberAttributionSelect } from "@/components/member-attribution-controls";
 import { TagPicker } from "@/components/tags/tag-picker";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import type { GridGroup } from "@/lib/contracts/budget";
+import type { GridGroup, MemberAvatarDto } from "@/lib/contracts/budget";
 import {
 	BUDGET_MODE_LABELS,
 	type BudgetMode,
@@ -35,6 +36,8 @@ export interface SplitLineState extends SplitClassification {
 	inflow: string;
 	tagIds: string[];
 	selectedTags?: TagReference[];
+	/** Per-split Member Attribution override (`null` = Shared); `undefined` follows parent. */
+	attributedUserId?: string | null;
 }
 
 export function evaluateSplitLineAmount(
@@ -68,13 +71,20 @@ interface SplitTransferContext {
 	accounts: AccountSummary[];
 	source: AccountSummary | undefined;
 	budgetMode: BudgetMode;
+	/** Set when Member Attribution editing is active, so inherited split lines follow the parent. */
+	parentAttributedUserId?: string | null;
 }
 
 export function validateSplitLines(
 	lines: SplitLineState[],
 	parent: { amount: Minor; valid: boolean },
 	currency: string,
-	{ accounts, source, budgetMode }: SplitTransferContext,
+	{
+		accounts,
+		source,
+		budgetMode,
+		parentAttributedUserId,
+	}: SplitTransferContext,
 ): {
 	valid: boolean;
 	remaining: bigint;
@@ -123,6 +133,10 @@ export function validateSplitLines(
 				transferError = `Split line ${i + 1} requires a category for this transfer in ${BUDGET_MODE_LABELS[budgetMode]}.`;
 			}
 		}
+		const resolvedAttribution =
+			line.attributedUserId !== undefined
+				? line.attributedUserId
+				: parentAttributedUserId;
 		drafts.push({
 			...(line.persistedId ? { id: line.persistedId } : {}),
 			categoryId: line.categoryId,
@@ -133,6 +147,9 @@ export function validateSplitLines(
 			amount: evaluated.amount,
 			memo: line.memo.trim() || null,
 			tagIds: line.tagIds,
+			...(resolvedAttribution !== undefined
+				? { attributedUserId: resolvedAttribution }
+				: {}),
 		});
 	}
 
@@ -180,6 +197,7 @@ interface SplitEditorProps extends SplitTransferContext {
 	currency: string;
 	groups: GridGroup[];
 	tags?: readonly TagSummary[];
+	attributionMembers?: readonly MemberAvatarDto[];
 	lines: SplitLineState[];
 	onChange: (lines: SplitLineState[]) => void;
 	disabled?: boolean;
@@ -196,6 +214,7 @@ export function SplitEditor({
 	currency,
 	groups,
 	tags = [],
+	attributionMembers,
 	lines,
 	onChange,
 	disabled = false,
@@ -379,17 +398,34 @@ export function SplitEditor({
 								</div>
 							</div>
 
-							<TagPicker
-								tags={tags}
-								selectedIds={line.tagIds}
-								selectedTags={line.selectedTags}
-								onChange={(nextTagIds) =>
-									updateLine(line.id, { tagIds: nextTagIds })
-								}
-								disabled={disabled}
-								ariaLabel={`Split ${index + 1} tags`}
-								placeholder="Add split tags"
-							/>
+							<div className="flex flex-wrap items-center gap-2">
+								<div className="min-w-44 flex-1">
+									<TagPicker
+										tags={tags}
+										selectedIds={line.tagIds}
+										selectedTags={line.selectedTags}
+										onChange={(nextTagIds) =>
+											updateLine(line.id, { tagIds: nextTagIds })
+										}
+										disabled={disabled}
+										ariaLabel={`Split ${index + 1} tags`}
+										placeholder="Add split tags"
+									/>
+								</div>
+								{attributionMembers && (
+									<MemberAttributionSelect
+										ariaLabel={`Split ${index + 1} Member Attribution`}
+										members={attributionMembers}
+										value={line.attributedUserId}
+										inheritLabel="Same attribution"
+										disabled={disabled}
+										onChange={(next) =>
+											updateLine(line.id, { attributedUserId: next })
+										}
+										className="h-8 text-xs"
+									/>
+								)}
+							</div>
 						</div>
 					);
 				})}

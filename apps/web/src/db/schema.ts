@@ -38,6 +38,7 @@ import {
 	HOLDING_PRICING_SOURCES,
 	INVESTMENT_ASSET_CLASSES,
 	INVESTMENT_VALUATION_MODES,
+	INVITE_ROLES,
 	LEGACY_DATED_TARGET_TYPES,
 	PAYEE_AUTO_CATEGORY_MODES,
 	PERSONAL_ACCESS_TOKEN_CAPABILITIES,
@@ -117,6 +118,17 @@ function updatedRevision() {
 }
 
 /**
+ * **Member Attribution**: the member a row is attributed to; `null` is Shared.
+ * Attribution never restricts visibility (ADR-0007), so removing the user just
+ * reverts the row to Shared.
+ */
+function attributedUserColumn() {
+	return text("attributed_user_id").references(() => user.id, {
+		onDelete: "set null",
+	});
+}
+
+/**
  * Which Forecast Mode plan target a row belongs to (see `ForecastPlanTarget`).
  * `target_key` is `forecastPlanTargetKey(target)` and identifies it; the
  * nullable FK columns only cascade deletes from the owning Category or
@@ -173,6 +185,33 @@ export const budget = sqliteTable("budget", {
 	 * pruned (`pruneSyncTombstones`).
 	 */
 	minRetainedRevision: integer("min_retained_revision").notNull().default(0),
+	/** Show Member Attribution chrome even while the Budget has one member. */
+	showAttributionOnSolo: integer("show_attribution_on_solo", {
+		mode: "boolean",
+	})
+		.notNull()
+		.default(false),
+	/** Review Queue: flag bank sync, file import and Transaction Match rows. */
+	autoFlagImported: integer("auto_flag_imported", { mode: "boolean" })
+		.notNull()
+		.default(true),
+	/** Review Queue: flag auto-posted Scheduled Transactions. */
+	autoFlagScheduled: integer("auto_flag_scheduled", { mode: "boolean" })
+		.notNull()
+		.default(true),
+	/** Review Queue: flag uncategorized manual entries. */
+	autoFlagUncategorized: integer("auto_flag_uncategorized", {
+		mode: "boolean",
+	})
+		.notNull()
+		.default(true),
+	/** Review Queue: assign a flagged row's Reviewer from its Member Attribution. */
+	autoAssignReviewerFromAttribution: integer(
+		"auto_assign_reviewer_from_attribution",
+		{ mode: "boolean" },
+	)
+		.notNull()
+		.default(false),
 	createdBy: text("created_by")
 		.notNull()
 		.references(() => user.id, { onDelete: "cascade" }),
@@ -213,6 +252,39 @@ export const budgetMember = sqliteTable(
 			table.userId,
 		),
 		index("budget_member_userId_idx").on(table.userId),
+	],
+);
+
+/**
+ * A Shareable Invite Link: single use, 14 days, redeemable by an existing or a
+ * newly registered user. Only the SHA-256 of the token is stored; the raw
+ * token is shown once, when the Owner creates the link.
+ */
+export const budgetInvite = sqliteTable(
+	"budget_invite",
+	{
+		id: text("id").primaryKey(),
+		budgetId: text("budget_id")
+			.notNull()
+			.references(() => budget.id, { onDelete: "cascade" }),
+		tokenHash: text("token_hash").notNull(),
+		role: text("role", { enum: INVITE_ROLES }).notNull(),
+		createdByUserId: text("created_by_user_id").references(() => user.id, {
+			onDelete: "set null",
+		}),
+		expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
+		redeemedByUserId: text("redeemed_by_user_id").references(() => user.id, {
+			onDelete: "set null",
+		}),
+		redeemedAt: integer("redeemed_at", { mode: "timestamp_ms" }),
+		revokedAt: integer("revoked_at", { mode: "timestamp_ms" }),
+		createdAt: integer("created_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+	},
+	(table) => [
+		uniqueIndex("budget_invite_token_hash_idx").on(table.tokenHash),
+		index("budget_invite_budgetId_idx").on(table.budgetId),
 	],
 );
 
@@ -538,6 +610,8 @@ export const financialAccount = sqliteTable(
 			.notNull()
 			.default(0),
 		sortOrder: integer("sort_order").notNull().default(0),
+		/** Member Attribution: `null` is Shared. */
+		attributedUserId: attributedUserColumn(),
 		updatedRevision: updatedRevision(),
 		createdAt: integer("created_at", { mode: "timestamp_ms" })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
@@ -547,7 +621,10 @@ export const financialAccount = sqliteTable(
 			.$onUpdate(() => new Date())
 			.notNull(),
 	},
-	(table) => [index("financial_account_budgetId_idx").on(table.budgetId)],
+	(table) => [
+		index("financial_account_budgetId_idx").on(table.budgetId),
+		index("financial_account_attributedUserId_idx").on(table.attributedUserId),
+	],
 );
 
 export const userStarredAccount = sqliteTable(
@@ -783,6 +860,8 @@ export const transaction = sqliteTable(
 			onDelete: "set null",
 		}),
 		reviewNote: text("review_note"),
+		/** Member Attribution: `null` is Shared. Inherited from the account. */
+		attributedUserId: attributedUserColumn(),
 		importId: text("import_id"),
 		/** The Bank Connection that imported this row; kept when it is removed. */
 		bankConnectionId: text("bank_connection_id").references(
@@ -870,6 +949,8 @@ export const transactionSplit = sqliteTable(
 		),
 		amount: integer("amount").notNull(),
 		memo: text("memo"),
+		/** Member Attribution: `null` is Shared. Inherits the parent, overridable. */
+		attributedUserId: attributedUserColumn(),
 		createdAt: integer("created_at", { mode: "timestamp_ms" })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
 			.notNull(),

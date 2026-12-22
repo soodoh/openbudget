@@ -6,6 +6,7 @@ import { FreshStartSettings } from "@/components/settings/fresh-start-settings";
 import { GeneralSettings } from "@/components/settings/general-settings";
 import { MarketDataSettingsLink } from "@/components/settings/market-data-settings-link";
 import { PayeesSettingsLink } from "@/components/settings/payees-settings-link";
+import { ReviewPreferencesSettings } from "@/components/settings/review-preferences-settings";
 import { RulesSettingsLink } from "@/components/settings/rules-settings-link";
 import { SharingSettings } from "@/components/settings/sharing-settings";
 import { TagsSettings } from "@/components/settings/tags-settings";
@@ -41,6 +42,7 @@ export function BudgetSettings({
 			</div>
 			<GeneralSettings budget={budget} />
 			<DashboardPreferencesSettings userId={userId} budget={budget} />
+			<ReviewPreferencesSettings budget={budget} />
 			<TagsSettings budgetId={budget.id} role={budget.role} />
 			<PayeesSettingsLink budgetId={budget.id} />
 			<RulesSettingsLink budgetId={budget.id} />
@@ -50,6 +52,7 @@ export function BudgetSettings({
 			<ExportSettings budgetId={budget.id} />
 			<SharingSettings
 				budgetId={budget.id}
+				budgetName={budget.name}
 				role={budget.role}
 				signedInEmail={signedInEmail}
 			/>

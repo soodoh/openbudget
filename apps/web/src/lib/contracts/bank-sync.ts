@@ -315,6 +315,8 @@ export interface TransactionMatchSnapshot {
 		cleared: boolean;
 		originalStatement: string | null;
 		reviewStatus: ReviewStatus;
+		/** Absent on matches made before it was recorded. */
+		reviewerId?: string | null;
 	};
 	/** The posted row the entry adopted. */
 	imported: {

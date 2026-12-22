@@ -16,11 +16,15 @@ import { Separator } from "@/components/ui/separator";
 import { authClient } from "@/lib/auth-client";
 
 export const Route = createFileRoute("/register")({
+	validateSearch: (search: Record<string, unknown>): { invite?: string } =>
+		// A Shareable Invite Link token to spend once signed in.
+		typeof search.invite === "string" ? { invite: search.invite } : {},
 	component: RegisterPage,
 });
 
 function RegisterPage(): React.ReactElement {
 	const navigate = useNavigate();
+	const { invite } = Route.useSearch();
 	const [name, setName] = useState("");
 	const [email, setEmail] = useState("");
 	const [password, setPassword] = useState("");
@@ -46,14 +50,20 @@ function RegisterPage(): React.ReactElement {
 			return;
 		}
 
-		await navigate({ to: "/" });
+		// With an invite link, the invite page joins the Budget now that they are in.
+		await (invite
+			? navigate({ to: "/invite/$token", params: { token: invite } })
+			: navigate({ to: "/" }));
 	}
 
 	async function handleSocialLogin(
 		provider: "google" | "github",
 	): Promise<void> {
 		setError("");
-		await authClient.signIn.social({ provider, callbackURL: "/" });
+		await authClient.signIn.social({
+			provider,
+			callbackURL: invite ? `/invite/${encodeURIComponent(invite)}` : "/",
+		});
 	}
 
 	return (
@@ -130,7 +140,11 @@ function RegisterPage(): React.ReactElement {
 				<CardFooter className="justify-center">
 					<p className="text-sm text-muted-foreground">
 						Already have an account?{" "}
-						<Link to="/login" className="text-primary underline">
+						<Link
+							to="/login"
+							search={{ invite }}
+							className="text-primary underline"
+						>
 							Sign in
 						</Link>
 					</p>

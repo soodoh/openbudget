@@ -1,4 +1,6 @@
 import type { ReactNode } from "react";
+import { MemberAttributionSelect } from "@/components/member-attribution-controls";
+import { ReviewerSelect } from "@/components/reviewer-select";
 import { Input } from "@/components/ui/input";
 import {
 	RULE_MEMO_MODE_LABELS,
@@ -12,7 +14,10 @@ import type {
 	RuleClassification,
 	RuleCondition,
 } from "@/lib/contracts/transaction-rules";
-import type { RuleNames } from "@/lib/transaction-rule-summary";
+import {
+	canShowRuleAttribution,
+	type RuleNames,
+} from "@/lib/transaction-rule-summary";
 import { AutoSplitEditor, newAutoSplit } from "./auto-split-editor";
 import { IdListPicker, selectClass } from "./rule-editor-fields";
 
@@ -250,6 +255,34 @@ export function RuleActionsEditor({
 				</select>
 			</ActionRow>
 
+			{(canShowRuleAttribution(names) || actions.setMemberAttribution) && (
+				<ActionRow label="Member Attribution" htmlFor="rule-attribution">
+					<MemberAttributionSelect
+						id="rule-attribution"
+						members={[...names.members].map(([userId, name]) => ({
+							userId,
+							name,
+						}))}
+						value={
+							actions.setMemberAttribution === undefined
+								? undefined
+								: actions.setMemberAttribution.userId
+						}
+						inheritLabel="Leave unchanged"
+						disabled={readOnly}
+						onChange={(next) => {
+							const { setMemberAttribution: _attribution, ...rest } = actions;
+							onChange(
+								next === undefined
+									? rest
+									: { ...rest, setMemberAttribution: { userId: next } },
+							);
+						}}
+						className={selectClass}
+					/>
+				</ActionRow>
+			)}
+
 			<ActionRow label="Review" htmlFor="rule-review">
 				<select
 					id="rule-review"
@@ -276,27 +309,23 @@ export function RuleActionsEditor({
 					<option value="reviewed">Mark Reviewed</option>
 				</select>
 				{review?.status === "needs_review" && (
-					<select
-						aria-label="Reviewer"
-						value={review.reviewerId ?? LEAVE}
+					<ReviewerSelect
+						label="Reviewer"
+						members={[...(names.reviewers ?? names.members)].map(
+							([userId, name]) => ({ userId, name }),
+						)}
+						value={review.reviewerId}
 						disabled={readOnly}
-						onChange={(event) =>
+						onChange={(reviewerId) =>
 							patch({
 								setReviewStatus: {
 									status: "needs_review",
-									reviewerId: event.target.value || null,
+									reviewerId,
 								},
 							})
 						}
 						className={selectClass}
-					>
-						<option value={LEAVE}>Anyone</option>
-						{[...names.members].map(([id, name]) => (
-							<option key={id} value={id}>
-								{name}
-							</option>
-						))}
-					</select>
+					/>
 				)}
 			</ActionRow>
 		</section>

@@ -39,4 +39,4 @@ See [AGENTS.md](AGENTS.md) and [apps/web/TESTING.md](apps/web/TESTING.md). `bun 
 
 ## License
 
-[GPL-3.0](LICENSE)
+[AGPL-3.0](LICENSE)

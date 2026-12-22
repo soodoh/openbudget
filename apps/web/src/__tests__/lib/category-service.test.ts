@@ -1180,6 +1180,7 @@ describe("CategoryService", () => {
 				enabled: false,
 				conditions: splitRule.conditions,
 				actions: {
+					setReviewStatus: { status: "needs_review", reviewerId: null },
 					classification: {
 						type: "autoSplit",
 						lines: [

@@ -47,6 +47,8 @@ export interface RuleSubject {
 	isHidden: boolean;
 	reviewStatus: ReviewStatus;
 	reviewerId: string | null;
+	/** Member Attribution: a member's user ID, or null for Shared. */
+	attributedUserId?: string | null;
 	entryKind: EntryKind;
 	/**
 	 * Set only when an Auto-Split rule split the row during this evaluation;
@@ -61,6 +63,8 @@ export interface RuleSplitLine {
 	payee: { id: string; name: string } | null;
 	memo: string | null;
 	tagIds: string[];
+	/** Per-split Member Attribution override (`null` = Shared), omitted when inherited. */
+	attributedUserId?: string | null;
 	/** Signed like the row. */
 	amount: Minor;
 	/** Rounding leftover added to this line (the preview's `+1¢`), else 0. */
@@ -85,6 +89,8 @@ export interface RuleEngineCatalog {
 	tagIds: ReadonlySet<string>;
 	/** Owner and Editor members who can be a Reviewer. */
 	reviewerIds: ReadonlySet<string>;
+	/** Every member, who can hold Member Attribution whatever their role. */
+	memberIds: ReadonlySet<string>;
 	/**
 	 * Open accounts, for Convert to Transfer targets and transfer Category
 	 * rules. A transfer whose other account is missing has no Category.
@@ -108,6 +114,7 @@ export function createRuleEngineCatalog(input: {
 	categoryIds: Iterable<string>;
 	tagIds: Iterable<string>;
 	reviewerIds: Iterable<string>;
+	memberIds?: Iterable<string>;
 	accounts?: Iterable<RuleCatalogAccount>;
 	transferCategoryRequired?: boolean;
 }): RuleEngineCatalog {
@@ -117,6 +124,7 @@ export function createRuleEngineCatalog(input: {
 		categoryIds: new Set(input.categoryIds),
 		tagIds: new Set(input.tagIds),
 		reviewerIds: new Set(input.reviewerIds),
+		memberIds: new Set(input.memberIds ?? input.reviewerIds),
 		accountsById: new Map(
 			[...(input.accounts ?? [])].map((account) => [account.id, account]),
 		),
@@ -160,6 +168,11 @@ export type RuleFieldChange =
 	| { field: "split"; before: null; after: RuleSplitLine[] }
 	| { field: "memo"; before: string | null; after: string | null }
 	| { field: "hidden"; before: boolean; after: boolean }
+	| {
+			field: "attribution";
+			before: string | null;
+			after: string | null;
+	  }
 	| {
 			field: "review";
 			before: { status: ReviewStatus; reviewerId: string | null };
@@ -476,9 +489,13 @@ export function matchesCondition(
 			}
 			break;
 		}
-		case "memberAttribution":
-			// Schema hook until v0.6 wires Member attribution.
-			return false;
+		case "memberAttribution": {
+			if (condition.userIds.length === 0) return false;
+			const isListed =
+				row.attributedUserId != null &&
+				condition.userIds.includes(row.attributedUserId);
+			return condition.operator === "is" ? isListed : !isListed;
+		}
 	}
 	return false;
 }
@@ -593,6 +610,20 @@ function applyRuleActions(
 		row.isHidden = actions.setHidden;
 	}
 
+	if (actions.setMemberAttribution) {
+		const target = actions.setMemberAttribution.userId;
+		// A member who left the Budget is skipped, like any missing reference.
+		const valid = target === null || catalog.memberIds.has(target);
+		if (valid && (row.attributedUserId ?? null) !== target) {
+			changes.push({
+				field: "attribution",
+				before: row.attributedUserId ?? null,
+				after: target,
+			});
+			row.attributedUserId = target;
+		}
+	}
+
 	if (actions.setReviewStatus) {
 		const target = actions.setReviewStatus;
 		const reviewerId =
@@ -636,11 +667,20 @@ function autoSplitLines(
 		const linePayee = line.payeeId
 			? catalog.payeesById.get(line.payeeId)
 			: undefined;
+		const lineAttribution =
+			line.attributedUserId === null ||
+			(typeof line.attributedUserId === "string" &&
+				catalog.memberIds.has(line.attributedUserId))
+				? line.attributedUserId
+				: undefined;
 		return {
 			categoryId: line.categoryId,
 			payee: linePayee ? { id: linePayee.id, name: linePayee.name } : null,
 			memo: line.memo,
 			tagIds: line.tagIds.filter((tagId) => catalog.tagIds.has(tagId)),
+			...(lineAttribution !== undefined && {
+				attributedUserId: lineAttribution,
+			}),
 			amount: allocation.amounts[index],
 			residual: index === allocation.residualIndex ? allocation.residual : 0,
 		};
@@ -777,6 +817,11 @@ export function loadBudgetRuleSet(
 		.from(budget)
 		.where(eq(budget.id, budgetId))
 		.get()?.mode;
+	const members = db
+		.select({ userId: budgetMember.userId, role: budgetMember.role })
+		.from(budgetMember)
+		.where(eq(budgetMember.budgetId, budgetId))
+		.all();
 	const catalog = createRuleEngineCatalog({
 		transferCategoryRequired:
 			mode !== undefined && crossBoundaryTransferRequiresCategory(mode),
@@ -803,13 +848,10 @@ export function loadBudgetRuleSet(
 			.where(eq(tag.budgetId, budgetId))
 			.all()
 			.map((row) => row.id),
-		reviewerIds: db
-			.select({ userId: budgetMember.userId, role: budgetMember.role })
-			.from(budgetMember)
-			.where(eq(budgetMember.budgetId, budgetId))
-			.all()
+		reviewerIds: members
 			.filter((row) => row.role !== "viewer")
 			.map((row) => row.userId),
+		memberIds: members.map((row) => row.userId),
 		accounts: db
 			.select({ id: financialAccount.id, onBudget: financialAccount.onBudget })
 			.from(financialAccount)

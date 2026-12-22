@@ -1725,7 +1725,7 @@ describe("validateNormalizedImport", () => {
 				]);
 			});
 
-			it("rejects a rule with a Member attribution action", () => {
+			it("accepts a rule with a Member attribution action", () => {
 				const data = withRule({
 					actions: {
 						classification: { type: "unchanged" },
@@ -1734,12 +1734,10 @@ describe("validateNormalizedImport", () => {
 						setMemberAttribution: { userId: "user-1" },
 					},
 				});
-				expect(validateNormalizedImport(data)).toEqual([
-					`${OWNER} uses Member attribution, which isn't available yet.`,
-				]);
+				expect(validateNormalizedImport(data)).toEqual([]);
 			});
 
-			it("rejects a rule with a Member attribution condition", () => {
+			it("accepts a rule with a Member attribution condition", () => {
 				const data = withRule({
 					conditions: [
 						{
@@ -1750,9 +1748,7 @@ describe("validateNormalizedImport", () => {
 						},
 					],
 				});
-				expect(validateNormalizedImport(data)).toEqual([
-					`${OWNER} uses Member attribution, which isn't available yet.`,
-				]);
+				expect(validateNormalizedImport(data)).toEqual([]);
 			});
 		});
 

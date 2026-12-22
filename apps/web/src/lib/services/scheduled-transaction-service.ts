@@ -27,12 +27,7 @@ import {
 	transactionSplit,
 	transactionTag,
 } from "../../db/schema";
-import type {
-	BudgetRole,
-	Day,
-	ReviewStatus,
-	ScheduleStatus,
-} from "../contracts/common";
+import type { BudgetRole, Day, ScheduleStatus } from "../contracts/common";
 import {
 	addDays,
 	dayDistance,
@@ -77,6 +72,13 @@ import {
 	requireWriteRole,
 	ServiceError,
 } from "./payee-service";
+import {
+	attributedReviewerId,
+	decideNewRowReview,
+	loadReviewPolicy,
+	type ReviewDecision,
+	type ReviewPolicy,
+} from "./review-policy";
 import { loadTagsByOwnerId, requireTags } from "./tag-service";
 import {
 	insertSplitTags,
@@ -144,6 +146,7 @@ export class ScheduledTransactionService {
 			(tx) => {
 				const { timezone } = requireBudget(tx, budgetId);
 				const today = getTodayInTimezone(timezone, now);
+				const policy = loadReviewPolicy(tx, budgetId);
 				const due = selectSchedules(
 					tx,
 					budgetId,
@@ -181,7 +184,7 @@ export class ScheduledTransactionService {
 								occurrence,
 								nextDate,
 								posting,
-								"needs_review",
+								scheduledReview(tx, budgetId, schedule, posting, policy),
 							);
 						}
 						nextDate = advanceOccurrence(tx, occurrence).nextDate;
@@ -411,7 +414,10 @@ export class ScheduledTransactionService {
 					schedule,
 					occurrenceDate,
 					posting,
-					"reviewed",
+					{
+						reviewStatus: "reviewed",
+						reviewerId: null,
+					},
 				);
 				// Posting is a reviewed save, so it counts toward the Payee's habit.
 				if (!posting.destination && schedule.payeeId) {
@@ -1249,7 +1255,7 @@ function writeOccurrence(
 	schedule: ScheduleRow,
 	occurrenceDate: Day,
 	posting: ReturnType<typeof prepareOccurrence>,
-	reviewStatus: ReviewStatus,
+	review: ReviewDecision,
 ): string {
 	const { account, destination, categoryAccountId, splits, attachedTags } =
 		posting;
@@ -1259,7 +1265,8 @@ function writeOccurrence(
 		date: occurrenceDate,
 		memo: schedule.memo,
 		reconciled: false,
-		reviewStatus,
+		reviewStatus: review.reviewStatus,
+		reviewerId: review.reviewerId,
 		scheduledTransactionId: schedule.id,
 		entryKind: "normal",
 	} as const;
@@ -1273,6 +1280,7 @@ function writeOccurrence(
 			categoryId: categoryAccountId === account.id ? schedule.categoryId : null,
 			cleared: account.type === "cash",
 			transferTransactionId: counterpartId,
+			attributedUserId: account.attributedUserId,
 		},
 	];
 	if (destination && counterpartId) {
@@ -1286,6 +1294,7 @@ function writeOccurrence(
 				categoryAccountId === destination.id ? schedule.categoryId : null,
 			cleared: destination.type === "cash",
 			transferTransactionId: transactionId,
+			attributedUserId: destination.attributedUserId,
 		});
 	}
 	const postedSplits = splits.map(
@@ -1316,6 +1325,7 @@ function writeOccurrence(
 				id: generateId(),
 				transactionId,
 				transferTransactionId,
+				attributedUserId: account.attributedUserId,
 				tags,
 			};
 		},
@@ -1348,6 +1358,34 @@ function writeOccurrence(
 			.run();
 	}
 	return transactionId;
+}
+
+/**
+ * How an auto-posted occurrence starts out: the Budget's auto-flag
+ * preferences decide Needs Review, and the Reviewer follows Member Attribution
+ * when the Budget opts in.
+ */
+function scheduledReview(
+	tx: Db,
+	budgetId: string,
+	schedule: ScheduleRow,
+	posting: ReturnType<typeof prepareOccurrence>,
+	policy: ReviewPolicy,
+): ReviewDecision {
+	const { account, destination, splits } = posting;
+	return decideNewRowReview(policy, {
+		origin: "scheduled",
+		uncategorized:
+			account.onBudget &&
+			schedule.categoryId === null &&
+			!destination &&
+			splits.length === 0,
+		attributedReviewerId: attributedReviewerId(
+			tx,
+			budgetId,
+			account.attributedUserId,
+		),
+	});
 }
 
 function advanceOccurrence(db: Db, schedule: ScheduleRow): OccurrenceResult {
