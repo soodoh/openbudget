@@ -17,6 +17,7 @@ function occurrence(
 		transferAccountName: null,
 		payeeName: "Payee",
 		categoryName: null,
+		cannotPost: false,
 		expectedAmount: -100,
 		status: "upcoming",
 		override: null,

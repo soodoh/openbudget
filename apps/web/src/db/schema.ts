@@ -47,6 +47,7 @@ import {
 	INVITE_ROLES,
 	LEGACY_DATED_TARGET_TYPES,
 	MARKET_DATA_PROVIDERS,
+	MARKET_PRICE_SOURCES,
 	PAYEE_AUTO_CATEGORY_MODES,
 	PERSONAL_ACCESS_TOKEN_CAPABILITIES,
 	PERSONAL_ACCESS_TOKEN_SCOPE_MODES,
@@ -858,6 +859,10 @@ export const fxRateCache = sqliteTable(
  * instance reads the same rows, so a symbol two Budgets hold is fetched once a
  * day. `priceDate` is the valuation date the price was fetched for;
  * `providerDate` is the trading day the provider says it is from.
+ *
+ * Bank Sync also keeps the institution's own price of each synced Holding here
+ * (`provider` is then the Bank Sync provider). Such a row belongs to that one
+ * Holding: its `symbol` is the `externalHoldingId`, never a ticker (ADR-0010).
  */
 export const marketPriceCache = sqliteTable(
 	"market_price_cache",
@@ -865,7 +870,7 @@ export const marketPriceCache = sqliteTable(
 		id: text("id").primaryKey(),
 		symbol: text("symbol").notNull(),
 		assetKind: text("asset_kind", { enum: ASSET_KINDS }).notNull(),
-		provider: text("provider", { enum: MARKET_DATA_PROVIDERS }).notNull(),
+		provider: text("provider", { enum: MARKET_PRICE_SOURCES }).notNull(),
 		priceDate: text("price_date").notNull(),
 		providerDate: text("provider_date"),
 		/** Exact decimal price of one unit, in major units of `currency`. */

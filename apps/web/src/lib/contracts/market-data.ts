@@ -97,7 +97,7 @@ export interface RefreshPricesResult {
 	started: boolean;
 	/** Symbols whose price was fetched; cached symbols are not fetched again. */
 	fetchedCount: number;
-	/** Symbols no enabled provider returned a price for. */
+	/** Symbols left without a price: no enabled provider has one, nor does the bank that synced them. */
 	unpricedSymbols: string[];
 	providerErrors: Array<{ provider: MarketDataProviderId; message: string }>;
 }

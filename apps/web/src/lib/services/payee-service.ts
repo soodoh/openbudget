@@ -2,6 +2,7 @@ import {
 	and,
 	desc,
 	eq,
+	gt,
 	inArray,
 	isNotNull,
 	isNull,
@@ -288,12 +289,24 @@ function assertDeletable(
 export class PayeeService {
 	constructor(private readonly db: DbExecutor) {}
 
-	list(budgetId: string, search?: string): PayeeSummary[] {
+	/** With `changedAfterRevision`, only Payees changed after that Budget Revision. */
+	list(
+		budgetId: string,
+		search?: string,
+		changedAfterRevision?: number,
+	): PayeeSummary[] {
 		const term = search === undefined ? "" : foldPayeeName(search);
 		const rows = this.db
 			.select(summary)
 			.from(payee)
-			.where(eq(payee.budgetId, budgetId))
+			.where(
+				and(
+					eq(payee.budgetId, budgetId),
+					changedAfterRevision === undefined
+						? undefined
+						: gt(payee.updatedRevision, changedAfterRevision),
+				),
+			)
 			.orderBy(sql`lower(${payee.name})`, payee.name, payee.id)
 			.all();
 		return term

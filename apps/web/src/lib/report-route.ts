@@ -17,6 +17,8 @@ import { ServiceError } from "@/lib/services/payee-service";
  * Answers an in-app report request: reads the period from the query string
  * (`preset`, or `startDate` and `endDate`) and the `filters` JSON, and sends the
  * report `compute` builds for them. Callers check Budget access first.
+ * `authorize` refuses before the request is read, and `send` replaces the JSON
+ * response.
  */
 export async function respondWithReport<T>(
 	request: Request,
@@ -25,21 +27,21 @@ export async function respondWithReport<T>(
 		filters: ReportFilters,
 		searchParams: URLSearchParams,
 	) => T | Promise<T>,
+	{
+		authorize,
+		send = (report) => Response.json(report),
+	}: { authorize?: () => void; send?: (report: T) => Response } = {},
 ): Promise<Response> {
-	const { searchParams } = new URL(request.url);
-	const period = parseReportPeriodParams(searchParams);
-	if (!period.success) {
-		return Response.json(
-			{ error: period.error.issues[0].message },
-			{ status: 400 },
-		);
-	}
-	const filters = parseReportFiltersParam(searchParams);
-	if (!filters) {
-		return Response.json({ error: "Invalid report filters" }, { status: 400 });
-	}
 	try {
-		return Response.json(await compute(period.data, filters, searchParams));
+		authorize?.();
+		const { searchParams } = new URL(request.url);
+		const period = parseReportPeriodParams(searchParams);
+		if (!period.success) {
+			throw new ServiceError(400, period.error.issues[0].message);
+		}
+		const filters = parseReportFiltersParam(searchParams);
+		if (!filters) throw new ServiceError(400, "Invalid report filters");
+		return send(await compute(period.data, filters, searchParams));
 	} catch (err) {
 		if (err instanceof ServiceError) {
 			return Response.json({ error: err.message }, { status: err.status });

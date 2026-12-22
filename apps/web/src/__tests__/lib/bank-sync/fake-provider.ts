@@ -2,7 +2,10 @@ import type {
 	BankSyncProvider,
 	FetchRequest,
 	FetchResult,
+	HoldingsRequest,
 	ProviderAccount,
+	ProviderHolding,
+	ProviderHoldingsResult,
 	ProviderTransaction,
 } from "@/lib/bank-sync/types";
 import { BankSyncProviderError } from "@/lib/bank-sync/types";
@@ -16,10 +19,13 @@ export function fakeProvider({
 	accounts = [],
 	transactions = [],
 	maxWindowDays = 90,
+	holdings,
 }: {
 	accounts?: ProviderAccount[];
 	transactions?: ProviderTransaction[];
 	maxWindowDays?: number;
+	/** Makes the provider report Holdings, as Plaid does. */
+	holdings?: ProviderHoldingsResult;
 } = {}) {
 	const state = {
 		accounts: [...accounts],
@@ -30,7 +36,11 @@ export function fakeProvider({
 		failWith: null as BankSyncProviderError | null,
 		/** Set to hold every fetch until this promise settles. */
 		holdUntil: null as Promise<void> | null,
+		holdings: holdings ?? { accounts: [], holdings: [] },
+		/** Set to make only the Holdings request fail with this error. */
+		failHoldingsWith: null as BankSyncProviderError | null,
 	};
+	const holdingsRequests: Omit<HoldingsRequest, "credentials">[] = [];
 	const requests: Omit<FetchRequest, "credentials">[] = [];
 	const credentialsSeen: string[] = [];
 	const provider: BankSyncProvider = {
@@ -60,8 +70,39 @@ export function fakeProvider({
 				providerErrors: [],
 			};
 		},
+		...(holdings
+			? {
+					async fetchInvestmentsHoldings({
+						credentials,
+						...request
+					}: HoldingsRequest) {
+						holdingsRequests.push(request);
+						credentialsSeen.push(credentials);
+						if (state.failHoldingsWith) throw state.failHoldingsWith;
+						return state.holdings;
+					},
+				}
+			: {}),
 	};
-	return { provider, state, requests, credentialsSeen };
+	return { provider, state, requests, holdingsRequests, credentialsSeen };
+}
+
+export function providerHolding(
+	overrides: Partial<ProviderHolding> = {},
+): ProviderHolding {
+	return {
+		externalHoldingId: "sec-vti",
+		externalAccountId: "BROKERAGE",
+		symbol: "VTI",
+		name: "Vanguard Total Stock Market ETF",
+		assetClass: "us_equity",
+		quantity: "10",
+		averageCostBasis: null,
+		quoteCurrency: "USD",
+		institutionPrice: null,
+		institutionPriceAsOf: null,
+		...overrides,
+	};
 }
 
 export function providerAccount(
