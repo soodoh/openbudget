@@ -76,7 +76,7 @@ describe("DashboardService", () => {
 		outsiderId = createUser("outsider@example.com");
 	});
 
-	it("aggregates Zero-Based Budget Snapshot (Ready to Assign, overspent, underfunded, Targets Summary progress) and Accounts Summary", () => {
+	it("aggregates Zero-Based Budget Snapshot (Ready to Assign, overspent, underfunded, Targets Summary progress) and Accounts Summary", async () => {
 		const budgets = new BudgetService(db);
 		const accounts = new AccountService(db);
 		const categories = new CategoryService(db);
@@ -192,7 +192,7 @@ describe("DashboardService", () => {
 			"owner",
 		);
 
-		const dashboard = new DashboardService(db).getDashboard(
+		const dashboard = await new DashboardService(db).getDashboard(
 			ownerId,
 			created.id,
 			{ now: new Date("2026-03-15T12:00:00Z") },
@@ -259,7 +259,7 @@ describe("DashboardService", () => {
 		});
 	});
 
-	it("aggregates Forecast Mode Budget Snapshot in Flex Layout with budget-timezone pacing tick and Category Layout progress", () => {
+	it("aggregates Forecast Mode Budget Snapshot in Flex Layout with budget-timezone pacing tick and Category Layout progress", async () => {
 		const budgets = new BudgetService(db);
 		const accounts = new AccountService(db);
 		const categories = new CategoryService(db);
@@ -353,7 +353,7 @@ describe("DashboardService", () => {
 		);
 
 		const service = new DashboardService(db);
-		const flexDashboard = service.getDashboard(ownerId, created.id, {
+		const flexDashboard = await service.getDashboard(ownerId, created.id, {
 			now: new Date("2026-03-16T04:00:00Z"),
 		});
 		expect(flexDashboard.today).toBe("2026-03-15");
@@ -398,7 +398,7 @@ describe("DashboardService", () => {
 			"owner",
 		);
 
-		const categoryDashboard = service.getDashboard(ownerId, created.id, {
+		const categoryDashboard = await service.getDashboard(ownerId, created.id, {
 			now: new Date("2026-03-16T04:00:00Z"),
 		});
 		expect(categoryDashboard.payloads.budget_snapshot).toEqual({
@@ -424,7 +424,7 @@ describe("DashboardService", () => {
 		});
 	});
 
-	it("includes active Rollover carry in Flex Layout and aligns Category Layout counts with hidden active expense categories", () => {
+	it("includes active Rollover carry in Flex Layout and aligns Category Layout counts with hidden active expense categories", async () => {
 		const budgets = new BudgetService(db);
 		const accounts = new AccountService(db);
 		const categories = new CategoryService(db);
@@ -492,7 +492,7 @@ describe("DashboardService", () => {
 		);
 
 		const service = new DashboardService(db);
-		const flexWithRollover = service.getDashboard(ownerId, created.id, {
+		const flexWithRollover = await service.getDashboard(ownerId, created.id, {
 			now: new Date("2026-03-15T12:00:00Z"),
 		});
 		expect(flexWithRollover.payloads.budget_snapshot).toMatchObject({
@@ -541,9 +541,13 @@ describe("DashboardService", () => {
 			"owner",
 		);
 
-		const categoryWithRollover = service.getDashboard(ownerId, created.id, {
-			now: new Date("2026-03-15T12:00:00Z"),
-		});
+		const categoryWithRollover = await service.getDashboard(
+			ownerId,
+			created.id,
+			{
+				now: new Date("2026-03-15T12:00:00Z"),
+			},
+		);
 		expect(categoryWithRollover.payloads.budget_snapshot).toMatchObject({
 			mode: "forecast",
 			layout: "category",
@@ -559,7 +563,7 @@ describe("DashboardService", () => {
 		});
 	});
 
-	it("skips hidden widget payloads and avoids running their underlying SQL queries", () => {
+	it("skips hidden widget payloads and avoids running their underlying SQL queries", async () => {
 		const budgets = new BudgetService(db);
 		const prefs = new DashboardPreferencesService(db);
 		const dashboardService = new DashboardService(db);
@@ -574,7 +578,7 @@ describe("DashboardService", () => {
 		// 1) Hide budget_snapshot -> accounts_summary runs, budget grid / target / category queries must NOT run.
 		prefs.update(ownerId, zb.id, { hiddenWidgetIds: ["budget_snapshot"] });
 		const rec1 = recordSqlQueries(db);
-		const onlyAccounts = dashboardService.getDashboard(ownerId, zb.id, {
+		const onlyAccounts = await dashboardService.getDashboard(ownerId, zb.id, {
 			now: new Date("2026-03-15T00:00:00Z"),
 		});
 		rec1.restore();
@@ -596,7 +600,7 @@ describe("DashboardService", () => {
 		// 2) Hide accounts_summary -> budget_snapshot runs, accounts summary query must NOT run.
 		prefs.update(ownerId, zb.id, { hiddenWidgetIds: ["accounts_summary"] });
 		const rec2 = recordSqlQueries(db);
-		const onlyBudget = dashboardService.getDashboard(ownerId, zb.id, {
+		const onlyBudget = await dashboardService.getDashboard(ownerId, zb.id, {
 			now: new Date("2026-03-15T00:00:00Z"),
 		});
 		rec2.restore();
@@ -614,7 +618,7 @@ describe("DashboardService", () => {
 			hiddenWidgetIds: ["budget_snapshot", "accounts_summary"],
 		});
 		const rec3 = recordSqlQueries(db);
-		const noneVisible = dashboardService.getDashboard(ownerId, zb.id, {
+		const noneVisible = await dashboardService.getDashboard(ownerId, zb.id, {
 			now: new Date("2026-03-15T00:00:00Z"),
 		});
 		rec3.restore();
@@ -629,7 +633,7 @@ describe("DashboardService", () => {
 		).toBe(false);
 	});
 
-	it("isolates layout and visibility per member and allows Owner, Editor, and Viewer while rejecting non-members", () => {
+	it("isolates layout and visibility per member and allows Owner, Editor, and Viewer while rejecting non-members", async () => {
 		const budgets = new BudgetService(db);
 		const members = new MemberService(db);
 		const prefs = new DashboardPreferencesService(db);
@@ -664,9 +668,13 @@ describe("DashboardService", () => {
 			hiddenWidgetIds: ["budget_snapshot"],
 		});
 
-		const viewerDash = dashboardService.getDashboard(viewerId, created.id, {
-			now: new Date("2026-03-15T00:00:00Z"),
-		});
+		const viewerDash = await dashboardService.getDashboard(
+			viewerId,
+			created.id,
+			{
+				now: new Date("2026-03-15T00:00:00Z"),
+			},
+		);
 		expect(viewerDash.widgets.map((w) => [w.id, w.visible])).toEqual([
 			["accounts_summary", true],
 			["budget_snapshot", false],
@@ -676,7 +684,7 @@ describe("DashboardService", () => {
 
 		// Owner and Editor still see the mode default order with both visible
 		for (const memberId of [ownerId, editorId]) {
-			const dash = dashboardService.getDashboard(memberId, created.id, {
+			const dash = await dashboardService.getDashboard(memberId, created.id, {
 				now: new Date("2026-03-15T00:00:00Z"),
 			});
 			expect(dash.widgets.map((w) => [w.id, w.visible])).toEqual([
@@ -688,11 +696,11 @@ describe("DashboardService", () => {
 		}
 
 		// Non-member is rejected with 403; missing budget with 404
-		expect(() => dashboardService.getDashboard(outsiderId, created.id)).toThrow(
-			expect.objectContaining({ status: 403 }),
-		);
-		expect(() => dashboardService.getDashboard(ownerId, "missing-id")).toThrow(
-			expect.objectContaining({ status: 404 }),
-		);
+		await expect(
+			dashboardService.getDashboard(outsiderId, created.id),
+		).rejects.toThrow(expect.objectContaining({ status: 403 }));
+		await expect(
+			dashboardService.getDashboard(ownerId, "missing-id"),
+		).rejects.toThrow(expect.objectContaining({ status: 404 }));
 	});
 });

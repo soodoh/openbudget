@@ -1,18 +1,9 @@
 import { Link } from "@tanstack/react-router";
-import { ChevronLeft, KeyRound, Landmark } from "lucide-react";
+import { ChevronLeft, Landmark } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
-import {
-	Card,
-	CardContent,
-	CardDescription,
-	CardHeader,
-	CardTitle,
-} from "@/components/ui/card";
-import type {
-	BankSyncOverview,
-	BankSyncStatus,
-} from "@/lib/contracts/bank-sync";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import type { BankSyncOverview } from "@/lib/contracts/bank-sync";
 import {
 	BANK_SYNC_CONNECT_LABELS,
 	BANK_SYNC_PROVIDERS,
@@ -27,6 +18,7 @@ import { BankConnectionCard } from "./bank-connection-card";
 import { PlaidConnectDialog } from "./plaid-connect-dialog";
 import { SetupTokenDialog } from "./setup-token-dialog";
 import { TellerConnectDialog } from "./teller-connect-dialog";
+import { VaultSetupNotice } from "./vault-setup-notice";
 
 export function BankSyncSettings({ budgetId }: { budgetId: string }) {
 	const { data: overview, isPending, isError } = useBankSyncOverview(budgetId);
@@ -57,52 +49,14 @@ export function BankSyncSettings({ budgetId }: { budgetId: string }) {
 			) : overview.status.enabled ? (
 				<BankConnections budgetId={budgetId} overview={overview} />
 			) : (
-				<BankSyncSetupNotice status={overview.status} />
+				<VaultSetupNotice
+					title="Bank Sync is not set up"
+					message={overview.status.message}
+					purpose="Bank Sync encrypts bank credentials with a dedicated key that only the server administrator can set:"
+					secrets="Saved bank credentials"
+				/>
 			)}
 		</div>
-	);
-}
-
-function BankSyncSetupNotice({
-	status,
-}: {
-	status: Extract<BankSyncStatus, { enabled: false }>;
-}) {
-	return (
-		<Card>
-			<CardHeader>
-				<CardTitle>
-					<h2 className="flex items-center gap-2">
-						<KeyRound aria-hidden="true" className="size-4" />
-						Bank Sync is not set up
-					</h2>
-				</CardTitle>
-				<CardDescription>{status.message}</CardDescription>
-			</CardHeader>
-			<CardContent className="space-y-3 text-sm">
-				<p>
-					Bank Sync encrypts bank credentials with a dedicated key that only the
-					server administrator can set:
-				</p>
-				<ol className="list-decimal space-y-2 pl-5">
-					<li>
-						Generate a key into a file only the server can read:{" "}
-						<code>openssl rand -base64 32</code>
-					</li>
-					<li>
-						Point the server at that file:{" "}
-						<code>OPENBUDGET_ENCRYPTION_KEY_FILE=&lt;path to the file&gt;</code>
-					</li>
-					<li>Restart OpenBudget.</li>
-				</ol>
-				<p className="text-muted-foreground">
-					Keep the key backed up. Saved bank credentials cannot be opened
-					without it. To rotate it, add the old key as a line of the file{" "}
-					<code>OPENBUDGET_ENCRYPTION_PREVIOUS_KEYS_FILE</code> names and put
-					the new one in the key file.
-				</p>
-			</CardContent>
-		</Card>
 	);
 }
 

@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { AvatarSettings } from "@/components/settings/avatar-settings";
 import { PersonalAccessTokensSettings } from "@/components/settings/personal-access-tokens-settings";
 
 export const Route = createFileRoute(
@@ -14,6 +15,7 @@ function AccountSettingsPage(): React.ReactElement {
 					Settings for your own account, across every Budget.
 				</p>
 			</div>
+			<AvatarSettings />
 			<PersonalAccessTokensSettings />
 		</div>
 	);

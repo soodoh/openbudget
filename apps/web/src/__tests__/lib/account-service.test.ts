@@ -656,7 +656,7 @@ describe("AccountService", () => {
 		).toBe(false);
 	});
 
-	it("enforces off-budget rules, subtype switching, holding-deletion guard, and live valuation for all 7 Investment Account subtypes", () => {
+	it("enforces off-budget rules, subtype switching, holding-deletion guard, and live valuation for all 7 Investment Account subtypes", async () => {
 		for (const subtype of INVESTMENT_ACCOUNT_TYPES) {
 			expect(() =>
 				service.create(
@@ -757,7 +757,7 @@ describe("AccountService", () => {
 
 		// Toggling to balance_only via InvestmentService reports ledger balance ($500.00) while keeping holdings intact
 		const investments = new InvestmentService(db);
-		investments.updateAccountSettings(
+		await investments.updateAccountSettings(
 			"budget",
 			crypto.id,
 			{ valuationMode: "balance_only" },
@@ -807,7 +807,7 @@ describe("AccountService", () => {
 		).toThrow(expect.objectContaining({ status: 409 }));
 
 		// After clearing cashSettlementBalance, switching away resets valuationMode to default
-		investments.updateAccountSettings(
+		await investments.updateAccountSettings(
 			"budget",
 			brokerage.id,
 			{ cashSettlementBalance: 0 },

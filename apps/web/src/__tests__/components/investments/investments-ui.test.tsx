@@ -17,6 +17,7 @@ import type {
 	InvestmentPortfolioSummary,
 } from "@/lib/contracts/investments";
 import { AMOUNT_MASK, HideAmountsProvider } from "@/lib/hide-amounts";
+import { MARKET_DATA_URL, marketDataSettings } from "../market-data-fixtures";
 
 function buildWorkedExampleDetail(
 	overrides: Partial<InvestmentAccountDetail> = {},
@@ -45,6 +46,8 @@ function buildWorkedExampleDetail(
 		priceUnavailable: false,
 		fxRate: "1",
 		fxUnavailable: false,
+		fxRateDate: null,
+		fxRateStale: false,
 		marketValue: 987_654,
 		totalCostBasis: 740_741,
 		unrealizedGainLoss: 246_913,
@@ -69,6 +72,8 @@ function buildWorkedExampleDetail(
 		priceUnavailable: true,
 		fxRate: null,
 		fxUnavailable: true,
+		fxRateDate: null,
+		fxRateStale: false,
 		marketValue: null,
 		totalCostBasis: null,
 		unrealizedGainLoss: null,
@@ -116,6 +121,48 @@ function buildWorkedExampleDetail(
 		],
 		...overrides,
 	};
+}
+
+function buildSapHolding(overrides: Partial<HoldingDto> = {}): HoldingDto {
+	return {
+		id: "h-sap",
+		accountId: "inv-crypto",
+		symbol: "SAP",
+		name: "SAP SE",
+		assetClass: "intl_equity",
+		quantity: "2.5",
+		averageCostBasis: 8_000,
+		quoteCurrency: "EUR",
+		pricingSource: "manual",
+		manualPrice: 10_000,
+		externalHoldingId: null,
+		effectivePrice: 10_000,
+		priceUnavailable: false,
+		fxRate: "1.1",
+		fxUnavailable: false,
+		fxRateDate: "2026-12-14",
+		fxRateStale: false,
+		marketValue: 27_500,
+		totalCostBasis: 22_000,
+		unrealizedGainLoss: 5_500,
+		unrealizedGainLossPercent: "25.00",
+		createdAt: "2026-03-01T00:00:00.000Z",
+		updatedAt: "2026-03-01T00:00:00.000Z",
+		...overrides,
+	};
+}
+
+function stubDetailWith(holdings: HoldingDto[]) {
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async (url: string) => {
+			if (url === "/api/budgets/b1/investments/inv-crypto") {
+				return Response.json(buildWorkedExampleDetail({ holdings }));
+			}
+			if (url === MARKET_DATA_URL) return Response.json(marketDataSettings());
+			throw new Error(`Unexpected request ${url}`);
+		}),
+	);
 }
 
 function buildPortfolio(): InvestmentPortfolioSummary {
@@ -233,6 +280,7 @@ describe("Investments Portfolio & Account Detail UI", () => {
 				if (url === "/api/budgets/b1/investments") {
 					return Response.json(buildPortfolio());
 				}
+				if (url === MARKET_DATA_URL) return Response.json(marketDataSettings());
 				throw new Error(`Unexpected request ${url}`);
 			}),
 		);
@@ -301,6 +349,8 @@ describe("Investments Portfolio & Account Detail UI", () => {
 						priceUnavailable: false,
 						fxRate: "1",
 						fxUnavailable: false,
+						fxRateDate: null,
+						fxRateStale: false,
 						marketValue: 100_000,
 						totalCostBasis: 80_000,
 						unrealizedGainLoss: 20_000,
@@ -337,6 +387,7 @@ describe("Investments Portfolio & Account Detail UI", () => {
 						},
 					]);
 				}
+				if (url === MARKET_DATA_URL) return Response.json(marketDataSettings());
 				throw new Error(`Unexpected request ${method} ${url}`);
 			}),
 		);
@@ -444,6 +495,7 @@ describe("Investments Portfolio & Account Detail UI", () => {
 				if (url === "/api/budgets/b1/investments/inv-crypto") {
 					return Response.json(buildWorkedExampleDetail());
 				}
+				if (url === MARKET_DATA_URL) return Response.json(marketDataSettings());
 				throw new Error(`Unexpected request ${url}`);
 			}),
 		);
@@ -498,6 +550,7 @@ describe("Investments Portfolio & Account Detail UI", () => {
 				if (url === "/api/budgets/b1/investments/inv-crypto") {
 					return Response.json(buildWorkedExampleDetail());
 				}
+				if (url === MARKET_DATA_URL) return Response.json(marketDataSettings());
 				throw new Error(`Unexpected request ${url}`);
 			}),
 		);
@@ -565,4 +618,161 @@ describe("Investments Portfolio & Account Detail UI", () => {
 			.element(page.getByTestId("allocation-center-value"))
 			.toHaveTextContent(AMOUNT_MASK);
 	});
+	it("shows an FX badge with the quote-currency price and applied rate on foreign-currency Holdings only", async () => {
+		const btc = buildWorkedExampleDetail().holdings[0];
+		stubDetailWith([btc, buildSapHolding()]);
+
+		await renderWithRouter(
+			<InvestmentAccountDetailView
+				budgetId="b1"
+				accountId="inv-crypto"
+				readOnly={true}
+			/>,
+		);
+
+		const price = page.getByTestId("holding-price-h-sap");
+		await expect.element(price).toMatchTextContent("€100.00");
+		await expect
+			.element(page.getByTestId("holding-fx-h-sap"))
+			.toHaveTextContent("FX 1 EUR = 1.1 USD");
+		await expect
+			.element(page.getByTestId("holding-fx-h-sap"))
+			.toHaveAttribute("title", "EUR to USD rate for 2026-12-14");
+		await expect
+			.element(page.getByTestId("holding-value-h-sap"))
+			.toHaveTextContent("$275.00");
+		await expect
+			.element(page.getByTestId("holding-fx-h-btc"))
+			.not.toBeInTheDocument();
+	});
+
+	it("shows the FX badge on a foreign-currency Holding whose price is unavailable", async () => {
+		stubDetailWith([
+			buildSapHolding({
+				pricingSource: "market",
+				manualPrice: null,
+				effectivePrice: null,
+				priceUnavailable: true,
+				marketValue: null,
+				unrealizedGainLoss: null,
+				unrealizedGainLossPercent: null,
+			}),
+		]);
+
+		await renderWithRouter(
+			<InvestmentAccountDetailView
+				budgetId="b1"
+				accountId="inv-crypto"
+				readOnly={true}
+			/>,
+		);
+
+		await expect
+			.element(page.getByTestId("holding-price-h-sap"))
+			.toMatchTextContent("Price unavailable");
+		await expect
+			.element(page.getByTestId("holding-fx-h-sap"))
+			.toHaveTextContent("FX 1 EUR = 1.1 USD");
+	});
+
+	it("marks a stale FX rate on the badge", async () => {
+		stubDetailWith([buildSapHolding({ fxRateStale: true })]);
+
+		await renderWithRouter(
+			<InvestmentAccountDetailView
+				budgetId="b1"
+				accountId="inv-crypto"
+				readOnly={true}
+			/>,
+		);
+
+		await expect
+			.element(page.getByTestId("holding-fx-h-sap"))
+			.toHaveTextContent("FX 1 EUR = 1.1 USD (stale)");
+		await expect
+			.element(page.getByTestId("holding-fx-h-sap"))
+			.toHaveAttribute(
+				"title",
+				"EUR to USD rate for 2026-12-14; today's rate could not be fetched",
+			);
+	});
+
+	it("masks the quoted price, converted value, and FX badge rate under Hide Amounts", async () => {
+		stubDetailWith([buildSapHolding()]);
+
+		await renderWithRouter(
+			<InvestmentAccountDetailView
+				budgetId="b1"
+				accountId="inv-crypto"
+				readOnly={true}
+			/>,
+			{ hideAmounts: true },
+		);
+
+		const badge = page.getByTestId("holding-fx-h-sap");
+		await expect
+			.element(badge)
+			.toHaveTextContent(`FX 1 EUR = ${AMOUNT_MASK} USD`);
+		await expect
+			.element(page.getByTestId("holding-price-h-sap"))
+			.not.toMatchTextContent("100");
+		await expect
+			.element(page.getByTestId("holding-price-h-sap"))
+			.not.toMatchTextContent("1.1");
+		await expect
+			.element(page.getByTestId("holding-value-h-sap"))
+			.toHaveTextContent(AMOUNT_MASK);
+	});
+
+	it.each([
+		["Investments summary", false],
+		["Investments summary", true],
+		["account detail", false],
+		["account detail", true],
+	])(
+		"offers Refresh Prices in the %s, except to a Viewer (read-only: %s)",
+		async (view, readOnly) => {
+			vi.stubGlobal(
+				"fetch",
+				vi.fn(async (url: string) => {
+					if (url === MARKET_DATA_URL)
+						return Response.json(
+							marketDataSettings(readOnly ? "viewer" : "editor", {
+								refresh: {
+									lastRefreshedAt: "2026-06-15T12:00:00.000Z",
+									retryAfterSeconds: 0,
+								},
+							}),
+						);
+					if (url === "/api/budgets/b1/investments")
+						return Response.json(buildPortfolio());
+					if (url === "/api/budgets/b1/investments/inv-crypto")
+						return Response.json(buildWorkedExampleDetail());
+					throw new Error(`Unexpected request ${url}`);
+				}),
+			);
+			await renderWithRouter(
+				view === "account detail" ? (
+					<InvestmentAccountDetailView
+						budgetId="b1"
+						accountId="inv-crypto"
+						readOnly={readOnly}
+					/>
+				) : (
+					<InvestmentsPortfolio
+						budgetId="b1"
+						currency="USD"
+						readOnly={readOnly}
+					/>
+				),
+			);
+
+			await expect
+				.element(page.getByText(/Prices last updated Jun 15, 2026/))
+				.toBeVisible();
+			const button = page.getByRole("button", { name: "Refresh Prices" });
+			if (readOnly) await expect.element(button).not.toBeInTheDocument();
+			else await expect.element(button).toBeEnabled();
+		},
+	);
 });

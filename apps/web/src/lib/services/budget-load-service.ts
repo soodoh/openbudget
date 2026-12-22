@@ -72,6 +72,6 @@ export class BudgetLoadService {
 
 	loadAccounts(budgetId: string) {
 		this.schedules.catchUp(budgetId);
-		return new AccountService(this.db).list(budgetId);
+		return new AccountService(this.db).loadAll(budgetId);
 	}
 }

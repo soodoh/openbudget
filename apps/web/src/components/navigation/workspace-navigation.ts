@@ -2,6 +2,7 @@ import {
 	Calculator,
 	CalendarSync,
 	ChartNoAxesCombined,
+	ClipboardCheck,
 	LayoutDashboard,
 	type LucideIcon,
 	Settings,
@@ -26,6 +27,7 @@ export interface WorkspaceNavItem {
 		| DashboardLandingRoutePath
 		| "/budgets/$budgetId/goals"
 		| "/budgets/$budgetId/investments"
+		| "/budgets/$budgetId/review"
 		| "/budgets/$budgetId/settings";
 	readonly icon: LucideIcon;
 	readonly section: string;
@@ -64,6 +66,12 @@ export const workspaceNavigation: readonly WorkspaceNavItem[] = [
 		to: DASHBOARD_LANDING_TAB_ROUTES.reports,
 		icon: ChartNoAxesCombined,
 		section: "reports",
+	},
+	{
+		label: "Review",
+		to: "/budgets/$budgetId/review",
+		icon: ClipboardCheck,
+		section: "review",
 	},
 	{
 		label: "Investments",

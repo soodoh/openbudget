@@ -165,6 +165,17 @@ export type UpdateInvestmentAccountSettingsInput = z.input<
 	typeof updateInvestmentAccountSettingsInputSchema
 >;
 
+/**
+ * Whether a Holding is quoted in a currency other than the Budget's, so it is
+ * valued through an **FX Rate**.
+ */
+export function isForeignCurrencyHolding(
+	holding: { quoteCurrency: string },
+	budgetCurrency: string,
+): boolean {
+	return holding.quoteCurrency.toUpperCase() !== budgetCurrency.toUpperCase();
+}
+
 export interface HoldingDto {
 	id: string;
 	accountId: string;
@@ -185,6 +196,10 @@ export interface HoldingDto {
 	/** Exact decimal FX rate from `quoteCurrency` to `budget.currency`, or `null` if unavailable. */
 	fxRate: string | null;
 	fxUnavailable: boolean;
+	/** The `YYYY-MM-DD` day `fxRate` is for, or `null` for same-currency or unavailable rates. */
+	fxRateDate: string | null;
+	/** True when `fxRate` is an older cached rate, used because today's could not be fetched. */
+	fxRateStale: boolean;
 	/** Total market value in `budget.currency` minor units, or `null` if price or FX unavailable. */
 	marketValue: Minor | null;
 	/** Total cost basis in `budget.currency` minor units, or `null` if FX unavailable. */

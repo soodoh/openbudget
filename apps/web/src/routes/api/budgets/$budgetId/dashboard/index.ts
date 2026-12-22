@@ -13,7 +13,7 @@ export const Route = createFileRoute("/api/budgets/$budgetId/dashboard/")({
 				ledgerResponse(async () => {
 					const { user } = await requireBudgetAccess(request, budgetId);
 					return Response.json(
-						dashboardService.getDashboard(user.id, budgetId),
+						await dashboardService.getDashboard(user.id, budgetId),
 						{
 							headers: { "Cache-Control": "no-store" },
 						},

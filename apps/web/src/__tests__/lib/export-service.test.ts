@@ -796,6 +796,7 @@ describe("ExportService", () => {
 								cleared: false,
 								originalStatement: null,
 								reviewStatus: "reviewed",
+								reviewerId,
 							},
 							imported: {
 								externalTransactionId: keptExternalId,

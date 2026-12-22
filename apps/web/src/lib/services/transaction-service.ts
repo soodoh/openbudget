@@ -7,6 +7,7 @@ import {
 	gte,
 	inArray,
 	isNotNull,
+	isNull,
 	lte,
 	or,
 	type SQL,
@@ -40,12 +41,18 @@ import {
 	type Minor,
 	MOVE_ENTRY_KIND_FORBIDDEN,
 	REVIEW_STATUSES,
+	SHARED_ATTRIBUTION_FILTER,
 	TAG_FILTER_MODES,
+	UNASSIGNED_REVIEWER_FILTER,
 } from "@/lib/contracts/common";
 import type * as Ledger from "@/lib/contracts/ledger";
 import { generateId } from "@/lib/id";
 import { getTodayInTimezone } from "@/lib/planning/occurrences";
 import { AccountService, requireOpenAccounts } from "./account-service";
+import {
+	propagateAttributionToInheritedSplits,
+	requireAttributionMember,
+} from "./member-attribution";
 import {
 	type DbExecutor,
 	type LedgerDb,
@@ -57,6 +64,13 @@ import {
 	requireWriteRole,
 	ServiceError,
 } from "./payee-service";
+import {
+	attributedReviewerId,
+	clearIneligibleReviewers,
+	decideNewRowReview,
+	eligibleReviewerId,
+	loadReviewPolicy,
+} from "./review-policy";
 import { loadTagsByOwnerId, requireTags } from "./tag-service";
 import {
 	insertSplitTags,
@@ -83,6 +97,7 @@ const split = z.object({
 	amount: minor,
 	memo: memo.optional(),
 	tagIds: tagIdList.optional(),
+	attributedUserId: nullableId.optional(),
 });
 const createInput = z.object({
 	accountId: id,
@@ -97,6 +112,7 @@ const createInput = z.object({
 	reviewStatus: reviewStatus.optional(),
 	reviewerId: nullableId.optional(),
 	reviewNote,
+	attributedUserId: nullableId.optional(),
 	isHidden: z.boolean().optional(),
 	transferAccountId: nullableId.optional(),
 	tagIds: tagIdList.optional(),
@@ -118,6 +134,8 @@ const filterInput = z
 		cleared: z.boolean(),
 		reconciled: z.boolean(),
 		reviewStatus,
+		reviewerId: id,
+		attributedUserId: id,
 		isHidden: z.boolean(),
 		tagIds: tagIdList,
 		tagFilterMode: z.enum(TAG_FILTER_MODES),
@@ -170,6 +188,14 @@ const bulkInput = z.discriminatedUnion("action", [
 	selection.extend({
 		action: z.literal("set_review_note"),
 		reviewNote: z.string().nullable(),
+	}),
+	selection.extend({
+		action: z.literal("set_reviewer"),
+		reviewerId: nullableId,
+	}),
+	selection.extend({
+		action: z.literal("set_attribution"),
+		attributedUserId: nullableId,
 	}),
 	selection.extend({ action: z.literal("set_memo"), memo }),
 	selection.extend({
@@ -845,6 +871,7 @@ function duplicateEntries(
 			payeeId: row.payeeId,
 			categoryId: row.categoryId,
 			memo: row.memo,
+			attributedUserId: row.attributedUserId,
 			transferTransactionId: row.transferTransactionId
 				? copyId(row.transferTransactionId)
 				: null,
@@ -873,6 +900,7 @@ function duplicateEntries(
 					: null,
 				amount: line.amount,
 				memo: line.memo,
+				attributedUserId: line.attributedUserId,
 				createdAt: now,
 				updatedAt: now,
 			})
@@ -1013,6 +1041,8 @@ function sameSplitDrafts(
 				(draft.payeeId === undefined || draft.payeeId === line.payeeId) &&
 				(draft.transferAccountId === undefined ||
 					draft.transferAccountId === line.transferAccountId) &&
+				(draft.attributedUserId === undefined ||
+					draft.attributedUserId === (line.attributedUserId ?? null)) &&
 				draft.amount === line.amount &&
 				(draft.memo?.trim() || null) === (line.memo?.trim() || null) &&
 				tagIds.size === line.tags.length &&
@@ -1030,6 +1060,9 @@ function saveSplits(
 		"id" | "accountId" | "date" | "scheduledTransactionId"
 	> & {
 		previousAccountId?: string;
+		/** The parent's Member Attribution now, and before this save. */
+		attributedUserId: string | null;
+		previousAttributedUserId: string | null;
 	},
 	previous: Ledger.TransactionSplitDto[],
 	drafts: Ledger.SplitDraft[] | undefined,
@@ -1048,8 +1081,20 @@ function saveSplits(
 			visited.add(line.id);
 		}
 		const old = line.id ? before.get(line.id) : undefined;
+		// An explicit value (null is Shared) is an override; otherwise a line
+		// keeps its own, or follows the parent when it still inherited it.
+		const lineAttribution =
+			"attributedUserId" in line && line.attributedUserId !== undefined
+				? line.attributedUserId
+				: old
+					? old.attributedUserId === parent.previousAttributedUserId
+						? parent.attributedUserId
+						: old.attributedUserId
+					: parent.attributedUserId;
+		requireAttributionMember(db, budgetId, lineAttribution);
 		return {
 			...line,
+			attributedUserId: lineAttribution,
 			id: line.id ?? generateId(),
 			categoryId: line.categoryId ?? null,
 			payeeId:
@@ -1110,12 +1155,13 @@ function saveSplits(
 				: undefined;
 			const retained = prior?.accountId === destination.id ? prior : undefined;
 			counterpartId = retained?.id ?? generateId();
-			const { memo, cleared, ...posting } = newSplitCounterpart({
-				parent,
-				destination,
-				categoryAccountId,
-				line,
-			});
+			const { memo, cleared, attributedUserId, ...posting } =
+				newSplitCounterpart({
+					parent,
+					destination,
+					categoryAccountId,
+					line,
+				});
 			const paired = { id: counterpartId, ...posting };
 			if (retained) {
 				remaining.delete(retained.id);
@@ -1133,6 +1179,7 @@ function saveSplits(
 					...paired,
 					memo,
 					cleared,
+					attributedUserId,
 					scheduledTransactionId: parent.scheduledTransactionId,
 				});
 			}
@@ -1145,6 +1192,7 @@ function saveSplits(
 			transferTransactionId: counterpartId,
 			amount: line.amount,
 			memo: line.memo,
+			attributedUserId: line.attributedUserId,
 			tagIds: "tagIds" in line ? (line.tagIds ?? []) : [],
 		};
 	});
@@ -1359,6 +1407,14 @@ function saveEntry(
 	if (input.reviewerId !== undefined) {
 		requireReviewer(db, budgetId, input.reviewerId);
 	}
+	requireAttributionMember(db, budgetId, input.attributedUserId);
+	// A new row inherits its account's Member Attribution; an edit keeps its own.
+	const nextAttributedUserId =
+		input.attributedUserId !== undefined
+			? input.attributedUserId
+			: current
+				? current.attributedUserId
+				: (accounts[accountId].attributedUserId ?? null);
 
 	const payees = new PayeeService(db);
 	const payeeId = payees.resolveTransactionPayee(budgetId, input);
@@ -1370,12 +1426,51 @@ function saveEntry(
 		cleared,
 		isHidden = current?.isHidden,
 	} = input;
+	// A new manual entry is Reviewed unless it still needs a Category and the
+	// Budget flags uncategorized rows, or the caller explicitly flagged/assigned
+	// it; edits never re-decide.
+	const policy =
+		current || isSplitCounterpart ? undefined : loadReviewPolicy(db, budgetId);
+	const rowAttributedReviewerId =
+		current || isSplitCounterpart
+			? null
+			: attributedReviewerId(db, budgetId, nextAttributedUserId);
+	const newEntryReview = policy
+		? decideNewRowReview(policy, {
+				origin: "manual",
+				uncategorized:
+					Boolean(accounts[accountId].onBudget) &&
+					categoryId === null &&
+					!destination &&
+					splits.length === 0,
+				attributedReviewerId: rowAttributedReviewerId,
+			})
+		: undefined;
+	const explicitlyAssignedOnCreate =
+		!current &&
+		!isSplitCounterpart &&
+		input.reviewerId !== undefined &&
+		input.reviewerId !== null;
 	const nextReviewStatus =
-		input.reviewStatus ?? current?.reviewStatus ?? "reviewed";
+		input.reviewStatus ??
+		current?.reviewStatus ??
+		(explicitlyAssignedOnCreate
+			? "needs_review"
+			: newEntryReview?.reviewStatus) ??
+		"reviewed";
 	const nextReviewerId =
 		input.reviewerId !== undefined
 			? input.reviewerId
-			: (current?.reviewerId ?? null);
+			: current
+				? // A Reviewed row keeps its reviewer; back in the queue it can't be
+					// assigned to someone who is no longer an Owner or Editor.
+					nextReviewStatus === "needs_review"
+					? eligibleReviewerId(db, budgetId, current.reviewerId)
+					: current.reviewerId
+				: nextReviewStatus === "needs_review" &&
+						policy?.autoAssignReviewerFromAttribution
+					? rowAttributedReviewerId
+					: null;
 	const nextReviewNote =
 		input.reviewStatus === "reviewed" ||
 		(!current && nextReviewStatus === "reviewed")
@@ -1397,6 +1492,7 @@ function saveEntry(
 		reviewStatus: nextReviewStatus,
 		reviewerId: nextReviewerId,
 		reviewNote: nextReviewNote,
+		attributedUserId: nextAttributedUserId,
 		isHidden,
 	};
 	const link = {
@@ -1427,6 +1523,7 @@ function saveEntry(
 						reviewStatus: nextReviewStatus,
 						reviewerId: nextReviewerId,
 						reviewNote: nextReviewNote,
+						attributedUserId: accounts[destination.id].attributedUserId ?? null,
 						isHidden,
 						memo,
 					},
@@ -1464,10 +1561,20 @@ function saveEntry(
 				previousAccountId: current?.accountId,
 				date,
 				scheduledTransactionId: current?.scheduledTransactionId ?? null,
+				attributedUserId: nextAttributedUserId,
+				previousAttributedUserId: current?.attributedUserId ?? null,
 			},
 			previousSplits,
 			replacementSplits,
 			allowReconciled,
+		);
+	}
+	if (current && replacementSplits === undefined) {
+		propagateAttributionToInheritedSplits(
+			db,
+			entryId,
+			current.attributedUserId,
+			nextAttributedUserId,
 		);
 	}
 	const savedPayeeId = payeeId === undefined ? current?.payeeId : payeeId;
@@ -1702,6 +1809,24 @@ export class TransactionService {
 			statusFilter === undefined
 				? undefined
 				: eq(transaction.reviewStatus, statusFilter),
+			f.reviewerId === undefined
+				? undefined
+				: f.reviewerId === UNASSIGNED_REVIEWER_FILTER
+					? isNull(transaction.reviewerId)
+					: eq(transaction.reviewerId, f.reviewerId),
+			f.attributedUserId === undefined
+				? undefined
+				: f.attributedUserId === SHARED_ATTRIBUTION_FILTER
+					? or(
+							isNull(transaction.attributedUserId),
+							splitMatch(isNull(transactionSplit.attributedUserId)),
+						)
+					: or(
+							eq(transaction.attributedUserId, f.attributedUserId),
+							splitMatch(
+								eq(transactionSplit.attributedUserId, f.attributedUserId),
+							),
+						),
 			reconciled === undefined
 				? undefined
 				: eq(transaction.reconciled, reconciled),
@@ -1959,6 +2084,38 @@ export class TransactionService {
 					accounts,
 					splits,
 				);
+			} else if (input.action === "set_reviewer") {
+				requireReviewer(db, budgetId, input.reviewerId);
+				if (
+					input.reviewerId !== null &&
+					rows.some(
+						(row) =>
+							row.entryKind !== "normal" || row.reviewStatus !== "needs_review",
+					)
+				) {
+					throw new ServiceError(
+						422,
+						"Only transactions that need review can be assigned a reviewer",
+					);
+				}
+				db.update(transaction)
+					.set({ reviewerId: input.reviewerId })
+					.where(inArray(transaction.id, ids))
+					.run();
+			} else if (input.action === "set_attribution") {
+				requireAttributionMember(db, budgetId, input.attributedUserId);
+				for (const row of rows) {
+					propagateAttributionToInheritedSplits(
+						db,
+						row.id,
+						row.attributedUserId,
+						input.attributedUserId,
+					);
+				}
+				db.update(transaction)
+					.set({ attributedUserId: input.attributedUserId })
+					.where(inArray(transaction.id, ids))
+					.run();
 			} else if (input.action === "add_tags") {
 				const tagIds = requireTags(db, budgetId, input.tagIds);
 				const pairs = ids.flatMap((transactionId) =>
@@ -2045,6 +2202,12 @@ export class TransactionService {
 					.set(change)
 					.where(inArray(transaction.id, ids))
 					.run();
+				if (
+					input.action === "set_review_status" &&
+					input.reviewStatus === "needs_review"
+				) {
+					clearIneligibleReviewers(db, budgetId, ids);
+				}
 				if (
 					input.action === "set_review_status" &&
 					input.reviewStatus === "reviewed"

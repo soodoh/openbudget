@@ -13,7 +13,10 @@ import {
 	type RuleConditionField,
 } from "@/lib/contracts/common";
 import type { RuleCondition } from "@/lib/contracts/transaction-rules";
-import type { RuleNames } from "@/lib/transaction-rule-summary";
+import {
+	canShowRuleAttribution,
+	type RuleNames,
+} from "@/lib/transaction-rule-summary";
 import {
 	blankCondition,
 	operatorsFor,
@@ -104,14 +107,12 @@ function RuleConditionRow({
 	onChange: (condition: RuleCondition) => void;
 	onRemove?: () => void;
 }) {
-	if (condition.field === "memberAttribution") {
-		return (
-			<li className="rounded-lg border px-2.5 py-2 text-xs text-muted-foreground">
-				Member attribution conditions arrive in a later release.
-			</li>
-		);
-	}
 	const field: RuleConditionField = condition.field;
+	// Member Attribution is offered when enabled on the Budget, or where a rule already uses it.
+	const fieldOptions: readonly RuleConditionField[] =
+		canShowRuleAttribution(names) || field === "memberAttribution"
+			? [...RULE_CONDITION_FIELDS, "memberAttribution"]
+			: RULE_CONDITION_FIELDS;
 	const label = `Condition ${index + 1}`;
 	return (
 		<li
@@ -141,7 +142,7 @@ function RuleConditionRow({
 				}}
 				className={selectClass}
 			>
-				{RULE_CONDITION_FIELDS.map((f) => (
+				{fieldOptions.map((f) => (
 					<option key={f} value={f}>
 						{RULE_CONDITION_FIELD_LABELS[f]}
 					</option>
@@ -271,6 +272,13 @@ function ConditionValue({
 				<IdListPicker
 					{...picker(names.tags, condition.tagIds)}
 					onChange={(tagIds) => onChange({ ...condition, tagIds })}
+				/>
+			);
+		case "memberAttribution":
+			return (
+				<IdListPicker
+					{...picker(names.members, condition.userIds)}
+					onChange={(userIds) => onChange({ ...condition, userIds })}
 				/>
 			);
 		case "amount":

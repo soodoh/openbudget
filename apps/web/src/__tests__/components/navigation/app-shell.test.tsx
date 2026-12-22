@@ -167,6 +167,7 @@ async function renderShell(width = 1280, withRegister = false) {
 					},
 				}),
 				createRoute({ getParentRoute: () => budget, path: "recurring" }),
+				createRoute({ getParentRoute: () => budget, path: "review" }),
 				createRoute({ getParentRoute: () => budget, path: "investments" }),
 				createRoute({
 					getParentRoute: () => budget,
@@ -183,6 +184,15 @@ async function renderShell(width = 1280, withRegister = false) {
 	return router;
 }
 
+/** An empty Review Queue, so the nav badge stays hidden. */
+const noReview = {
+	total: 0,
+	assignedToMe: 0,
+	anyone: 0,
+	byReviewer: [],
+	groups: { uncategorized: 0, matchedImports: 0, transfers: 0 },
+};
+
 function stubWorkspaceFetch(respond: (url: string) => Response) {
 	vi.stubGlobal(
 		"fetch",
@@ -198,6 +208,7 @@ function stubWorkspaceFetch(respond: (url: string) => Response) {
 			if (init?.method && init.method !== "GET")
 				throw new Error(`Unexpected write ${url}`);
 			if (url.endsWith("/starred-accounts")) return Response.json([]);
+			if (url.endsWith("/review-queue/summary")) return Response.json(noReview);
 			return respond(url);
 		}),
 	);
@@ -227,6 +238,8 @@ it("scopes account names, totals and breadcrumbs to the newly selected budget wh
 			if (url === "/api/budgets/b/accounts") return travelAccounts.promise;
 			if (url.endsWith("/starred-accounts"))
 				return Promise.resolve(Response.json([]));
+			if (url.endsWith("/review-queue/summary"))
+				return Promise.resolve(Response.json(noReview));
 			throw new Error(`Unexpected request ${url}`);
 		}),
 	);
@@ -324,6 +337,7 @@ it("displays refreshed workspace navigation labels, retires Plan and Reflect, an
 		["Budget", "/budgets/a/budget"],
 		["Recurring", "/budgets/a/recurring"],
 		["Reports", "/budgets/a/reports"],
+		["Review", "/budgets/a/review"],
 		["All Accounts", "/budgets/a/accounts"],
 		["Settings", "/budgets/a/settings"],
 	] as const;

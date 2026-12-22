@@ -184,14 +184,22 @@ const KNOWN_YNAB_ACCOUNT_MAPPINGS: Record<
 	},
 };
 
+/**
+ * Maps a YNAB account type to an OpenBudget account type. `asCreditCard`
+ * applies the Preview override that imports an overridable account
+ * (`lineOfCredit`) as a Credit Card **Budget Account**.
+ */
 export function mapYnabAccountType(
 	ynabType: string,
 	fallback?: { onBudget?: boolean; balance?: number },
+	options?: { asCreditCard?: boolean },
 ): MappedYnabAccountType {
 	const known = KNOWN_YNAB_ACCOUNT_MAPPINGS[ynabType];
 	if (known) {
+		const overridden = known.canOverrideAsCreditCard && options?.asCreditCard;
 		return {
 			...known,
+			...(overridden ? { type: "credit_card" as const, onBudget: true } : {}),
 			sourceAccountType: ynabType,
 			isLoan: false,
 			loanSubtypeLabel: null,

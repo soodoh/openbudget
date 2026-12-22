@@ -435,6 +435,159 @@ describe("ScheduledTransactionService", () => {
 		expect(service.list("budget")[0].nextDate).toBe("2026-04-01");
 	});
 
+	it("catch-up neither posts nor overwrites a nextDate with a live Link, and advances past it", () => {
+		const schedule = service.create("budget", {
+			...base,
+			nextDate: "2026-01-01",
+		});
+		db.insert(schema.transaction)
+			.values({
+				id: "live-link",
+				accountId: "checking",
+				date: "2026-01-02",
+				amount: -1500,
+			})
+			.run();
+		db.insert(schema.scheduledTransactionOccurrence)
+			.values({
+				scheduledTransactionId: schedule.id,
+				occurrenceDate: "2026-01-01",
+				status: "linked",
+				linkedTransactionId: "live-link",
+			})
+			.run();
+
+		service.catchUp("budget", new Date("2026-02-05T12:00:00Z"));
+
+		expect(
+			db
+				.select({ date: schema.transaction.date })
+				.from(schema.transaction)
+				.where(eq(schema.transaction.scheduledTransactionId, schedule.id))
+				.all(),
+		).toEqual([{ date: "2026-02-01" }]);
+		expect(
+			db
+				.select()
+				.from(schema.scheduledTransactionOccurrence)
+				.orderBy(schema.scheduledTransactionOccurrence.occurrenceDate)
+				.all(),
+		).toMatchObject([
+			{
+				occurrenceDate: "2026-01-01",
+				status: "linked",
+				linkedTransactionId: "live-link",
+			},
+			{
+				occurrenceDate: "2026-02-01",
+				status: "posted",
+				linkedTransactionId: null,
+			},
+		]);
+		expect(service.list("budget")[0].nextDate).toBe("2026-03-01");
+	});
+
+	it("worked example: stale, orphaned and skipped records each get their own answer from Enter Now and Skip", () => {
+		const { id } = service.create("budget", {
+			...base,
+			nextDate: "2026-03-20",
+		});
+		db.insert(schema.transaction)
+			.values({
+				id: "stale-posted-row",
+				accountId: "checking",
+				date: "2026-04-15",
+				amount: -1500,
+				scheduledTransactionId: id,
+			})
+			.run();
+		db.insert(schema.scheduledTransactionOccurrence)
+			.values([
+				{
+					scheduledTransactionId: id,
+					occurrenceDate: "2026-01-20",
+					status: "skipped",
+				},
+				// Its ledger row was deleted.
+				{
+					scheduledTransactionId: id,
+					occurrenceDate: "2026-02-20",
+					status: "posted",
+				},
+				// Off the 20th cadence, on or after nextDate: stale.
+				{
+					scheduledTransactionId: id,
+					occurrenceDate: "2026-04-15",
+					status: "posted",
+				},
+				{
+					scheduledTransactionId: id,
+					occurrenceDate: "2026-05-15",
+					status: "skipped",
+				},
+			])
+			.run();
+		const postedDates = () =>
+			db
+				.select({ date: schema.transaction.date })
+				.from(schema.transaction)
+				.where(eq(schema.transaction.scheduledTransactionId, id))
+				.orderBy(schema.transaction.date)
+				.all()
+				.map(({ date }) => date);
+		const records = () =>
+			db
+				.select({
+					date: schema.scheduledTransactionOccurrence.occurrenceDate,
+					status: schema.scheduledTransactionOccurrence.status,
+				})
+				.from(schema.scheduledTransactionOccurrence)
+				.orderBy(schema.scheduledTransactionOccurrence.occurrenceDate)
+				.all()
+				.map(({ date, status }) => [date, status]);
+		const before = records();
+
+		expect(() => service.postOccurrence("budget", id, "2026-04-15")).toThrow(
+			expect.objectContaining({
+				status: 409,
+				message: "Scheduled occurrence has already been posted",
+			}),
+		);
+		expect(() => service.skipOccurrence("budget", id, "2026-05-15")).toThrow(
+			expect.objectContaining({
+				status: 409,
+				message:
+					"That date is not an occurrence of this schedule. Refresh and try again.",
+			}),
+		);
+		expect(() => service.postOccurrence("budget", id, "2026-01-20")).toThrow(
+			expect.objectContaining({
+				status: 409,
+				message: "Scheduled occurrence has been skipped",
+			}),
+		);
+		expect(records()).toEqual(before);
+		expect(postedDates()).toEqual(["2026-04-15"]);
+
+		// The orphaned post is entered afresh, taking over its record.
+		expect(service.postOccurrence("budget", id, "2026-02-20")).toMatchObject({
+			nextDate: "2026-03-20",
+			completed: false,
+		});
+		expect(service.list("budget")[0].nextDate).toBe("2026-03-20");
+		expect(records()).toEqual(before);
+		expect(postedDates()).toEqual(["2026-02-20", "2026-04-15"]);
+
+		// Entering nextDate steps over 04-20, already resolved by a Skip.
+		service.skipOccurrence("budget", id, "2026-04-20");
+		expect(service.postOccurrence("budget", id, "2026-03-20")).toMatchObject({
+			nextDate: "2026-05-20",
+			completed: false,
+		});
+		expect(service.list("budget")[0].nextDate).toBe("2026-05-20");
+		expect(postedDates()).toEqual(["2026-02-20", "2026-03-20", "2026-04-15"]);
+	});
+
 	it("enters an orphaned posted occurrence afresh but refuses one a live row still resolves", () => {
 		const schedule = service.create("budget", base);
 		const ledger = new TransactionService(db);

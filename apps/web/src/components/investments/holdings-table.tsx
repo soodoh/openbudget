@@ -7,7 +7,10 @@ import {
 	HOLDING_PRICING_SOURCE_LABELS,
 	INVESTMENT_ASSET_CLASS_LABELS,
 } from "@/lib/contracts/common";
-import type { HoldingDto } from "@/lib/contracts/investments";
+import {
+	type HoldingDto,
+	isForeignCurrencyHolding,
+} from "@/lib/contracts/investments";
 import {
 	AMOUNT_MASK,
 	useAmountEditsLocked,
@@ -15,6 +18,7 @@ import {
 	useHideAmounts,
 } from "@/lib/hide-amounts";
 import { useDeleteHolding } from "@/lib/hooks/use-investments";
+import { FxRateBadge } from "./fx-rate-badge";
 import { HoldingFormDialog } from "./holding-form-dialog";
 import { UnrealizedGainLoss } from "./unrealized-gain-loss";
 
@@ -128,9 +132,10 @@ export function HoldingsTable({
 							{holdings.map((holding) => {
 								const gain = holding.unrealizedGainLoss;
 								const gainPct = holding.unrealizedGainLossPercent;
-								const isForeign =
-									holding.quoteCurrency.toUpperCase() !==
-									budgetCurrency.toUpperCase();
+								const isForeign = isForeignCurrencyHolding(
+									holding,
+									budgetCurrency,
+								);
 
 								return (
 									<tr
@@ -179,12 +184,20 @@ export function HoldingsTable({
 										>
 											{holding.priceUnavailable ||
 											holding.effectivePrice === null ? (
-												<Badge
-													variant="secondary"
-													className="font-sans text-[10px]"
-												>
-													Price unavailable
-												</Badge>
+												<div className="flex flex-col items-end gap-1">
+													<Badge
+														variant="secondary"
+														className="font-sans text-[10px]"
+													>
+														Price unavailable
+													</Badge>
+													{isForeign && (
+														<FxRateBadge
+															holding={holding}
+															budgetCurrency={budgetCurrency}
+														/>
+													)}
+												</div>
 											) : (
 												<div className="flex flex-col items-end">
 													<span>
@@ -200,6 +213,12 @@ export function HoldingsTable({
 															]
 														}
 													</span>
+													{isForeign && (
+														<FxRateBadge
+															holding={holding}
+															budgetCurrency={budgetCurrency}
+														/>
+													)}
 												</div>
 											)}
 										</td>

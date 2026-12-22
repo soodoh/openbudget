@@ -5,6 +5,7 @@ import {
 	RULE_OPERATOR_LABELS,
 	RULE_UNSET_CATEGORY_LABEL,
 	RULE_UNSET_REFERENCE_LABEL,
+	SHARED_ATTRIBUTION_FILTER,
 	TRANSACTION_HIDE_ACTION_LABELS,
 	TRANSACTION_UNHIDE_ACTION_LABELS,
 	type TransactionRuleFilter,
@@ -22,9 +23,19 @@ export interface RuleNames {
 	accounts: ReadonlyMap<string, string>;
 	categories: ReadonlyMap<string, string>;
 	tags: ReadonlyMap<string, string>;
+	/** Every member: any of them can hold Member Attribution. */
 	members: ReadonlyMap<string, string>;
+	/** Owner and Editor members, who can be a Reviewer; `members` when absent. */
+	reviewers?: ReadonlyMap<string, string>;
+	/** Whether Member Attribution controls show (shared Budget or `showAttributionOnSolo`). */
+	showAttribution?: boolean;
 	currency: string;
 	mode: BudgetMode;
+}
+
+/** Whether Member Attribution rule controls should be offered for `names`. */
+export function canShowRuleAttribution(names: RuleNames): boolean {
+	return names.showAttribution ?? names.members.size > 1;
 }
 
 function namesOf(
@@ -111,19 +122,26 @@ export function describeRuleActions(
 		case "autoSplit":
 			parts.push(
 				`Auto-Split (${classification.lines
-					.map(
-						(line) =>
-							`${
-								line.share.type === "percent"
-									? `${line.share.basisPoints / 100}%`
-									: formatCurrency(line.share.amount, names.currency)
-							} ${
-								line.categoryId === ""
-									? RULE_UNSET_CATEGORY_LABEL
-									: (names.categories.get(line.categoryId) ??
-										"Unknown Category")
-							}`,
-					)
+					.map((line) => {
+						const share =
+							line.share.type === "percent"
+								? `${line.share.basisPoints / 100}%`
+								: formatCurrency(line.share.amount, names.currency);
+						const categoryName =
+							line.categoryId === ""
+								? RULE_UNSET_CATEGORY_LABEL
+								: (names.categories.get(line.categoryId) ?? "Unknown Category");
+						const attribution =
+							line.attributedUserId === undefined
+								? ""
+								: ` [${
+										line.attributedUserId === null
+											? "Shared"
+											: (names.members.get(line.attributedUserId) ??
+												"Unknown member")
+									}]`;
+						return `${share} ${categoryName}${attribution}`;
+					})
 					.join(" / ")})`,
 			);
 			break;
@@ -148,6 +166,16 @@ export function describeRuleActions(
 			(actions.setHidden
 				? TRANSACTION_HIDE_ACTION_LABELS
 				: TRANSACTION_UNHIDE_ACTION_LABELS)[names.mode],
+		);
+	}
+	if (actions.setMemberAttribution) {
+		const { userId } = actions.setMemberAttribution;
+		parts.push(
+			`Member Attribution → ${
+				userId === null
+					? "Shared"
+					: (names.members.get(userId) ?? "Unknown member")
+			}`,
 		);
 	}
 	if (actions.setReviewStatus?.status === "reviewed") {
@@ -182,4 +210,38 @@ export function ruleMatchesFilter(
 		case "needs_attention":
 			return rule.hasWarning;
 	}
+}
+
+/**
+ * Whether a rule names the Member Attribution `filter` picks: a criterion
+ * listing the member, Set Member Attribution, or an Auto-Split line's
+ * attribution. `""` matches every rule; `shared` matches a rule that sets
+ * Shared (on the row or on a split line).
+ */
+export function ruleMatchesAttributionFilter(
+	rule: Pick<TransactionRuleDto, "conditions" | "actions">,
+	filter: string,
+): boolean {
+	if (filter === "") return true;
+	const target = filter === SHARED_ATTRIBUTION_FILTER ? null : filter;
+	if (
+		rule.conditions.some(
+			(condition) =>
+				condition.field === "memberAttribution" &&
+				target !== null &&
+				condition.userIds.includes(target),
+		)
+	) {
+		return true;
+	}
+	const { setMemberAttribution, classification } = rule.actions;
+	if (setMemberAttribution && setMemberAttribution.userId === target)
+		return true;
+	return (
+		classification.type === "autoSplit" &&
+		classification.lines.some(
+			(line) =>
+				line.attributedUserId !== undefined && line.attributedUserId === target,
+		)
+	);
 }

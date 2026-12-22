@@ -20,6 +20,7 @@ import {
 import {
 	ACCOUNT_BALANCE_SNAPSHOT_SOURCES,
 	ACCOUNT_TYPES,
+	ASSET_KINDS,
 	ATTACHMENT_MIME_TYPES,
 	BANK_CONNECTION_STATUSES,
 	BANK_SYNC_PROVIDERS,
@@ -34,11 +35,14 @@ import {
 	FORECAST_LAYOUTS,
 	FORECAST_PLAN_ENTRY_KINDS,
 	FORECAST_PLAN_TARGET_KINDS,
+	FX_RATE_SOURCES,
 	GOAL_KINDS,
 	HOLDING_PRICING_SOURCES,
 	INVESTMENT_ASSET_CLASSES,
 	INVESTMENT_VALUATION_MODES,
+	INVITE_ROLES,
 	LEGACY_DATED_TARGET_TYPES,
+	MARKET_DATA_PROVIDERS,
 	PAYEE_AUTO_CATEGORY_MODES,
 	PERSONAL_ACCESS_TOKEN_CAPABILITIES,
 	PERSONAL_ACCESS_TOKEN_SCOPE_MODES,
@@ -117,6 +121,17 @@ function updatedRevision() {
 }
 
 /**
+ * **Member Attribution**: the member a row is attributed to; `null` is Shared.
+ * Attribution never restricts visibility (ADR-0007), so removing the user just
+ * reverts the row to Shared.
+ */
+function attributedUserColumn() {
+	return text("attributed_user_id").references(() => user.id, {
+		onDelete: "set null",
+	});
+}
+
+/**
  * Which Forecast Mode plan target a row belongs to (see `ForecastPlanTarget`).
  * `target_key` is `forecastPlanTargetKey(target)` and identifies it; the
  * nullable FK columns only cascade deletes from the owning Category or
@@ -173,6 +188,33 @@ export const budget = sqliteTable("budget", {
 	 * pruned (`pruneSyncTombstones`).
 	 */
 	minRetainedRevision: integer("min_retained_revision").notNull().default(0),
+	/** Show Member Attribution chrome even while the Budget has one member. */
+	showAttributionOnSolo: integer("show_attribution_on_solo", {
+		mode: "boolean",
+	})
+		.notNull()
+		.default(false),
+	/** Review Queue: flag bank sync, file import and Transaction Match rows. */
+	autoFlagImported: integer("auto_flag_imported", { mode: "boolean" })
+		.notNull()
+		.default(true),
+	/** Review Queue: flag auto-posted Scheduled Transactions. */
+	autoFlagScheduled: integer("auto_flag_scheduled", { mode: "boolean" })
+		.notNull()
+		.default(true),
+	/** Review Queue: flag uncategorized manual entries. */
+	autoFlagUncategorized: integer("auto_flag_uncategorized", {
+		mode: "boolean",
+	})
+		.notNull()
+		.default(true),
+	/** Review Queue: assign a flagged row's Reviewer from its Member Attribution. */
+	autoAssignReviewerFromAttribution: integer(
+		"auto_assign_reviewer_from_attribution",
+		{ mode: "boolean" },
+	)
+		.notNull()
+		.default(false),
 	createdBy: text("created_by")
 		.notNull()
 		.references(() => user.id, { onDelete: "cascade" }),
@@ -213,6 +255,39 @@ export const budgetMember = sqliteTable(
 			table.userId,
 		),
 		index("budget_member_userId_idx").on(table.userId),
+	],
+);
+
+/**
+ * A Shareable Invite Link: single use, 14 days, redeemable by an existing or a
+ * newly registered user. Only the SHA-256 of the token is stored; the raw
+ * token is shown once, when the Owner creates the link.
+ */
+export const budgetInvite = sqliteTable(
+	"budget_invite",
+	{
+		id: text("id").primaryKey(),
+		budgetId: text("budget_id")
+			.notNull()
+			.references(() => budget.id, { onDelete: "cascade" }),
+		tokenHash: text("token_hash").notNull(),
+		role: text("role", { enum: INVITE_ROLES }).notNull(),
+		createdByUserId: text("created_by_user_id").references(() => user.id, {
+			onDelete: "set null",
+		}),
+		expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
+		redeemedByUserId: text("redeemed_by_user_id").references(() => user.id, {
+			onDelete: "set null",
+		}),
+		redeemedAt: integer("redeemed_at", { mode: "timestamp_ms" }),
+		revokedAt: integer("revoked_at", { mode: "timestamp_ms" }),
+		createdAt: integer("created_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+	},
+	(table) => [
+		uniqueIndex("budget_invite_token_hash_idx").on(table.tokenHash),
+		index("budget_invite_budgetId_idx").on(table.budgetId),
 	],
 );
 
@@ -538,6 +613,8 @@ export const financialAccount = sqliteTable(
 			.notNull()
 			.default(0),
 		sortOrder: integer("sort_order").notNull().default(0),
+		/** Member Attribution: `null` is Shared. */
+		attributedUserId: attributedUserColumn(),
 		updatedRevision: updatedRevision(),
 		createdAt: integer("created_at", { mode: "timestamp_ms" })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
@@ -547,7 +624,10 @@ export const financialAccount = sqliteTable(
 			.$onUpdate(() => new Date())
 			.notNull(),
 	},
-	(table) => [index("financial_account_budgetId_idx").on(table.budgetId)],
+	(table) => [
+		index("financial_account_budgetId_idx").on(table.budgetId),
+		index("financial_account_attributedUserId_idx").on(table.attributedUserId),
+	],
 );
 
 export const userStarredAccount = sqliteTable(
@@ -626,6 +706,150 @@ export const investmentHolding = sqliteTable(
 		index("investment_holding_account_id_idx").on(table.accountId),
 		index("investment_holding_symbol_idx").on(table.symbol),
 	],
+);
+
+/**
+ * Daily FX rates: one row per `(customFrankfurterBaseUrl, baseCurrency,
+ * quoteCurrency, rateDate)`, where `rate` is the exact decimal number of
+ * `quoteCurrency` major units one `baseCurrency` major unit buys and
+ * `rateDate` is the valuation date the rate was fetched for.
+ *
+ * Rows with an empty `customFrankfurterBaseUrl` came from the instance's
+ * servers and are shared by every budget that uses them. A budget pointed at
+ * its own Frankfurter server (`budget_market_data_setting`) reads and writes
+ * only rows carrying that server's URL, so it can never change the rates
+ * other budgets are valued with.
+ */
+export const fxRateCache = sqliteTable(
+	"fx_rate_cache",
+	{
+		id: text("id").primaryKey(),
+		customFrankfurterBaseUrl: text("custom_frankfurter_base_url")
+			.notNull()
+			.default(""),
+		baseCurrency: text("base_currency").notNull(),
+		quoteCurrency: text("quote_currency").notNull(),
+		rateDate: text("rate_date").notNull(),
+		rate: text("rate").notNull(),
+		/** The day the provider says `rate` is for (often an earlier working day), if it said. */
+		providerDate: text("provider_date"),
+		source: text("source", { enum: FX_RATE_SOURCES }).notNull(),
+		fetchedAt: integer("fetched_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+	},
+	(table) => [
+		uniqueIndex("fx_rate_cache_server_pair_date_idx").on(
+			table.customFrankfurterBaseUrl,
+			table.baseCurrency,
+			table.quoteCurrency,
+			table.rateDate,
+		),
+	],
+);
+
+/**
+ * End-of-day prices fetched from Market Data providers. Every Budget on the
+ * instance reads the same rows, so a symbol two Budgets hold is fetched once a
+ * day. `priceDate` is the valuation date the price was fetched for;
+ * `providerDate` is the trading day the provider says it is from.
+ */
+export const marketPriceCache = sqliteTable(
+	"market_price_cache",
+	{
+		id: text("id").primaryKey(),
+		symbol: text("symbol").notNull(),
+		assetKind: text("asset_kind", { enum: ASSET_KINDS }).notNull(),
+		provider: text("provider", { enum: MARKET_DATA_PROVIDERS }).notNull(),
+		priceDate: text("price_date").notNull(),
+		providerDate: text("provider_date"),
+		/** Exact decimal price of one unit, in major units of `currency`. */
+		closePrice: text("close_price").notNull(),
+		currency: text("currency").notNull(),
+		fetchedAt: integer("fetched_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+	},
+	(table) => [
+		uniqueIndex("market_price_cache_symbol_provider_date_idx").on(
+			table.symbol,
+			table.assetKind,
+			table.provider,
+			table.priceDate,
+		),
+	],
+);
+
+/**
+ * A Budget's own API key for one Market Data provider, sealed by the
+ * credential vault (ADR-0004). Never part of a **Budget Backup**.
+ */
+export const marketDataProviderConfig = sqliteTable(
+	"market_data_provider_config",
+	{
+		id: text("id").primaryKey(),
+		budgetId: text("budget_id")
+			.notNull()
+			.references(() => budget.id, { onDelete: "cascade" }),
+		provider: text("provider", { enum: MARKET_DATA_PROVIDERS }).notNull(),
+		encryptedApiKey: text("encrypted_api_key").notNull(),
+		enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+		/** When the provider last answered every request of a refresh. */
+		lastRefreshAt: integer("last_refresh_at", { mode: "timestamp_ms" }),
+		/** Why the latest refresh failed; one of our own messages, never the provider's. */
+		lastError: text("last_error"),
+		createdAt: integer("created_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+		updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.$onUpdate(() => new Date())
+			.notNull(),
+	},
+	(table) => [
+		uniqueIndex("market_data_provider_config_budget_provider_idx").on(
+			table.budgetId,
+			table.provider,
+		),
+	],
+);
+
+/**
+ * A budget's Market Data settings and price refresh state.
+ * `frankfurterBaseUrl` points the budget at a self-hosted Frankfurter
+ * instance; null uses the instance default.
+ */
+export const budgetMarketDataSetting = sqliteTable(
+	"budget_market_data_setting",
+	{
+		budgetId: text("budget_id")
+			.primaryKey()
+			.references(() => budget.id, { onDelete: "cascade" }),
+		frankfurterBaseUrl: text("frankfurter_base_url"),
+		/** When a refresh last updated the budget's prices. */
+		pricesRefreshedAt: integer("prices_refreshed_at", { mode: "timestamp_ms" }),
+		/** The valuation date the daily refresh last completed for. */
+		pricesRefreshedFor: text("prices_refreshed_for"),
+		/** Start of the latest Refresh Prices, for its cooldown. */
+		lastManualRefreshAt: integer("last_manual_refresh_at", {
+			mode: "timestamp_ms",
+		}),
+		/** When the scheduler may retry after a failed refresh. */
+		nextRefreshAt: integer("next_refresh_at", { mode: "timestamp_ms" }),
+		/** Failed refreshes since prices last arrived; drives the retry backoff. */
+		refreshFailures: integer("refresh_failures").notNull().default(0),
+		/** Lease held by the run refreshing now; expired leases are free. */
+		refreshLockedUntil: integer("refresh_locked_until", {
+			mode: "timestamp_ms",
+		}),
+		createdAt: integer("created_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+		updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.$onUpdate(() => new Date())
+			.notNull(),
+	},
 );
 
 export const payee = sqliteTable(
@@ -722,6 +946,8 @@ export const transaction = sqliteTable(
 			onDelete: "set null",
 		}),
 		reviewNote: text("review_note"),
+		/** Member Attribution: `null` is Shared. Inherited from the account. */
+		attributedUserId: attributedUserColumn(),
 		importId: text("import_id"),
 		/** The Bank Connection that imported this row; kept when it is removed. */
 		bankConnectionId: text("bank_connection_id").references(
@@ -809,6 +1035,8 @@ export const transactionSplit = sqliteTable(
 		),
 		amount: integer("amount").notNull(),
 		memo: text("memo"),
+		/** Member Attribution: `null` is Shared. Inherits the parent, overridable. */
+		attributedUserId: attributedUserColumn(),
 		createdAt: integer("created_at", { mode: "timestamp_ms" })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
 			.notNull(),

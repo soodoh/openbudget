@@ -107,7 +107,7 @@ function buildRuleConditionSchema(idList: typeof ids | typeof storedIds) {
 			operator: z.enum(RULE_TAG_OPERATORS),
 			tagIds: idList,
 		}),
-		// Schema hook for Member attribution (v0.6); the rules API rejects it.
+		// `userIds` are members of the Budget; the row's Member Attribution is one of them.
 		z.object({
 			field: z.literal("memberAttribution"),
 			enabled,
@@ -136,6 +136,8 @@ function buildAutoSplitLineSchema(categoryIdSchema: z.ZodString) {
 		payeeId: id.nullable().default(null),
 		memo: z.string().trim().max(RULE_TEXT_MAX_LENGTH).nullable().default(null),
 		tagIds: z.array(id).default([]),
+		/** `null` sets the split line to Shared; omitted inherits the row's Member Attribution. */
+		attributedUserId: id.nullable().optional(),
 		share: z.discriminatedUnion("type", [
 			z.object({ type: z.literal("fixed"), amount: magnitude }),
 			z.object({
@@ -222,8 +224,8 @@ function buildRuleActionsSchema(
 					z.object({ status: z.literal("reviewed") }),
 				])
 				.optional(),
-			// Schema hooks: Forecast goal link (v0.5) and Member attribution (v0.6).
-			// The rules API rejects them until those specs land.
+			// Schema hook: Forecast goal link (v0.5); the rules API rejects it until
+			// that spec lands. `userId: null` sets Member Attribution to Shared.
 			linkGoalId: id.optional(),
 			setMemberAttribution: z.object({ userId: id.nullable() }).optional(),
 		})
@@ -293,15 +295,10 @@ export function ruleRequiresRepair(rule: {
  * ticket removes its entry when the engine learns to apply it.
  */
 export function unavailableRuleFeature(
-	conditions: readonly RuleCondition[],
+	_conditions: readonly RuleCondition[],
 	actions: RuleActions,
 ): string | null {
 	if (actions.linkGoalId !== undefined) return "Link to Goal";
-	if (
-		actions.setMemberAttribution !== undefined ||
-		conditions.some((c) => c.field === "memberAttribution")
-	)
-		return "Member attribution";
 	return null;
 }
 
@@ -437,6 +434,8 @@ export interface RulePreviewSnapshot {
 	isHidden: boolean;
 	reviewStatus: ReviewStatus;
 	reviewerId: string | null;
+	/** Member Attribution: a member's user ID, or null for Shared. */
+	attributedUserId?: string | null;
 	/** Only on an After snapshot whose row an Auto-Split rule split. */
 	splitLines?: RulePreviewSplitLine[];
 }
@@ -447,6 +446,8 @@ export interface RulePreviewSplitLine {
 	payeeName: string | null;
 	memo: string | null;
 	tagIds: string[];
+	/** Per-split Member Attribution override (`null` = Shared), omitted when inherited. */
+	attributedUserId?: string | null;
 	/** Signed like the row. */
 	amount: number;
 	/** Rounding leftover added to this line (shown as `+1¢`), else 0. */
@@ -553,6 +554,8 @@ export interface RuleApplySplitState {
 	transferTransactionId: string | null;
 	amount: number;
 	memo: string | null;
+	/** Absent in snapshots saved before Member Attribution. */
+	attributedUserId?: string | null;
 	tagIds: string[];
 }
 
@@ -571,6 +574,8 @@ export interface RuleApplyRowState {
 	reviewStatus: ReviewStatus;
 	reviewerId: string | null;
 	reviewNote: string | null;
+	/** Absent in snapshots saved before Member Attribution. */
+	attributedUserId?: string | null;
 	isHidden: boolean;
 	tagIds: string[];
 	splits: RuleApplySplitState[];
