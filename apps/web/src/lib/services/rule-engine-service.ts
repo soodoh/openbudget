@@ -40,7 +40,6 @@ import type {
 } from "@/lib/contracts/transaction-rules";
 import { carriedGoalLink, goalLinkColumns } from "@/lib/services/goal-links";
 import type { DbExecutor } from "@/lib/services/payee-service";
-import type { SplitLine } from "@/lib/services/split-lines";
 
 /**
  * A ledger row as Transaction Rules see it. The cascade reads and rewrites this
@@ -48,7 +47,7 @@ import type { SplitLine } from "@/lib/services/split-lines";
  * `goalId` and `goalLinkKind` are the row's own link; the lines of a split row
  * hold the links instead.
  */
-export interface RuleSubject extends GoalLinkFields {
+export interface RuleSubject extends Required<GoalLinkFields> {
 	accountId: string;
 	/** Signed minor units; negative is an outflow. */
 	amount: Minor;
@@ -64,7 +63,7 @@ export interface RuleSubject extends GoalLinkFields {
 	reviewStatus: ReviewStatus;
 	reviewerId: string | null;
 	/** Member Attribution: a member's user ID, or null for Shared. */
-	attributedUserId?: string | null;
+	attributedUserId: string | null;
 	entryKind: EntryKind;
 	/**
 	 * Set only when an Auto-Split rule split the row during this evaluation;
@@ -85,19 +84,6 @@ export interface RuleSplitLine extends GoalLinkFields {
 	amount: Minor;
 	/** Rounding leftover added to this line (the preview's `+1¢`), else 0. */
 	residual: Minor;
-}
-
-/** The split line that writing `line` leaves on the row. */
-export function ruleSplitLineToWrite(line: RuleSplitLine): SplitLine {
-	return {
-		categoryId: line.categoryId,
-		payeeId: line.payee?.id ?? null,
-		amount: line.amount,
-		memo: line.memo,
-		attributedUserId: line.attributedUserId,
-		goalLink: goalLinkOf(line),
-		tagIds: line.tagIds,
-	};
 }
 
 interface CatalogPayee {
@@ -524,7 +510,7 @@ export function matchesCondition(
 		case "memberAttribution": {
 			if (condition.userIds.length === 0) return false;
 			const isListed =
-				row.attributedUserId != null &&
+				row.attributedUserId !== null &&
 				condition.userIds.includes(row.attributedUserId);
 			return condition.operator === "is" ? isListed : !isListed;
 		}
@@ -661,10 +647,10 @@ function applyRuleActions(
 		const target = actions.setMemberAttribution.userId;
 		// A member who left the Budget is skipped, like any missing reference.
 		const valid = target === null || catalog.memberIds.has(target);
-		if (valid && (row.attributedUserId ?? null) !== target) {
+		if (valid && row.attributedUserId !== target) {
 			changes.push({
 				field: "attribution",
-				before: row.attributedUserId ?? null,
+				before: row.attributedUserId,
 				after: target,
 			});
 			row.attributedUserId = target;

@@ -535,6 +535,9 @@ describe("evaluateTransactionRules with Convert to Transfer", () => {
 			isHidden: false,
 			reviewStatus: "needs_review",
 			reviewerId: null,
+			attributedUserId: null,
+			goalId: null,
+			goalLinkKind: null,
 			entryKind: "normal",
 			...overrides,
 		};

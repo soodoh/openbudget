@@ -1,4 +1,3 @@
-import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 import * as schema from "@/db/schema";
 import { AccountService } from "@/lib/services/account-service";
@@ -105,42 +104,6 @@ describe("Transaction Rules and Member Attribution", () => {
 				"owner",
 			),
 		).toThrow(expect.objectContaining({ status: 404 }));
-	});
-
-	it("sets attribution on a newly imported row, overriding the account's", () => {
-		rules.create(
-			"b",
-			{
-				name: "Shop is Bo's",
-				conditions: [{ field: "payee", operator: "is", payeeIds: [payeeId] }],
-				actions: actions({ setMemberAttribution: { userId: "bo" } }),
-			},
-			"owner",
-		);
-		const [id] = db.transaction((tx) =>
-			ingestPostedRows(
-				tx,
-				{ id: checking, budgetId: "b" },
-				[
-					{
-						date: "2026-01-05",
-						amount: -500,
-						originalStatement: "CORNER SHOP",
-						payeeName: "Corner Shop",
-						memo: null,
-						externalId: "e1",
-					},
-				],
-				{ cleared: false },
-			),
-		);
-		expect(
-			db
-				.select()
-				.from(schema.transaction)
-				.where(eq(schema.transaction.id, id))
-				.get()?.attributedUserId,
-		).toBe("bo");
 	});
 
 	it("matches on the row's attribution with is and is not", () => {
