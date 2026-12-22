@@ -22,7 +22,7 @@ export function IdListPicker({
 }) {
 	const unselected = [...options].filter(([id]) => !selected.includes(id));
 	return (
-		<div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
+		<div className="flex min-w-28 flex-1 flex-wrap items-center gap-1">
 			{selected.map((id) => {
 				const name = options.get(id) ?? "Unknown";
 				return (
