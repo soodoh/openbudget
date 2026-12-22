@@ -1,0 +1,43 @@
+/** Labels and figures that a report on screen and its export must share. */
+import {
+	DASHBOARD_ACCOUNT_FAMILIES,
+	type DashboardAccountFamily,
+	type Minor,
+} from "./common";
+import type { IncomeExpenseIncomeRow, NetWorthPoint } from "./planning";
+
+const percentFormatter = new Intl.NumberFormat("en-US", {
+	style: "percent",
+	maximumFractionDigits: 1,
+});
+
+export function formatReportPercent(ratio: number) {
+	return percentFormatter.format(ratio);
+}
+
+export function incomeRowName({
+	source,
+	name,
+}: Pick<IncomeExpenseIncomeRow, "source" | "name">): string {
+	return name ?? (source === "payee" ? "No Payee" : "Uncategorized Income");
+}
+
+export type NetWorthSide = "assets" | "liabilities";
+
+export function netWorthFamilyAmount(
+	point: NetWorthPoint,
+	family: DashboardAccountFamily,
+	side: NetWorthSide,
+): Minor {
+	return point.families.find((entry) => entry.family === family)?.[side] ?? 0;
+}
+
+/** The families that have any of one side at any point. */
+export function netWorthFamilies(
+	points: NetWorthPoint[],
+	side: NetWorthSide,
+): DashboardAccountFamily[] {
+	return DASHBOARD_ACCOUNT_FAMILIES.filter((family) =>
+		points.some((point) => netWorthFamilyAmount(point, family, side) !== 0),
+	);
+}

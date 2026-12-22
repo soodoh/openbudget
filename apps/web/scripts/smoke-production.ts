@@ -618,9 +618,13 @@ async function checkStandardBudget(
 	assert.match(csv, /Smoke Checking,Smoke Payroll,,,,125\.00,/);
 	const assignmentsCsv = await owner.text(assignmentsCsvPath);
 	assert.match(assignmentsCsv, /^Group,Category,Month,Assigned\r\n/);
+	const reportTsvPath = `${path}/reports/export?report=income_expense&format=tsv&startDate=${month}-01&endDate=${lastDayOfMonth(month)}`;
+	const reportTsv = await owner.text(reportTsvPath);
+	assert.match(reportTsv, /^Section\tCategory Group\tName\t/);
 	const csvExports = [
 		[transactionsCsvPath, csv],
 		[assignmentsCsvPath, assignmentsCsv],
+		[reportTsvPath, reportTsv],
 	] as const;
 	const jsonExportPath = `${path}/exports?format=json`;
 	const jsonExport = await owner.request(jsonExportPath);
