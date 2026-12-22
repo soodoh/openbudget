@@ -1,7 +1,7 @@
 /**
- * A brokerage account: a market-priced ETF, a foreign-currency stock and a
- * custom asset with no price. In Holdings mode a Bank Connection syncs the two
- * market Holdings.
+ * An Investment Account with a market-priced ETF, a foreign-currency stock and
+ * a custom asset with no price. In Holdings mode a Bank Connection syncs the
+ * ETF and the stock.
  */
 import type { BankSyncOverview } from "@/lib/contracts/bank-sync";
 import type {
@@ -79,7 +79,6 @@ const holdings: HoldingDto[] = [
 		assetClass: "fixed_income",
 		quantity: "150.125",
 		averageCostBasis: 1_000,
-		pricingSource: "manual",
 		priceUnavailable: true,
 		totalCostBasis: 150_125,
 	}),
