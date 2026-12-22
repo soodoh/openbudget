@@ -10,7 +10,6 @@ import {
 	Circle,
 	Eye,
 	EyeOff,
-	Flag,
 	Lock,
 	MessageSquare,
 	Paperclip,
@@ -29,6 +28,7 @@ import {
 	MemberAttributionGroupHeading,
 } from "@/components/member-attribution-controls";
 import { BankSyncBadges } from "@/components/register/bank-sync-badges";
+import { NeedsReviewBadge } from "@/components/review/needs-review-badge";
 import {
 	MakeRuleButton,
 	QuickRuleComposer,
@@ -74,7 +74,6 @@ import type {
 	TransactionListResponse,
 } from "@/lib/contracts/ledger";
 import { queryKeys } from "@/lib/contracts/query-keys";
-import { useDifferentiateWithoutColor } from "@/lib/differentiate-without-color";
 import {
 	AMOUNT_MASK,
 	useAmountEditsLocked,
@@ -135,20 +134,6 @@ export function TransactionRegister(props: TransactionRegisterProps) {
 			key={`${props.budgetId}:${props.accountId ?? "all"}:${props.focusedTransactionId ?? ""}:${props.payeeId ?? ""}`}
 			{...props}
 		/>
-	);
-}
-
-function NeedsReviewBadge({ transactionId }: { transactionId: string }) {
-	const differentiateWithoutColor = useDifferentiateWithoutColor();
-	return (
-		<Badge
-			variant="secondary"
-			data-testid={`review-status-badge-${transactionId}`}
-			className="h-5 border-amber-500/30 bg-amber-500/15 px-1.5 text-[11px] font-medium text-amber-800 dark:text-amber-300"
-		>
-			{differentiateWithoutColor && <Flag aria-hidden="true" />}
-			{REVIEW_STATUS_LABELS.needs_review}
-		</Badge>
 	);
 }
 
@@ -610,7 +595,11 @@ function TransactionRegisterInner({
 
 			{focusedTransactionId && accountId ? (
 				<div className="flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2 text-sm">
-					<span>Showing parent split</span>
+					<span>
+						{visibleTransactions.some(({ splits }) => splits.length > 0)
+							? "Showing parent split"
+							: "Showing one transaction"}
+					</span>
 					<Link
 						to="/budgets/$budgetId/accounts/$accountId"
 						params={{ budgetId, accountId }}

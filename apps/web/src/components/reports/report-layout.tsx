@@ -37,12 +37,14 @@ export function formatReportMonth(month: Month) {
 	return monthFormatter.format(new Date(`${month}-01T00:00:00Z`));
 }
 
+export function formatReportDay(day: Day) {
+	return dayFormatter.format(new Date(`${day}T00:00:00Z`));
+}
+
 export function formatReportDateRange({ startDate, endDate }: ReportDateRange) {
-	const format = (day: Day) =>
-		dayFormatter.format(new Date(`${day}T00:00:00Z`));
 	return startDate === endDate
-		? format(startDate)
-		: `${format(startDate)} – ${format(endDate)}`;
+		? formatReportDay(startDate)
+		: `${formatReportDay(startDate)} – ${formatReportDay(endDate)}`;
 }
 
 export function formatReportPercent(ratio: number) {
@@ -105,7 +107,7 @@ export function ReportBody({
 export function ReportStats({
 	stats,
 }: {
-	stats: { label: string; value: string }[];
+	stats: { label: string; value: React.ReactNode }[];
 }) {
 	return (
 		<dl className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,11rem),1fr))] gap-3">

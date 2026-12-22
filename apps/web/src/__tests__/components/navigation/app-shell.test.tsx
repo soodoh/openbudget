@@ -882,6 +882,28 @@ it("lets a Viewer jump from a counterpart to its expanded parent in another Regi
 		.not.toBeInTheDocument();
 });
 
+it("shows only the transaction a link names, saying whether it is split", async () => {
+	stubSplitTransferRegister("viewer");
+	const router = await renderShell(1280, true);
+	const open = (transactionId: string) =>
+		router.navigate({
+			to: "/budgets/$budgetId/accounts/$accountId",
+			params: { budgetId: "a", accountId: "checking" },
+			search: { transactionId },
+		});
+	await open("unrelated");
+	await expect.element(page.getByText("Showing one transaction")).toBeVisible();
+	await expect
+		.element(page.getByTestId("transaction-row-unrelated"))
+		.toBeVisible();
+
+	await open("split-parent");
+	await expect.element(page.getByText("Showing parent split")).toBeVisible();
+	await expect
+		.element(page.getByTestId("transaction-row-unrelated"))
+		.not.toBeInTheDocument();
+});
+
 it("shows a read-only zero amount while allowing counterpart memo and clearing edits", async () => {
 	const patched = stubSplitTransferRegister("editor");
 	await renderShell(1280, true);

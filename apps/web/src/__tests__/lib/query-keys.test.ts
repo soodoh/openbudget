@@ -35,6 +35,13 @@ describe("budget query keys", () => {
 			queryKeys.recurringMonth(budgetId, "2026-03"),
 			queryKeys.recurringLinkCandidates(budgetId, "schedule", "2026-03-03"),
 			queryKeys.recurringScheduleHistory(budgetId, "schedule"),
+			queryKeys.reportDrillDown(
+				budgetId,
+				YTD,
+				NO_REPORT_FILTERS,
+				{ role: "expense" },
+				"",
+			),
 			queryKeys.spendingBreakdown(budgetId, YTD, NO_REPORT_FILTERS),
 			queryKeys.incomeExpense(budgetId, YTD, NO_REPORT_FILTERS),
 			queryKeys.netWorth(budgetId, YTD, NO_REPORT_FILTERS),

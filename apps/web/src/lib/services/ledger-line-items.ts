@@ -58,6 +58,8 @@ export interface EffectiveLedgerLineItem {
 	/** Member Attribution: `null` is Shared. */
 	attributedUserId: string | null;
 	date: string;
+	/** When the transaction was entered, which orders lines of the same day. */
+	createdAt: Date;
 	categoryId: string | null;
 	amount: number;
 	isCrossBoundaryTransfer: boolean;
@@ -166,6 +168,7 @@ export function loadOnBudgetVisibleNormalLineItems(
 			payeeId: transaction.payeeId,
 			attributedUserId: transaction.attributedUserId,
 			date: transaction.date,
+			createdAt: transaction.createdAt,
 			categoryId: transaction.categoryId,
 			amount: transaction.amount,
 			transferTransactionId: transaction.transferTransactionId,
@@ -202,6 +205,7 @@ export function loadOnBudgetVisibleNormalLineItems(
 			parentPayeeId: transaction.payeeId,
 			attributedUserId: transactionSplit.attributedUserId,
 			date: transaction.date,
+			createdAt: transaction.createdAt,
 			categoryId: transactionSplit.categoryId,
 			amount: transactionSplit.amount,
 			transferTransactionId: transactionSplit.transferTransactionId,
@@ -231,6 +235,7 @@ export function loadOnBudgetVisibleNormalLineItems(
 				payeeId: tx.payeeId,
 				attributedUserId: tx.attributedUserId,
 				date: tx.date,
+				createdAt: tx.createdAt,
 				categoryId: tx.categoryId,
 				amount: tx.amount,
 				isCrossBoundaryTransfer: tx.transferTransactionId !== null,
@@ -246,6 +251,7 @@ export function loadOnBudgetVisibleNormalLineItems(
 			payeeId: split.payeeId ?? split.parentPayeeId,
 			attributedUserId: split.attributedUserId,
 			date: split.date,
+			createdAt: split.createdAt,
 			categoryId: split.categoryId,
 			amount: split.amount,
 			isCrossBoundaryTransfer: split.transferTransactionId !== null,
