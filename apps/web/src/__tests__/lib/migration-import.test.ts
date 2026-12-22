@@ -1,9 +1,10 @@
 import { and, eq, inArray } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as schema from "@/db/schema";
 import { BACKUP_FORMAT_VERSION } from "@/lib/contracts/export";
 import { generateId } from "@/lib/id";
+import { commitNormalizedImport } from "@/lib/migration/commit";
 import {
 	MigrationImportError,
 	MigrationImportService,
@@ -20,6 +21,12 @@ import { TargetService } from "@/lib/services/target-service";
 import { TransactionService } from "@/lib/services/transaction-service";
 import { createTestDb, rowCounts } from "../test-utils";
 import { backupAtVersion } from "./backup-format-contract";
+import {
+	makeAccount,
+	makeBalanceSnapshot,
+	makeNormalizedImport,
+	makeTransaction,
+} from "./normalized-import-builder";
 
 type Db = BunSQLiteDatabase<typeof schema> & {
 	$client: { query(sql: string): { all(): unknown[] } };
@@ -809,6 +816,8 @@ describe("Migration Import: OpenBudget JSON restore", () => {
 					name: "Old Savings",
 					type: "savings",
 					closed: true,
+					// Its last activity, which a restore dates it by.
+					closedDate: "2026-02-05",
 					sortOrder: 1,
 				},
 			])
@@ -3083,6 +3092,70 @@ describe("Migration Import: Scheduled Transactions and Account Balance Snapshots
 			});
 			expect(orphanPreview.canCommit).toBe(false);
 			expect(orphanPreview.errors.join(" ")).toContain("missing account");
+		});
+	});
+});
+
+describe("Migration Import: account closure dates", () => {
+	it("dates closed accounts by their last activity, else the import day, and leaves open ones empty", ({
+		onTestFinished,
+	}) => {
+		vi.useFakeTimers({ toFake: ["Date"] });
+		onTestFinished(() => {
+			vi.useRealTimers();
+		});
+		// Still June 14 in the imported Budget's timezone.
+		vi.setSystemTime(new Date("2026-06-15T03:00:00Z"));
+		const db = createTestDb();
+		const userId = insertUser(db, "Ana");
+		const closed = (ref: string) =>
+			makeAccount({ ref, name: ref, closed: true });
+		const entry = (accountRef: string, ref: string, date: string) =>
+			makeTransaction({ ref, accountRef, date, categoryRef: null });
+
+		const budget = commitNormalizedImport(
+			db,
+			userId,
+			makeNormalizedImport({
+				budget: { timezone: "America/Los_Angeles" },
+				accounts: [
+					closed("entries"),
+					closed("snapshots"),
+					closed("snapshot-last"),
+					closed("neither"),
+					makeAccount({ ref: "open", name: "open" }),
+				],
+				transactions: [
+					entry("entries", "t1", "2026-02-20"),
+					entry("entries", "t2", "2026-01-12"),
+					entry("snapshot-last", "t3", "2026-01-02"),
+					entry("open", "t4", "2026-03-02"),
+				],
+				balanceSnapshots: [
+					makeBalanceSnapshot({ accountRef: "snapshots", date: "2026-03-31" }),
+					makeBalanceSnapshot({ accountRef: "snapshots", date: "2026-01-31" }),
+					makeBalanceSnapshot({
+						accountRef: "snapshot-last",
+						date: "2026-04-30",
+					}),
+					makeBalanceSnapshot({ accountRef: "open", date: "2026-04-30" }),
+				],
+			}),
+			{ name: "Imported" },
+		);
+
+		expect(
+			Object.fromEntries(
+				new AccountService(db)
+					.list(budget.id)
+					.map(({ name, closedDate }) => [name, closedDate]),
+			),
+		).toEqual({
+			entries: "2026-02-20",
+			snapshots: "2026-03-31",
+			"snapshot-last": "2026-04-30",
+			neither: "2026-06-14",
+			open: null,
 		});
 	});
 });

@@ -770,6 +770,17 @@ export function isMoveDestination(
 	return !account.closed && !sourceAccountIds.has(account.id);
 }
 
+/**
+ * Whether Net Worth counts an account on `day`: a closed one counts on the days
+ * before it closed, and not on or after that date.
+ */
+export function countsInNetWorth(
+	{ closedDate }: { closedDate: string | null },
+	day: string,
+): boolean {
+	return closedDate === null || day < closedDate;
+}
+
 export function canDuplicateEntryKind(entryKind: EntryKind): boolean {
 	return entryKind === "normal";
 }

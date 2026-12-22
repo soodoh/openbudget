@@ -3,6 +3,7 @@ import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import type * as schema from "@/db/schema";
 import { accountBalanceSnapshot, transaction } from "@/db/schema";
 import {
+	countsInNetWorth,
 	DASHBOARD_ACCOUNT_FAMILIES,
 	type Day,
 	lastDayOfMonth,
@@ -27,7 +28,7 @@ type Db = BunSQLiteDatabase<typeof schema>;
  * a range that includes it ends with a Today point: the live balances the
  * sidebar shows. With `today` null, every month-end in the range counts. Of the
  * filters, only those on accounts and Member Attribution apply, and they read
- * the account's own.
+ * the account's own. Each point counts only the accounts open on its day.
  */
 export function computeNetWorth(
 	db: Db,
@@ -44,11 +45,18 @@ export function computeNetWorth(
 		.map(lastDayOfMonth)
 		.filter((day) => day <= endDate && (today === null || day < today));
 
+	/** A point's totals, over the accounts still open on its day. */
+	const totalsOn = (day: Day, balances: Map<string, Minor>) =>
+		totalBalances(
+			accounts.filter((account) => countsInNetWorth(account, day)),
+			balances,
+		);
+
 	const points = monthEndBalances(db, accounts, monthEnds).map(
 		(balances, index) => ({
 			month: monthFromDay(monthEnds[index]),
 			isToday: false,
-			...totalBalances(accounts, balances),
+			...totalsOn(monthEnds[index], balances),
 		}),
 	);
 	if (today !== null && startDate <= today && today <= endDate) {
@@ -58,7 +66,7 @@ export function computeNetWorth(
 		points.push({
 			month: monthFromDay(today),
 			isToday: true,
-			...totalBalances(accounts, live),
+			...totalsOn(today, live),
 		});
 	}
 	return { startDate, endDate, points };

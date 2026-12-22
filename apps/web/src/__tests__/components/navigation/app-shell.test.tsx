@@ -60,6 +60,7 @@ function account(
 		unclearedBalance: 0,
 		onBudget: true,
 		closed: false,
+		closedDate: null,
 		notes: null,
 		sortOrder: 0,
 		type: "checking",

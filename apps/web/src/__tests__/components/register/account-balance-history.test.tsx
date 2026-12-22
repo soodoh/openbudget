@@ -41,6 +41,7 @@ const mockAccount: AccountSummary = {
 	type: "real_estate",
 	onBudget: false,
 	closed: false,
+	closedDate: null,
 	notes: "123 Oak St",
 	sortOrder: 0,
 	workingBalance: 45000000,

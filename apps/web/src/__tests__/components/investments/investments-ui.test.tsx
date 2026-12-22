@@ -90,6 +90,7 @@ function buildWorkedExampleDetail(
 			type: "inv_crypto",
 			onBudget: false,
 			closed: false,
+			closedDate: null,
 			notes: "Hardware wallet",
 			sortOrder: 0,
 			valuationMode,

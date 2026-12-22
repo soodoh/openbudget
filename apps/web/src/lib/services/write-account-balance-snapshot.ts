@@ -37,7 +37,8 @@ export function writeAccountBalanceSnapshot(
 /**
  * Records today's value of a closed account that is valued from Holdings. The
  * daily refresh skips closed accounts, and Net Worth carries the last snapshot
- * forward, so without this the account would keep counting at an old value.
+ * forward, so without this a reopened account's history would hold an old value
+ * across the days it was closed.
  */
 export function recordClosedAccountValuation(
 	tx: DbExecutor,
