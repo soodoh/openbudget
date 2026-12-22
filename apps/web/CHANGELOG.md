@@ -1,5 +1,11 @@
 # web
 
+## 0.49.0
+
+### Minor Changes
+
+- 6f68d6c: Report headline figures now show how they changed against the prior period, the same period last year or a trailing average of the three periods before. A range that has not ended compares only its elapsed days, and Spending Trends gains a Total Spending headline.
+
 ## 0.48.0
 
 ### Minor Changes

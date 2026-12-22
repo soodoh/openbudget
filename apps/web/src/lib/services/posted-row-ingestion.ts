@@ -1,14 +1,7 @@
 import { eq } from "drizzle-orm";
-import {
-	financialAccount,
-	payee,
-	transaction,
-	transactionTag,
-} from "@/db/schema";
+import { financialAccount, transaction } from "@/db/schema";
 import type { Day, Minor } from "@/lib/contracts/common";
-import { goalLinkOf } from "@/lib/contracts/goals";
 import { generateId } from "@/lib/id";
-import { goalLinkColumns } from "@/lib/services/goal-links";
 import type { DbExecutor } from "@/lib/services/payee-service";
 import {
 	attributedReviewerId,
@@ -16,14 +9,13 @@ import {
 	loadReviewPolicy,
 } from "@/lib/services/review-policy";
 import {
-	addCatalogPayee,
 	type BudgetRuleSet,
 	loadBudgetRuleSet,
-	resolveRulePayeeName,
-	ruleSplitLineToWrite,
 } from "@/lib/services/rule-engine-service";
-import { linkTransferCounterpart } from "@/lib/services/rule-transfer-counterpart";
-import { replaceSplitLines } from "@/lib/services/split-lines";
+import {
+	newRowRuleSubject,
+	writeRuleOutcome,
+} from "@/lib/services/rule-outcome";
 
 /**
  * A posted row from a statement or a bank feed, already parsed. The caller
@@ -85,49 +77,34 @@ export function ingestPostedRow(
 	row: PostedRow,
 	options: IngestionOptions,
 ): string {
-	const now = new Date();
-	const trimmedName = row.payeeName?.trim();
-	// The row inherits its account's Member Attribution and the Budget's
-	// auto-flag preferences decide whether it starts as Needs Review.
 	const policy = loadReviewPolicy(tx, account.budgetId);
-	const accountRow = tx
-		.select({
-			attributedUserId: financialAccount.attributedUserId,
-			onBudget: financialAccount.onBudget,
-		})
-		.from(financialAccount)
-		.where(eq(financialAccount.id, account.id))
-		.get();
-	const attributedUserId = accountRow?.attributedUserId ?? null;
-	const attributedReviewer = attributedReviewerId(
-		tx,
-		account.budgetId,
-		attributedUserId,
-	);
-	const initial = decideNewRowReview(policy, {
-		origin: "imported",
-		uncategorized: false,
-		attributedReviewerId: attributedReviewer,
-	});
-	const evaluation = ruleSet.evaluate({
+	// The Budget's auto-flag preferences decide whether an imported row lands as
+	// Needs Review, with its Member Attribution as the suggested Reviewer.
+	const decideReview = (
+		attributedUserId: string | null,
+		uncategorized: boolean,
+	) =>
+		decideNewRowReview(policy, {
+			origin: "imported",
+			uncategorized,
+			attributedReviewerId: attributedReviewerId(
+				tx,
+				account.budgetId,
+				attributedUserId,
+			),
+		});
+	const subject = newRowRuleSubject(tx, ruleSet.catalog, {
 		accountId: account.id,
 		amount: row.amount,
 		originalStatement: row.originalStatement,
-		payee: trimmedName
-			? resolveRulePayeeName(ruleSet.catalog, trimmedName)
-			: null,
-		categoryId: null,
-		isSplit: false,
-		transferAccountId: null,
+		payeeName: row.payeeName,
 		memo: row.memo,
-		tagIds: [],
-		isHidden: false,
-		reviewStatus: initial.reviewStatus,
-		reviewerId: initial.reviewerId,
-		attributedUserId,
-		entryKind: "normal",
 	});
-	const result = { ...evaluation.after };
+	const evaluation = ruleSet.evaluate({
+		...subject,
+		...decideReview(subject.attributedUserId, false),
+	});
+	let { after } = evaluation;
 	const ruleSetReview = ruleSet.rules.some(
 		(rule) =>
 			evaluation.matchedRuleIds.includes(rule.id) &&
@@ -136,101 +113,49 @@ export function ingestPostedRow(
 	// Unless a matched rule explicitly set reviewStatus, re-decide from the
 	// post-rule classification and final Member Attribution.
 	if (!ruleSetReview) {
+		const onBudget = tx
+			.select({ onBudget: financialAccount.onBudget })
+			.from(financialAccount)
+			.where(eq(financialAccount.id, account.id))
+			.get()?.onBudget;
 		const uncategorized =
-			accountRow?.onBudget !== false &&
-			result.categoryId === null &&
-			result.transferAccountId === null &&
-			!result.splitLines;
-		Object.assign(
-			result,
-			decideNewRowReview(policy, {
-				origin: "imported",
-				uncategorized,
-				attributedReviewerId: attributedReviewerId(
-					tx,
-					account.budgetId,
-					result.attributedUserId,
-				),
-			}),
-		);
-	}
-
-	// The Payee is created only once the cascade settles, so a raw
-	// statement a rule renamed never becomes a Payee.
-	let payeeId = result.payee?.id ?? null;
-	if (result.payee && payeeId === null) {
-		payeeId = generateId();
-		tx.insert(payee)
-			.values({
-				id: payeeId,
-				budgetId: account.budgetId,
-				name: result.payee.name,
-				autoCategoryId: null,
-				createdAt: now,
-				updatedAt: now,
-			})
-			.run();
-		addCatalogPayee(ruleSet.catalog, {
-			id: payeeId,
-			name: result.payee.name,
-			autoCategoryId: null,
-		});
+			onBudget !== false &&
+			after.categoryId === null &&
+			after.transferAccountId === null &&
+			!after.splitLines;
+		after = {
+			...after,
+			...decideReview(after.attributedUserId, uncategorized),
+		};
 	}
 
 	const synced = options.bankConnectionId !== undefined;
-	const transactionId = generateId();
-	tx.insert(transaction)
-		.values({
-			id: transactionId,
-			accountId: account.id,
-			date: row.date,
-			amount: row.amount,
-			payeeId,
-			categoryId: result.categoryId,
-			memo: result.memo,
-			originalStatement: row.originalStatement,
-			cleared: options.cleared,
-			reconciled: false,
-			reviewStatus: result.reviewStatus,
-			reviewerId: result.reviewerId,
-			attributedUserId: result.attributedUserId ?? null,
-			...goalLinkColumns(goalLinkOf(result)),
-			isHidden: result.isHidden,
-			entryKind: "normal",
-			importId: synced ? null : row.externalId,
-			bankConnectionId: options.bankConnectionId ?? null,
-			externalTransactionId: synced ? row.externalId : null,
-			createdAt: now,
-			updatedAt: now,
-		})
-		.run();
-	if (result.tagIds.length > 0) {
-		tx.insert(transactionTag)
-			.values(result.tagIds.map((tagId) => ({ transactionId, tagId })))
-			.run();
-	}
-	if (result.splitLines) {
-		replaceSplitLines(
-			tx,
-			transactionId,
-			result.splitLines.map(ruleSplitLineToWrite),
-		);
-	}
-	if (result.transferAccountId !== null) {
-		linkTransferCounterpart(
-			tx,
-			{
-				id: transactionId,
-				accountId: account.id,
-				date: row.date,
-				amount: row.amount,
-				memo: result.memo,
-				reviewStatus: result.reviewStatus,
-				reviewerId: result.reviewerId,
-				isHidden: result.isHidden,
-			},
-			result.transferAccountId,
-		);
-	}
-	return transactionId;
+	return writeRuleOutcome(
+		tx,
+		{ budgetId: account.budgetId, catalog: ruleSet.catalog },
+		{ before: evaluation.before, after, date: row.date },
+		(columns) => {
+			const id = generateId();
+			const now = new Date();
+			tx.insert(transaction)
+				.values({
+					...columns,
+					id,
+					accountId: account.id,
+					date: row.date,
+					amount: row.amount,
+					originalStatement: row.originalStatement,
+					cleared: options.cleared,
+					reconciled: false,
+					entryKind: "normal",
+					importId: synced ? null : row.externalId,
+					bankConnectionId: options.bankConnectionId ?? null,
+					externalTransactionId: synced ? row.externalId : null,
+					createdAt: now,
+					updatedAt: now,
+				})
+				.run();
+			return id;
+		},
+	);
 }

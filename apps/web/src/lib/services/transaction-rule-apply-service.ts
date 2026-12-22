@@ -1,13 +1,10 @@
 import { and, eq } from "drizzle-orm";
 import {
-	payee,
 	transaction,
 	transactionRule,
 	transactionRuleApplyBatch,
-	transactionTag,
 } from "@/db/schema";
 import type { BudgetRole } from "@/lib/contracts/common";
-import { goalLinkOf } from "@/lib/contracts/goals";
 import {
 	type ApplyTransactionRulesInput,
 	applyTransactionRulesInput,
@@ -22,8 +19,6 @@ import {
 	undoTransactionRuleApplyInput,
 } from "@/lib/contracts/transaction-rules";
 import { generateId } from "@/lib/id";
-import { goalLinkColumns } from "@/lib/services/goal-links";
-import { propagateAttributionToInheritedSplits } from "@/lib/services/member-attribution";
 import {
 	type DbExecutor,
 	ledgerInput,
@@ -43,18 +38,14 @@ import {
 	type RuleDryRunRow,
 } from "@/lib/services/rule-dry-run";
 import {
-	addCatalogPayee,
 	loadBudgetRuleSet,
-	type RuleEngineCatalog,
 	type RuleSubject,
-	resolveRulePayeeName,
-	ruleSplitLineToWrite,
 } from "@/lib/services/rule-engine-service";
 import {
-	findTransferCounterpart,
-	linkTransferCounterpart,
-} from "@/lib/services/rule-transfer-counterpart";
-import { replaceSplitLines } from "@/lib/services/split-lines";
+	type RuleOutcomeContext,
+	writeRuleOutcome,
+} from "@/lib/services/rule-outcome";
+import { findTransferCounterpart } from "@/lib/services/rule-transfer-counterpart";
 
 /** How long Undo stays available after an apply. */
 export const RULE_APPLY_UNDO_WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -240,7 +231,7 @@ export class TransactionRuleApplyService {
 				const { catalog } = loadBudgetRuleSet(tx, budgetId);
 				const recorder = new RuleApplyRecorder(tx);
 				for (const row of targets) {
-					writeRuleOutcome(tx, { budgetId, catalog, recorder }, row);
+					writePlannedRow(tx, { budgetId, catalog, recorder }, row);
 				}
 				const snapshot = recorder.finish();
 				const batchId = generateId();
@@ -307,106 +298,47 @@ export class TransactionRuleApplyService {
 	}
 }
 
-/** What writing one row's outcome needs from its batch. */
-export interface RuleApplyWriteContext {
-	budgetId: string;
-	/** Payees created mid-batch are added so later rows reuse them. */
-	catalog: RuleEngineCatalog;
-	recorder: RuleApplyRecorder;
-}
-
-/**
- * Writes one row's rule outcome. Auto-Split (#131) and Convert to Transfer
- * (#132) extend this; they `touch` any counterpart before changing it and
- * `recordCreated` any row they insert, so Undo can restore the batch.
- * Convert to Transfer links or creates the other side after the row's own
- * fields are written.
- */
-function writeRuleOutcome(
+/** Writes one planned row's outcome, recording what it changes for Undo. */
+function writePlannedRow(
 	db: DbExecutor,
-	{ budgetId, catalog, recorder }: RuleApplyWriteContext,
+	{
+		recorder,
+		...context
+	}: Pick<RuleOutcomeContext, "budgetId" | "catalog"> & {
+		recorder: RuleApplyRecorder;
+	},
 	{ transactionId, date, before, after }: PlannedRow,
 ): void {
 	recorder.touch(transactionId);
-	// An earlier row in this batch may have linked this one as its transfer
-	// counterpart; its plan predates that, so it must not set a Category.
-	const linkedInBatch =
-		before.transferAccountId === null &&
-		db
-			.select({ id: transaction.transferTransactionId })
-			.from(transaction)
-			.where(eq(transaction.id, transactionId))
-			.get()?.id != null;
-	let payeeId = after.payee?.id ?? null;
-	if (after.payee && payeeId === null) {
-		// An earlier row in this batch may have created the Payee already.
-		const { id: existing, name } = resolveRulePayeeName(
-			catalog,
-			after.payee.name,
-		);
-		payeeId = existing ?? generateId();
-		if (!existing) {
-			db.insert(payee).values({ id: payeeId, budgetId, name }).run();
-			addCatalogPayee(catalog, { id: payeeId, name, autoCategoryId: null });
-		}
-	}
-	db.update(transaction)
-		.set({
-			payeeId,
-			...(linkedInBatch ? {} : { categoryId: after.categoryId }),
-			memo: after.memo,
-			isHidden: after.isHidden,
-			reviewStatus: after.reviewStatus,
-			reviewerId: after.reviewerId,
-			attributedUserId: after.attributedUserId ?? null,
-			...goalLinkColumns(goalLinkOf(after)),
-			updatedAt: new Date(),
+	const current = db
+		.select({
+			categoryId: transaction.categoryId,
+			transferTransactionId: transaction.transferTransactionId,
 		})
+		.from(transaction)
 		.where(eq(transaction.id, transactionId))
-		.run();
-	db.delete(transactionTag)
-		.where(eq(transactionTag.transactionId, transactionId))
-		.run();
-	if (after.tagIds.length > 0) {
-		db.insert(transactionTag)
-			.values(after.tagIds.map((tagId) => ({ transactionId, tagId })))
-			.run();
-	}
-	// Set only on rows the rules split; already-split rows keep their lines,
-	// with inherited split lines following any parent attribution change.
-	if (after.splitLines) {
-		replaceSplitLines(
-			db,
-			transactionId,
-			after.splitLines.map(ruleSplitLineToWrite),
-		);
-	} else if (before.isSplit) {
-		propagateAttributionToInheritedSplits(
-			db,
-			transactionId,
-			before.attributedUserId ?? null,
-			after.attributedUserId ?? null,
-		);
-	}
-	if (
-		!linkedInBatch &&
-		before.transferAccountId === null &&
-		after.transferAccountId !== null
-	) {
-		linkTransferCounterpart(
-			db,
-			{
-				id: transactionId,
-				accountId: after.accountId,
-				date,
-				amount: after.amount,
-				memo: after.memo,
-				reviewStatus: after.reviewStatus,
-				reviewerId: after.reviewerId,
-				isHidden: after.isHidden,
-			},
-			after.transferAccountId,
-			recorder,
-		);
-	}
+		.get();
+	// An earlier row in this batch may have linked this one as its transfer
+	// counterpart; its plan predates that, so it must not set a Category or
+	// convert the row again.
+	const linkedInBatch =
+		before.transferAccountId === null && current?.transferTransactionId;
+	writeRuleOutcome(
+		db,
+		{ ...context, observer: recorder },
+		{
+			before,
+			after: linkedInBatch
+				? { ...after, categoryId: current.categoryId, transferAccountId: null }
+				: after,
+			date,
+		},
+		(columns) => {
+			db.update(transaction)
+				.set({ ...columns, updatedAt: new Date() })
+				.where(eq(transaction.id, transactionId))
+				.run();
+			return transactionId;
+		},
+	);
 }
