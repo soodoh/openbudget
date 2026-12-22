@@ -424,7 +424,7 @@ describe("/api/budgets/$budgetId/dashboard/preferences routes", () => {
 				{
 					method: "PUT",
 					headers: { "Content-Type": "application/json" },
-					body: JSON.stringify({ defaultLandingTab: "reflect" }),
+					body: JSON.stringify({ defaultLandingTab: "overview" }),
 				},
 			),
 			params: { budgetId: zeroBasedBudgetId },
