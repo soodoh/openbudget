@@ -1,5 +1,11 @@
 # web
 
+## 0.46.1
+
+### Patch Changes
+
+- 9df1f41: Split lines keep the order they were entered or posted in. Splits that already read back shuffled show in that order too.
+
 ## 0.46.0
 
 ### Minor Changes
