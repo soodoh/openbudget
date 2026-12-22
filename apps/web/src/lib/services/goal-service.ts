@@ -1,9 +1,8 @@
-import { and, asc, desc, eq, sql } from "drizzle-orm";
+import { and, asc, desc, eq } from "drizzle-orm";
 import { goal, goalFundAllocation } from "@/db/schema";
 import {
 	type BudgetRole,
 	goalModeRefusal,
-	type Minor,
 	type Month,
 } from "@/lib/contracts/common";
 import {
@@ -58,6 +57,7 @@ import {
 import { type LoanTermsProvider, loadLoanTerms } from "./liability-terms";
 import {
 	findDoubleCountConflicts,
+	goalMonthlyPlanned,
 	isActiveGoal,
 	type LiabilityContext,
 	liabilityAccounts,
@@ -103,31 +103,6 @@ export function requireForecastGoals(
 		createError: (message, status) => new ServiceError(status, message),
 	});
 	return requireBudget(db, budgetId);
-}
-
-/**
- * Sum of `monthlyPlanned` across active (non-archived, non-completed) Goals
- * for a Forecast Mode Budget, feeding `totals.plannedGoals` and
- * `totals.leftToBudget` in the Forecast planning engine.
- */
-export function sumActiveGoalMonthlyPlanned(
-	db: DbExecutor,
-	budgetId: string,
-): Minor {
-	const row = db
-		.select({
-			total: sql<number>`coalesce(sum(${goal.monthlyPlanned}), 0)`,
-		})
-		.from(goal)
-		.where(
-			and(
-				eq(goal.budgetId, budgetId),
-				eq(goal.isArchived, false),
-				eq(goal.isCompleted, false),
-			),
-		)
-		.get();
-	return row?.total ?? 0;
 }
 
 /**
@@ -212,14 +187,16 @@ function toGoalDto(
 	};
 	if (row.kind === "pay_down") {
 		const liabilities = liabilitiesByGoal.get(row.id) ?? [];
+		const monthlyPlanned = goalMonthlyPlanned(row, liabilities);
 		return {
 			...base,
+			monthlyPlanned,
 			kind: row.kind,
 			liabilities,
 			hasDoubleCountConflict: conflicts.some(({ goalId }) => goalId === row.id),
 			projection: computePayDownProjection({
 				debts: liabilities.filter(isTrackedByGoal),
-				monthlyPlanned: row.monthlyPlanned,
+				monthlyPlanned,
 				currentMonth,
 			}),
 		};
@@ -379,7 +356,10 @@ export class GoalService {
 				),
 			);
 		const totalPlannedGoals = rows.reduce(
-			(sum, row) => (isActiveGoal(row) ? sum + row.monthlyPlanned : sum),
+			(sum, row) =>
+				isActiveGoal(row)
+					? sum + goalMonthlyPlanned(row, liabilitiesByGoal.get(row.id) ?? [])
+					: sum,
 			0,
 		);
 		return {
