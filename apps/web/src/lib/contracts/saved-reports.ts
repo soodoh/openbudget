@@ -2,6 +2,7 @@ import { z } from "zod";
 import { BUDGET_MODE_LABELS, type BudgetMode } from "./common";
 import {
 	listReportFilters,
+	type ReportFilterIdField,
 	type ReportFilters,
 	reportFiltersInput,
 } from "./report-filters";
@@ -39,8 +40,26 @@ export const saveReportInput = reportSetupInput.extend({
 });
 export type SaveReportInput = z.output<typeof saveReportInput>;
 
+/** Either a new name, or a new setup saved over the old one. */
+export const updateSavedReportInput = z.union([
+	saveReportInput.pick({ name: true }),
+	reportSetupInput,
+]);
+export type UpdateSavedReportInput = z.output<typeof updateSavedReportInput>;
+
+/** Every Saved Report of the Budget, once each, in their new order. */
+export const reorderSavedReportsInput = z.strictObject({
+	reportIds: z.array(z.string()),
+});
+
+/** A Saved Report as it loads now. */
 export interface SavedReport extends SaveReportInput {
 	id: string;
+	/**
+	 * The filter fields that lost a value because the saved copy names records no
+	 * longer in the Budget. `filters` leaves them out; saving stores it that way.
+	 */
+	removedFilters: ReportFilterIdField[];
 }
 
 /**

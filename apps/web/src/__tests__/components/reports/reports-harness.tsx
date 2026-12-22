@@ -249,7 +249,7 @@ export function stubReports({
 		if (path.endsWith("/grid")) return Response.json({ groups: GROUPS });
 		if (path.endsWith("/payees")) return Response.json(PAYEES);
 		if (path.endsWith("/tags")) return Response.json(TAGS);
-		if (path.endsWith("/saved-reports")) return savedReports(init);
+		if (path.includes("/saved-reports")) return savedReports(url, init);
 		throw new Error(`Unexpected request ${url}`);
 	});
 	vi.stubGlobal("fetch", requests);
