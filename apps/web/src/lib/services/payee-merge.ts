@@ -12,6 +12,7 @@ import {
 	requireWriteRole,
 	ServiceError,
 } from "@/lib/services/payee-service";
+import { repointSavedReportPayees } from "@/lib/services/saved-report-service";
 
 export interface PayeeMergedContext {
 	/** The merge's database transaction; writes made here commit or roll back with it. */
@@ -45,8 +46,8 @@ export class PayeeMergeService {
 	constructor(private readonly db: LedgerDb) {}
 
 	/**
-	 * Repoints every reference kind from the sources to the survivor, then
-	 * deletes the sources, in one transaction. The survivor keeps its own name,
+	 * Repoints every reference kind from the sources to the survivor, including
+	 * Saved Report filters, then deletes the sources, in one transaction. The survivor keeps its own name,
 	 * Hide and auto-categorization settings; its next qualifying save relearns.
 	 */
 	merge(
@@ -94,6 +95,7 @@ export class PayeeMergeService {
 						.where(inArray(column, sourceIds))
 						.run();
 				}
+				repointSavedReportPayees(tx, budgetId, sourceIds, survivorId);
 				tx.delete(payee)
 					.where(
 						and(eq(payee.budgetId, budgetId), inArray(payee.id, sourceIds)),

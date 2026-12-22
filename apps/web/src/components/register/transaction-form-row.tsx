@@ -718,7 +718,7 @@ export function TransactionFormRow({
 					)}
 				</div>
 
-				<div className="flex items-center gap-2">
+				<div className="flex flex-wrap items-center gap-2">
 					{canToggleHide && (
 						<label className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium">
 							<input

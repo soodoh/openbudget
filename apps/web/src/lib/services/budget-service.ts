@@ -53,6 +53,7 @@ import { requireModeAllows } from "./budget-mode-guard";
 import { cloneFocusedViews } from "./focused-view-service";
 import { forecastFreshStartHooks } from "./forecast-fresh-start";
 import { requireWriteRole, ServiceError } from "./payee-service";
+import { cloneSavedReports } from "./saved-report-service";
 import { cloneTransactionRules } from "./transaction-rule-fresh-start";
 
 type Db = BunSQLiteDatabase<typeof schema>;
@@ -989,6 +990,18 @@ export class BudgetService {
 			}
 
 			cloneFocusedViews(tx, sourceBudgetId, created.id, categoryIds);
+			cloneSavedReports(tx, {
+				sourceBudgetId,
+				targetBudgetId: created.id,
+				targetMode,
+				carriedMembers,
+				keepMemberAttribution: !resetMemberAttribution,
+				accountIds,
+				groupIds,
+				categoryIds,
+				payeeIds,
+				tagIds,
+			});
 			if (moveConnections) {
 				moveBankConnections(tx, {
 					sourceBudgetId,

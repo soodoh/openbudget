@@ -1,5 +1,29 @@
 # web
 
+## 0.53.0
+
+### Minor Changes
+
+- aff3aa3: Fresh Start now copies Saved Reports into the new budget, with their order, date ranges and creators. Their filters point at the copied records, and filters on anything that doesn't carry over or that the new Budget Mode doesn't support are removed.
+
+## 0.52.1
+
+### Patch Changes
+
+- 4eb9e31: Fix layout problems: the Reconcile dialog no longer overflows sideways on phones when the account has a synced bank balance, the Auto-Split tag picker no longer covers the remove-line button, the Transaction Rule editor shows its Close button again, and the transaction entry row wraps its header controls on phones instead of squashing them.
+
+## 0.52.0
+
+### Minor Changes
+
+- ae5f142: Owners and Editors can save changes over a loaded Saved Report, and rename, reorder and delete Saved Reports. Merging Payees now points saved filters at the surviving Payee. A report that names a deleted account, Category, Category Group, Payee, Tag or member loads without it and says which kinds of filter were removed.
+
+## 0.51.2
+
+### Patch Changes
+
+- e730acc: Keep the Register's Add Scheduled button inside its card on narrow screens.
+
 ## 0.51.1
 
 ### Patch Changes
