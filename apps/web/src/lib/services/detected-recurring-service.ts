@@ -90,16 +90,7 @@ export class DetectedRecurringService {
 					.get();
 				if (dismissed) return { patternKey };
 				const candidate = findCandidate(tx, budgetId, patternKey, now);
-				tx.insert(recurringDetectionDismissal)
-					.values({
-						id: generateId(),
-						budgetId,
-						payeeId: candidate.payeeId,
-						patternKey,
-						dismissedBy: actorUserId,
-					})
-					.onConflictDoNothing()
-					.run();
+				insertDismissal(tx, budgetId, candidate, actorUserId);
 				return { patternKey };
 			},
 			{ behavior: "immediate" },
@@ -110,13 +101,16 @@ export class DetectedRecurringService {
 	 * Add to Recurring: creates one Scheduled Transaction for the candidate's
 	 * Payee, account, Category and latest amount, on the chosen frequency and
 	 * `autoPost`. The pattern then drops out of detection because a schedule
-	 * covers it. The candidate check and the insert share one transaction, so
-	 * two promotes (or a dismiss) of one pattern cannot both succeed.
+	 * covers it. A schedule on another frequency than the detected one doesn't
+	 * cover it, so that also dismisses the pattern. The candidate check and the
+	 * writes share one transaction, so two promotes (or a dismiss) of one
+	 * pattern cannot both succeed.
 	 */
 	promote(
 		budgetId: string,
 		{ patternKey, frequency, autoPost }: PromoteDetectedRecurringInput,
 		actorRole: BudgetRole,
+		actorUserId: string,
 		now = new Date(),
 	): ScheduledTransactionDto {
 		requireWriteRole(actorRole);
@@ -124,6 +118,9 @@ export class DetectedRecurringService {
 			(tx) => {
 				const { timezone } = requireBudget(tx, budgetId);
 				const candidate = findCandidate(tx, budgetId, patternKey, now);
+				if (frequency !== candidate.frequency) {
+					insertDismissal(tx, budgetId, candidate, actorUserId);
+				}
 				const latest = candidate.history[candidate.history.length - 1];
 				// The detected day of month, kept even where a short month clamps
 				// the first date (a charge on the 31st stays on the 31st).
@@ -152,6 +149,25 @@ export class DetectedRecurringService {
 			{ behavior: "immediate" },
 		);
 	}
+}
+
+/** Stores a candidate's fingerprint so detection leaves it out for good. */
+function insertDismissal(
+	db: DbExecutor,
+	budgetId: string,
+	{ payeeId, patternKey }: DetectedRecurringCandidateDto,
+	actorUserId: string,
+): void {
+	db.insert(recurringDetectionDismissal)
+		.values({
+			id: generateId(),
+			budgetId,
+			payeeId,
+			patternKey,
+			dismissedBy: actorUserId,
+		})
+		.onConflictDoNothing()
+		.run();
 }
 
 /** The candidate detection proposes for `patternKey` now, or a 404. */

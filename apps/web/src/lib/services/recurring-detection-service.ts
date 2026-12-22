@@ -27,9 +27,14 @@ import {
 	dayDistance,
 	isSystemPayeeName,
 	monthFromDay,
+	type ScheduleFrequency,
 } from "../contracts/common";
 import type { DetectedRecurringCandidateDto } from "../contracts/recurring";
-import { getTodayInTimezone } from "../planning/occurrences";
+import {
+	advanceScheduledDate,
+	averageIntervalDays,
+	getTodayInTimezone,
+} from "../planning/occurrences";
 import { liveLink } from "./occurrence-state";
 import { type DbExecutor, requireBudget } from "./payee-service";
 
@@ -47,15 +52,21 @@ const DETECTION_LOOKBACK_MONTHS = 18;
 const YEARLY_DETECTION_LOOKBACK_MONTHS = 38;
 
 /**
+ * A varying stream may leave out one isolated off-cadence row (such as a
+ * one-off fee) for every this many rows on its cadence.
+ */
+const ROWS_PER_SKIPPED_ROW = 6;
+
+/**
  * A stream's amounts vary narrowly when the largest is at most this fraction
  * above the smallest (by magnitude); only then is `autoPost` suggested.
  */
 const NARROW_AMOUNT_VARIANCE = 0.05;
 
 /**
- * Every gap between consecutive transactions, and from the latest one to
- * today, falls within `minGap`..`maxGap` days. The ranges are disjoint, so a
- * stream fits at most one cadence, and each allows for weekends and month
+ * Every gap between a stream's consecutive transactions, and from the latest
+ * one to today, falls within `minGap`..`maxGap` days. The ranges are disjoint,
+ * so a stream fits at most one cadence, and each allows for weekends and month
  * lengths moving a charge a few days.
  */
 const CADENCES: Record<
@@ -85,7 +96,27 @@ const CADENCES: Record<
 	},
 };
 
+/** The cadence whose gaps hold a schedule's interval, if any does. */
+function scheduleCadence({
+	frequency,
+	intervalDays,
+}: {
+	frequency: ScheduleFrequency;
+	intervalDays: number | null;
+}): DetectedRecurringFrequency | null {
+	const days = averageIntervalDays(frequency, intervalDays);
+	if (days === null) return null;
+	return (
+		DETECTED_RECURRING_FREQUENCIES.find(
+			(cadence) =>
+				days >= CADENCES[cadence].minGap && days <= CADENCES[cadence].maxGap,
+		) ?? null
+	);
+}
+
 type DetectionRow = ReturnType<typeof loadDetectionRows>[number];
+
+type PayeeSchedule = ReturnType<typeof loadPayeeSchedules>[number];
 
 /** Which of a Payee's transactions a stream holds. */
 type AmountBucket =
@@ -206,7 +237,12 @@ function loadDetectionRows(
 /** Every Payee schedule in the budget, whatever its status. */
 function loadPayeeSchedules(db: DbExecutor, budgetId: string) {
 	return db
-		.select({ payeeName: payee.name, amount: scheduledTransaction.amount })
+		.select({
+			payeeName: payee.name,
+			amount: scheduledTransaction.amount,
+			frequency: scheduledTransaction.frequency,
+			intervalDays: scheduledTransaction.intervalDays,
+		})
 		.from(scheduledTransaction)
 		.innerJoin(
 			financialAccount,
@@ -238,39 +274,125 @@ function loadDismissedPatternKeys(
 	);
 }
 
+/** A run of rows on one cadence, linked from its latest row back. */
+interface CadenceChain {
+	row: DetectionRow;
+	previous: CadenceChain | null;
+	/** How many rows the chain left out so far. */
+	skipped: number;
+	/** Total days its rows fall from the dates the cadence expects. */
+	drift: number;
+}
+
+/** The chain leaving out the fewest rows, then the one drifting least. */
+function steadiest(chains: CadenceChain[]): CadenceChain | null {
+	return chains.reduce<CadenceChain | null>(
+		(best, chain) =>
+			best === null ||
+			chain.skipped < best.skipped ||
+			(chain.skipped === best.skipped && chain.drift < best.drift)
+				? chain
+				: best,
+		null,
+	);
+}
+
 /**
- * The cadence `rows` (oldest first) follow, and the rows in its window: at
- * least three, every consecutive gap within the cadence's range, and the next
- * one not yet overdue today. A row off the cadence, or a missed period, means
- * no consistent cadence.
+ * The steadiest way to read `rows` (oldest first) as one stream on
+ * `frequency` that isn't overdue today, leaving out only isolated rows: never
+ * two in a row. The caller decides how many it may leave out.
+ */
+function findCadenceChain(
+	rows: DetectionRow[],
+	frequency: DetectedRecurringFrequency,
+	today: Day,
+): CadenceChain | null {
+	const { minGap, maxGap } = CADENCES[frequency];
+	/** The steadiest chain ending at each row. */
+	const endingAt: (CadenceChain | null)[] = [];
+	for (const [index, row] of rows.entries()) {
+		const chains: CadenceChain[] = [];
+		if (index <= 1) {
+			chains.push({ row, previous: null, skipped: index, drift: 0 });
+		}
+		for (const skipped of [0, 1]) {
+			const previous = endingAt[index - 1 - skipped];
+			if (!previous) continue;
+			const gap = dayDistance(previous.row.date, row.date);
+			if (gap < minGap || gap > maxGap) continue;
+			const expected = advanceScheduledDate(previous.row.date, frequency);
+			chains.push({
+				row,
+				previous,
+				skipped: previous.skipped + skipped,
+				drift:
+					previous.drift + (expected ? dayDistance(expected, row.date) : 0),
+			});
+		}
+		endingAt.push(steadiest(chains));
+	}
+	const complete = [0, 1].flatMap((skipped) => {
+		const chain = endingAt[rows.length - 1 - skipped];
+		return chain && dayDistance(chain.row.date, today) <= maxGap
+			? [{ ...chain, skipped: chain.skipped + skipped }]
+			: [];
+	});
+	return steadiest(complete);
+}
+
+/** A chain's rows, oldest first. */
+function chainRows(chain: CadenceChain): DetectionRow[] {
+	const rows: DetectionRow[] = [];
+	for (let link: CadenceChain | null = chain; link; link = link.previous) {
+		rows.push(link.row);
+	}
+	return rows.reverse();
+}
+
+/**
+ * The cadence `rows` (oldest first) follow, and the rows in its window on it:
+ * at least three, every consecutive gap within the cadence's range, and the
+ * next one not yet overdue today. A missed period means no consistent
+ * cadence, and so does a row off the cadence unless `maySkip` allows leaving
+ * it out.
  */
 function findCadence(
 	rows: DetectionRow[],
 	today: Day,
+	maySkip: (skipped: number, kept: DetectionRow[]) => boolean,
 ): Omit<Stream, "bucket"> | null {
 	for (const frequency of DETECTED_RECURRING_FREQUENCIES) {
-		const { minGap, maxGap, lookbackMonths } = CADENCES[frequency];
-		const from = monthsBefore(today, lookbackMonths);
+		const from = monthsBefore(today, CADENCES[frequency].lookbackMonths);
 		const inWindow = rows.filter(({ date }) => date >= from);
-		if (inWindow.length < MIN_DETECTED_TRANSACTIONS) continue;
-		const latest = inWindow[inWindow.length - 1];
-		const consistent =
-			dayDistance(latest.date, today) <= maxGap &&
-			inWindow.every((row, index) => {
-				if (index === 0) return true;
-				const gap = dayDistance(inWindow[index - 1].date, row.date);
-				return gap >= minGap && gap <= maxGap;
-			});
-		if (consistent) return { frequency, rows: inWindow };
+		const chain = findCadenceChain(inWindow, frequency, today);
+		if (!chain) continue;
+		const kept = chainRows(chain);
+		if (kept.length < MIN_DETECTED_TRANSACTIONS) continue;
+		if (chain.skipped === 0 || maySkip(chain.skipped, kept)) {
+			return { frequency, rows: kept };
+		}
 	}
 	return null;
+}
+
+/**
+ * Whether a varying stream may leave out `skipped` one-off rows. When the
+ * rows it keeps all have one amount, that amount's own stream was off cadence,
+ * and proposing it as varying would give it a second fingerprint.
+ */
+function varyingMaySkip(skipped: number, kept: DetectionRow[]): boolean {
+	return (
+		skipped * ROWS_PER_SKIPPED_ROW <= kept.length &&
+		kept.some(({ amount }) => amount !== kept[0].amount)
+	);
 }
 
 /**
  * Splits one Payee's same-sign rows into streams. Each exact amount with a
  * consistent cadence is its own stream, so two subscriptions from the same
  * Payee are found apart. The rows left over, if they follow a cadence
- * together, form one more stream of varying amounts (such as a utility bill).
+ * together, form one more stream of varying amounts (such as a utility bill),
+ * which may leave out a few one-off rows.
  */
 function findStreams(sign: number, rows: DetectionRow[], today: Day): Stream[] {
 	const streams: Stream[] = [];
@@ -279,33 +401,37 @@ function findStreams(sign: number, rows: DetectionRow[], today: Day): Stream[] {
 		([a], [b]) => a - b,
 	);
 	for (const [amount, list] of byAmount) {
-		const found = findCadence(list, today);
+		const found = findCadence(list, today, () => false);
 		if (found) streams.push({ ...found, bucket: { kind: "exact", amount } });
 		else leftover.push(...list);
 	}
 	leftover.sort(
 		(a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id),
 	);
-	const varying = findCadence(leftover, today);
+	const varying = findCadence(leftover, today, varyingMaySkip);
 	if (varying) streams.push({ ...varying, bucket: { kind: "varying", sign } });
 	return streams;
 }
 
 /**
- * Drops the streams a schedule for their Payee already covers. A schedule
- * covers the stream of its exact amount; one whose amount no exact stream
- * has covers the varying stream when its amount lies within that stream's.
+ * Drops the streams a schedule for their Payee already covers, which takes
+ * the same cadence. A schedule covers the stream of its exact amount; one
+ * whose amount no exact stream has (on any cadence) covers the varying stream
+ * when its amount lies within that stream's.
  */
 function withoutScheduled(
 	streams: Stream[],
-	scheduleAmounts: number[],
+	schedules: PayeeSchedule[],
 ): Stream[] {
 	const exactAmounts = new Set(
 		streams.flatMap(({ bucket }) =>
 			bucket.kind === "exact" ? [bucket.amount] : [],
 		),
 	);
-	return streams.filter(({ bucket, rows }) => {
+	return streams.filter(({ frequency, bucket, rows }) => {
+		const scheduleAmounts = schedules
+			.filter((schedule) => scheduleCadence(schedule) === frequency)
+			.map(({ amount }) => amount);
 		if (bucket.kind === "exact") {
 			return !scheduleAmounts.includes(bucket.amount);
 		}
@@ -374,16 +500,14 @@ export class RecurringDetectionService {
 		const candidates = [...groups.values()].flatMap((group) => {
 			const payeeKey = normalisePayeeName(group[0].payeeName);
 			const sign = Math.sign(group[0].amount);
-			const scheduleAmounts = schedules
-				.filter(
-					(schedule) =>
-						normalisePayeeName(schedule.payeeName) === payeeKey &&
-						Math.sign(schedule.amount) === sign,
-				)
-				.map(({ amount }) => amount);
+			const payeeSchedules = schedules.filter(
+				(schedule) =>
+					normalisePayeeName(schedule.payeeName) === payeeKey &&
+					Math.sign(schedule.amount) === sign,
+			);
 			return withoutScheduled(
 				findStreams(sign, group, today),
-				scheduleAmounts,
+				payeeSchedules,
 			).map((stream) => toCandidate(payeeKey, stream));
 		});
 		const dismissed = loadDismissedPatternKeys(this.db, budgetId);

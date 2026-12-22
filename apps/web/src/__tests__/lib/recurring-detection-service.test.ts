@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 import * as schema from "@/db/schema";
-import { addMonths } from "@/lib/contracts/common";
+import { addMonths, type ScheduleFrequency } from "@/lib/contracts/common";
 import type { CreateScheduledInput } from "@/lib/contracts/planning";
 import { generateId } from "@/lib/id";
 import { RecurringDetectionService } from "@/lib/services/recurring-detection-service";
@@ -517,7 +517,163 @@ describe("RecurringDetectionService", () => {
 		});
 	});
 
+	describe("one-off rows in a varying stream", () => {
+		/** City Power bills on the 5th for the `count` months up to March 2026. */
+		function seedBills(count: number): string[] {
+			const dates = Array.from(
+				{ length: count },
+				(_, index) => `${addMonths("2026-03", index + 1 - count)}-05`,
+			);
+			dates.forEach((date, index) => {
+				ledgerRow({ payeeId: "power", date, amount: -9_000 - index * 100 });
+			});
+			return dates;
+		}
+
+		function fee(date: string, amount = -2_500): void {
+			ledgerRow({ payeeId: "power", date, amount });
+		}
+
+		it("skips one off-cadence row, leaving it out of the dates and amounts", () => {
+			const dates = seedBills(6);
+			fee("2025-12-18");
+			expect(detect()).toEqual([
+				expect.objectContaining({
+					patternKey: '["city power","monthly","-*"]',
+					frequency: "monthly",
+					amount: -9_500,
+					minAmount: -9_500,
+					maxAmount: -9_000,
+					history: dates.map((date) => expect.objectContaining({ date })),
+				}),
+			]);
+		});
+
+		it.each([
+			{ bills: 5, fees: ["2025-12-18"], proposed: false },
+			{ bills: 11, fees: ["2025-08-18", "2025-12-18"], proposed: false },
+			{ bills: 12, fees: ["2025-08-18", "2025-12-18"], proposed: true },
+		])(
+			"allows one skipped row per 6 on the cadence: $bills bills, fees $fees",
+			({ bills, fees, proposed }) => {
+				const dates = seedBills(bills);
+				for (const [index, date] of fees.entries()) fee(date, -2_500 - index);
+				expect(
+					detect().map(({ history }) => history.map(({ date }) => date)),
+				).toEqual(proposed ? [dates] : []);
+			},
+		);
+
+		it("does not skip two off-cadence rows in a row", () => {
+			seedBills(12);
+			fee("2025-12-15", -2_500);
+			fee("2025-12-20", -2_600);
+			expect(detect()).toEqual([]);
+		});
+
+		it("does not bridge a missed period", () => {
+			seedBills(12);
+			db.delete(schema.transaction)
+				.where(eq(schema.transaction.date, "2025-10-05"))
+				.run();
+			expect(detect()).toEqual([]);
+		});
+
+		it.each(["2025-10-02", "2025-12-07", "2026-03-07", "2026-03-12"])(
+			"keeps the bill, not a one-off row close to it on %s",
+			(date) => {
+				const dates = seedBills(6);
+				fee(date);
+				expect(detect()[0].history.map((row) => row.date)).toEqual(dates);
+			},
+		);
+
+		it("stops proposing the stream once overdue, even after a later one-off row", () => {
+			seedBills(6);
+			fee("2026-04-14");
+			expect(detect(new Date("2026-04-15T12:00:00Z"))).toEqual([]);
+		});
+
+		it("keeps an exact amount strict: an extra charge of it proposes nothing", () => {
+			rows(
+				["2025-10", "2025-11", "2025-12", "2026-01", "2026-02", "2026-03"].map(
+					(month) => `${month}-10`,
+				),
+				{ amount: -999 },
+			);
+			rows(["2025-12-22"], { amount: -999 });
+			expect(detect()).toEqual([]);
+		});
+
+		it("does not let a schedule for the skipped row's amount cover the stream", () => {
+			seedBills(6);
+			fee("2025-12-18");
+			schedule({ payeeId: "power", amount: -2_500, nextDate: "2026-04-05" });
+			expect(detect()).toHaveLength(1);
+			schedule({ payeeId: "power", amount: -9_250, nextDate: "2026-04-05" });
+			expect(detect()).toEqual([]);
+		});
+	});
+
 	describe("scheduled patterns", () => {
+		it("keeps a monthly stream proposed beside a yearly schedule of the same amount", () => {
+			seedApple();
+			schedule({ frequency: "yearly", amount: -999 });
+			expect(detect().map(({ patternKey }) => patternKey)).toEqual([
+				'["apple","monthly","-299"]',
+				'["apple","monthly","-999"]',
+			]);
+		});
+
+		it("covers a varying stream only on the stream's cadence", () => {
+			rows(["2026-01-05"], { payeeId: "power", amount: -4_500 });
+			rows(["2026-02-05"], { payeeId: "power", amount: -9_000 });
+			rows(["2026-03-05"], { payeeId: "power", amount: -12_000 });
+			schedule({ payeeId: "power", frequency: "yearly", amount: -8_000 });
+			expect(detect()).toHaveLength(1);
+			schedule({ payeeId: "power", frequency: "monthly", amount: -8_000 });
+			expect(detect()).toEqual([]);
+		});
+
+		it.each<[ScheduleFrequency, number | null, string | null]>([
+			["once", null, null],
+			["daily", null, null],
+			["weekly", null, "weekly"],
+			["biweekly", null, "biweekly"],
+			["twice_a_month", null, "biweekly"],
+			["every_4_weeks", null, "monthly"],
+			["monthly", null, "monthly"],
+			["every_other_month", null, null],
+			["every_3_months", null, "every_3_months"],
+			["every_4_months", null, null],
+			["twice_a_year", null, null],
+			["yearly", null, "yearly"],
+			["every_other_year", null, null],
+			["custom_days", 7, "weekly"],
+			["custom_days", 10, null],
+			["custom_days", 30, "monthly"],
+			["custom_days", 90, "every_3_months"],
+			["custom_days", 365, "yearly"],
+		])(
+			"matches a %s schedule (interval %s) to the %s cadence",
+			(frequency, intervalDays, covered) => {
+				const streams: [string, number, string[]][] = [
+					["weekly", -100, ["2026-03-01", "2026-03-08", "2026-03-15"]],
+					["biweekly", -200, ["2026-02-13", "2026-02-27", "2026-03-13"]],
+					["monthly", -300, ["2026-01-10", "2026-02-10", "2026-03-10"]],
+					["every_3_months", -400, ["2025-09-15", "2025-12-15", "2026-03-15"]],
+					["yearly", -500, ["2024-03-14", "2025-03-14", "2026-03-14"]],
+				];
+				for (const [, amount, dates] of streams) {
+					rows(dates, { amount });
+					schedule({ amount, frequency, intervalDays });
+				}
+				expect(detect().map((candidate) => candidate.frequency)).toEqual(
+					streams.map(([cadence]) => cadence).filter((c) => c !== covered),
+				);
+			},
+		);
+
 		it.each(["active", "paused", "ended"] as const)(
 			"leaves out a stream a %s schedule covers",
 			(status) => {
