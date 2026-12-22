@@ -44,24 +44,15 @@ const TICKS = 4;
 
 /** Round axis values from zero that reach `max`, in minor units. */
 function axisTicks(max: number): number[] {
+	if (max === 0) return [0];
 	const rough = max / TICKS;
-	const magnitude = 10 ** Math.floor(Math.log10(rough || 1));
+	const magnitude = 10 ** Math.floor(Math.log10(rough));
 	const step = Math.max(
 		1,
 		magnitude * ([1, 2, 5, 10].find((n) => n * magnitude >= rough) ?? 10),
 	);
-	const count = Math.max(1, Math.ceil(max / step));
+	const count = Math.ceil(max / step);
 	return Array.from({ length: count + 1 }, (_, index) => index * step);
-}
-
-export interface SegmentProps {
-	id: string;
-	"aria-label": string;
-	"aria-description": string;
-	"aria-current"?: boolean;
-	className: string;
-	style: CSSProperties;
-	onClick: () => void;
 }
 
 /**
@@ -81,8 +72,13 @@ export function SpendingTrendsChart({
 	segment: (
 		item: SpendingTrendsSeries,
 		month: Month,
-	) => Pick<SegmentProps, "id" | "aria-description" | "onClick"> &
-		Partial<Pick<SegmentProps, "aria-current" | "className">>;
+	) => {
+		id: string;
+		"aria-description": string;
+		"aria-current"?: boolean;
+		className?: string;
+		onClick: () => void;
+	};
 }) {
 	const stacks = months.map((month, index) => {
 		const parts = series.flatMap((item) => {
@@ -96,7 +92,8 @@ export function SpendingTrendsChart({
 		};
 	});
 	const ticks = axisTicks(Math.max(0, ...stacks.map(({ height }) => height)));
-	const top = ticks.at(-1) ?? 1;
+	// Nothing to stack leaves only the zero tick, and any scale will do.
+	const top = ticks.at(-1) || 1;
 
 	return (
 		<div className="flex gap-2">
@@ -118,7 +115,7 @@ export function SpendingTrendsChart({
 				<div className="relative flex w-max min-w-full">
 					<div
 						aria-hidden="true"
-						className="pointer-events-none absolute inset-x-0 top-0 flex h-48 flex-col justify-between"
+						className="pointer-events-none absolute inset-x-0 top-0 flex h-48 flex-col-reverse justify-between"
 					>
 						{ticks.map((tick) => (
 							<div key={tick} className="h-0 border-t" />
@@ -128,7 +125,7 @@ export function SpendingTrendsChart({
 						<div key={month} className="min-w-16 flex-1 text-center">
 							<div className="relative flex h-48 items-end justify-center">
 								<div
-									className="flex w-6 flex-col-reverse gap-0.5"
+									className="flex w-6 flex-col-reverse"
 									style={{ height: `${(height / top) * 100}%` }}
 								>
 									{parts.map(({ item, amount }) => {
@@ -140,7 +137,10 @@ export function SpendingTrendsChart({
 													{...props}
 													aria-label={`${seriesName(item)}, ${label}`}
 													className={cn(
-														"min-h-0 w-full cursor-pointer outline-offset-2 last:rounded-t-sm focus-visible:outline-2 focus-visible:outline-ring",
+														"relative min-h-px w-full cursor-pointer outline-offset-2 last:rounded-t-sm focus-visible:outline-2 focus-visible:outline-ring",
+														// The separator is drawn inside the segment, so it
+														// never takes height from a short stack.
+														"after:absolute after:inset-x-0 after:top-0 after:h-[min(2px,25%)] after:bg-card last:after:hidden",
 														className,
 													)}
 													style={{

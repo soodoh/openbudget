@@ -1,10 +1,8 @@
 import { ArrowLeft } from "lucide-react";
-import { use, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
-	ReportDrillDownContext,
 	ReportFigure,
-	type ReportFigureSource,
-	reportFigureScrollClass,
+	useReportFigureButton,
 } from "@/components/reports/report-figure";
 import {
 	formatReportMonth,
@@ -28,7 +26,6 @@ import type { Month } from "@/lib/contracts/common";
 import type { SpendingTrendsSeries } from "@/lib/contracts/planning";
 import type { ReportDrillDownTargetInput } from "@/lib/contracts/report-drill-down";
 import { useSpendingTrends } from "@/lib/hooks/use-reports";
-import { cn } from "@/lib/utils";
 
 type Filters = ReportDrillDownTargetInput["filters"];
 /** The Category Group whose Categories are showing. */
@@ -54,13 +51,18 @@ export function SpendingTrends({
 }: ReportProps) {
 	const { data, error } = useSpendingTrends(budgetId, period, filters);
 	const money = useReportAmount(currency);
-	const { openId, open } = use(ReportDrillDownContext);
+	const figureButton = useReportFigureButton();
 	const [selected, setSelected] = useState<Selected | null>(null);
 	/** Switching views removes the control that did it, so focus moves here. */
 	const focusNext = useRef<string | null>(null);
+	const view = useRef<HTMLDivElement>(null);
 	useEffect(() => {
 		if (focusNext.current === null) return;
-		document.getElementById(focusNext.current)?.focus();
+		// A filter may have removed the target, so the report panel stands in.
+		const target =
+			document.getElementById(focusNext.current) ??
+			view.current?.closest<HTMLElement>('[role="tabpanel"]');
+		target?.focus();
 		focusNext.current = null;
 	});
 
@@ -70,9 +72,11 @@ export function SpendingTrends({
 	const matching = filtered ? " matches the filters" : "";
 	if (!selected && data.groups.length === 0)
 		return (
-			<ReportBody range={data}>
-				<ReportEmpty>{`No spending${matching} in this date range.`}</ReportEmpty>
-			</ReportBody>
+			<div ref={view}>
+				<ReportBody range={data}>
+					<ReportEmpty>{`No spending${matching} in this date range.`}</ReportEmpty>
+				</ReportBody>
+			</div>
 		);
 
 	const series: SpendingTrendsSeries[] = selected
@@ -100,18 +104,12 @@ export function SpendingTrends({
 				onClick: () => showCategories(item),
 			};
 		}
-		const figure: ReportFigureSource = {
+		const { description, props } = figureButton({
 			id,
 			title: `${seriesName(item)}, ${formatReportMonth(month)}`,
 			target: { role: "expense", month, filters: categoryFilters(item) },
-		};
-		return {
-			id,
-			"aria-description": `Show transactions for ${figure.title}`,
-			"aria-current": openId === id || undefined,
-			className: cn(openId !== null && reportFigureScrollClass),
-			onClick: () => open(figure),
-		};
+		});
+		return { ...props, "aria-description": description };
 	}
 
 	/** A table cell that opens the lines behind it, unless it is zero. */
@@ -195,92 +193,94 @@ export function SpendingTrends({
 	};
 
 	return (
-		<ReportBody range={data}>
-			{selected && (
-				<Button
-					type="button"
-					id={BACK_ID}
-					variant="outline"
-					size="sm"
-					onClick={showGroups}
-				>
-					<ArrowLeft aria-hidden="true" />
-					All Category Groups
-				</Button>
-			)}
-			{series.length === 0 ? (
-				<ReportEmpty>
-					{`No spending in ${selected ? seriesName(selected) : ""}${matching} in this date range.`}
-				</ReportEmpty>
-			) : (
-				<>
-					<ReportChart
-						title={
-							selected
-								? `${seriesName(selected)} spending by Category`
-								: "Spending by Category Group"
-						}
+		<div ref={view}>
+			<ReportBody range={data}>
+				{selected && (
+					<Button
+						type="button"
+						id={BACK_ID}
+						variant="outline"
+						size="sm"
+						onClick={showGroups}
 					>
-						<div className="space-y-3">
-							<ul
-								aria-label={selected ? "Categories" : "Category Groups"}
-								className="flex flex-wrap gap-x-3 gap-y-1 text-xs"
-							>
-								{series.map((item) => {
-									const entry = (
-										<>
-											<span
-												aria-hidden="true"
-												className="size-3 shrink-0 rounded-xs"
-												style={seriesFill(item.colorIndex)}
-											/>
-											{seriesName(item)}
-										</>
-									);
-									return (
-										<li key={seriesKey(item)}>
-											{selected ? (
-												<span className="flex items-center gap-1.5 py-1">
-													{entry}
-												</span>
-											) : (
-												<button
-													type="button"
-													id={legendId(item)}
-													aria-label={`Show ${seriesName(item)} Categories`}
-													onClick={() => showCategories(item)}
-													className="flex cursor-pointer items-center gap-1.5 rounded-sm py-1 underline decoration-muted-foreground/60 decoration-dotted underline-offset-4 hover:decoration-solid focus-visible:outline-2 focus-visible:outline-ring"
-												>
-													{entry}
-												</button>
-											)}
-										</li>
-									);
-								})}
-							</ul>
-							<SpendingTrendsChart
-								months={data.months}
-								series={series}
-								money={money}
-								segment={segment}
-							/>
-						</div>
-					</ReportChart>
-					<ReportTable
-						title={
-							selected
-								? `Monthly ${seriesName(selected)} spending by Category`
-								: "Monthly spending by Category Group"
-						}
-						columns={[
-							selected ? "Category" : "Category Group",
-							...data.months.map(formatReportMonth),
-							"Total",
-						]}
-						rows={[...rows, totalRow]}
-					/>
-				</>
-			)}
-		</ReportBody>
+						<ArrowLeft aria-hidden="true" />
+						All Category Groups
+					</Button>
+				)}
+				{series.length === 0 ? (
+					<ReportEmpty>
+						{`No spending in ${selected ? seriesName(selected) : ""}${matching} in this date range.`}
+					</ReportEmpty>
+				) : (
+					<>
+						<ReportChart
+							title={
+								selected
+									? `${seriesName(selected)} spending by Category`
+									: "Spending by Category Group"
+							}
+						>
+							<div className="space-y-3">
+								<ul
+									aria-label={selected ? "Categories" : "Category Groups"}
+									className="flex flex-wrap gap-x-3 gap-y-1 text-xs"
+								>
+									{series.map((item) => {
+										const entry = (
+											<>
+												<span
+													aria-hidden="true"
+													className="size-3 shrink-0 rounded-xs"
+													style={seriesFill(item.colorIndex)}
+												/>
+												{seriesName(item)}
+											</>
+										);
+										return (
+											<li key={seriesKey(item)}>
+												{selected ? (
+													<span className="flex items-center gap-1.5 py-1">
+														{entry}
+													</span>
+												) : (
+													<button
+														type="button"
+														id={legendId(item)}
+														aria-label={`Show ${seriesName(item)} Categories`}
+														onClick={() => showCategories(item)}
+														className="flex cursor-pointer items-center gap-1.5 rounded-sm py-1 underline decoration-muted-foreground/60 decoration-dotted underline-offset-4 hover:decoration-solid focus-visible:outline-2 focus-visible:outline-ring"
+													>
+														{entry}
+													</button>
+												)}
+											</li>
+										);
+									})}
+								</ul>
+								<SpendingTrendsChart
+									months={data.months}
+									series={series}
+									money={money}
+									segment={segment}
+								/>
+							</div>
+						</ReportChart>
+						<ReportTable
+							title={
+								selected
+									? `Monthly ${seriesName(selected)} spending by Category`
+									: "Monthly spending by Category Group"
+							}
+							columns={[
+								selected ? "Category" : "Category Group",
+								...data.months.map(formatReportMonth),
+								"Total",
+							]}
+							rows={[...rows, totalRow]}
+						/>
+					</>
+				)}
+			</ReportBody>
+		</div>
 	);
 }

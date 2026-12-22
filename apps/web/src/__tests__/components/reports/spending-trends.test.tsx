@@ -238,9 +238,12 @@ it("keeps the filters across both views", async () => {
 		.at(-1);
 	expect(last).toContain("filters=");
 
-	await back.click();
+	(back.element() as HTMLElement).focus();
+	await userEvent.keyboard("{Enter}");
 	await expect.element(home).toBeVisible();
 	await expect.element(food).not.toBeInTheDocument();
+	// Food's legend entry is gone, so focus stays on the report.
+	await expect.element(page.getByRole("tabpanel")).toHaveFocus();
 	await cells(groupTable, "Home").first().getByRole("button").click();
 	await expect.element(drawer).toBeVisible();
 	await expect
@@ -250,6 +253,51 @@ it("keeps the filters across both views", async () => {
 				.at(-1),
 		)
 		.toContain("store-b");
+});
+
+it("keeps every segment of a short stack, in proportion to its amount", async () => {
+	const months = ["2026-03", "2026-04", "2026-05"];
+	// Ten $150 groups in April, and one $1 in May, beside March's $20,000.
+	const groups = Array.from({ length: 10 }, (_, index) => {
+		const amounts = [
+			index === 0 ? 2_000_000 : 0,
+			15_000,
+			index === 0 ? 100 : 0,
+		];
+		return {
+			...series(`g${index}`, `Group ${index}`, index, amounts),
+			categories: [series(`c${index}`, `Category ${index}`, 0, amounts)],
+		};
+	});
+	stubReports({ trends: () => ({ months, groups }) });
+	await renderReportsPage();
+	await openTrends();
+	const tallest = button("Group 0, Mar 2026: $20,000.00");
+	await expect.element(tallest).toBeVisible();
+	const full = height(tallest);
+
+	for (const index of groups.keys()) {
+		const segment = button(`Group ${index}, Apr 2026: $150.00`);
+		expect(height(segment)).toBeGreaterThan(0);
+		expect(height(segment)).toBeCloseTo((full * 150) / 20_000, 1);
+		// The separator drawn inside a segment leaves most of its fill.
+		const separator = getComputedStyle(segment.element(), "::after");
+		expect(Number.parseFloat(separator.height) || 0).toBeLessThanOrEqual(
+			height(segment) / 4 + 0.05,
+		);
+	}
+	expect(height(button("Group 0, May 2026: $1.00"))).toBeGreaterThan(0);
+});
+
+it("shows only a zero on the axis when every amount is a net refund", async () => {
+	stubReports({
+		trends: () => ({ months: ["2026-03"], groups: WORKED.slice(2) }),
+	});
+	await renderReportsPage();
+	await openTrends();
+
+	await expect.element(axis).toBeVisible();
+	await expect.element(axis).toHaveTextContent("$0.00");
 });
 
 it("says when there is no spending", async () => {

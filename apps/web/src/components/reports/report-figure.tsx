@@ -17,9 +17,23 @@ export const ReportDrillDownContext = createContext<{
 	open: (figure: ReportFigureSource) => void;
 }>({ openId: null, open: () => {} });
 
-/** Keeps a focused figure clear of the command bar and the open drawer. */
-export const reportFigureScrollClass =
-	"scroll-mt-28 scroll-mb-[calc(45svh+1rem)]";
+/** What makes a button open the drawer for a figure. */
+export function useReportFigureButton() {
+	const { openId, open } = use(ReportDrillDownContext);
+	return ({ id, title, target }: ReportFigureSource) => ({
+		description: `Show transactions for ${title}`,
+		props: {
+			id,
+			"aria-current": openId === id || undefined,
+			onClick: () => open({ id, title, target }),
+			// Keeps a focused figure clear of the command bar and the drawer.
+			className:
+				openId !== null
+					? "scroll-mt-28 scroll-mb-[calc(45svh+1rem)]"
+					: undefined,
+		},
+	});
+}
 
 /**
  * A figure that opens the drill-down drawer. A zero has nothing to list, so it
@@ -37,21 +51,23 @@ export function ReportFigure({
 		React.ComponentProps<"button">,
 		"aria-label" | "className" | "style" | "children"
 	>) {
-	const { openId, open } = use(ReportDrillDownContext);
+	const figureButton = useReportFigureButton();
 	if (amount === 0) return children;
+	const {
+		description,
+		props: { className: scrollClass, ...figureProps },
+	} = figureButton({ id, title, target });
 	return (
 		<button
 			type="button"
-			id={id}
-			title={`Show transactions for ${title}`}
-			aria-current={openId === id || undefined}
-			onClick={() => open({ id, title, target })}
+			title={description}
+			{...figureProps}
 			className={cn(
 				"cursor-pointer rounded-sm outline-offset-2 focus-visible:outline-2 focus-visible:outline-ring",
 				// Text figures; a chart bar has no children to underline.
 				children != null &&
 					"underline decoration-muted-foreground/60 decoration-dotted underline-offset-4 hover:decoration-solid aria-[current=true]:decoration-solid",
-				openId !== null && reportFigureScrollClass,
+				scrollClass,
 				className,
 			)}
 			{...props}
