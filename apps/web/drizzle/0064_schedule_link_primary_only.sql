@@ -8,7 +8,11 @@ WHERE `scheduled_transaction_id` IS NOT NULL
 -- its primary row first, so the later row is the counterpart. Rows older than
 -- their Budget were restored from a backup, in no useful order: there the
 -- primary has the sign of the schedule's amount (swapping the schedule's
--- accounts keeps it), or for a zero amount is in the schedule's account.
+-- accounts keeps it), or for a zero amount is in the schedule's account. If that
+-- amount's sign was reversed since, this keeps the counterpart instead.
+-- A row with no transfer keeps its schedule: a counterpart whose transfer was
+-- removed looks the same as the primary row of a plain schedule that became a
+-- transfer, and clearing that one would let its occurrence post twice.
 UPDATE `transaction` SET `scheduled_transaction_id` = NULL
 WHERE `id` IN (
 	SELECT leg.`id`
@@ -26,16 +30,4 @@ WHERE `id` IN (
 		WHEN other.`account_id` = s.`account_id` THEN 1
 		ELSE leg.`id` > other.`id`
 	END
-);--> statement-breakpoint
--- A counterpart left alone when its transfer was removed from its side, which
--- deleted the primary row. It never resolved the occurrence, so it still won't.
-UPDATE `transaction` SET `scheduled_transaction_id` = NULL
-WHERE `id` IN (
-	SELECT t.`id`
-	FROM `transaction` t
-	INNER JOIN `scheduled_transaction` s ON s.`id` = t.`scheduled_transaction_id`
-	WHERE t.`transfer_transaction_id` IS NULL
-		AND s.`transfer_account_id` IS NOT NULL
-		AND t.`account_id` <> s.`account_id`
-		AND ((t.`amount` > 0 AND s.`amount` < 0) OR (t.`amount` < 0 AND s.`amount` > 0))
 );

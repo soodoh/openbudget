@@ -1709,6 +1709,7 @@ describe("schedule link on primary rows migration", () => {
 				('rewritten', 'savings', 'checking', 'monthly', '2026-04-01', 100),
 				('split', 'savings', NULL, 'monthly', '2026-04-01', -100),
 				('bill', 'savings', NULL, 'monthly', '2026-04-01', -100),
+				('reversed', 'checking', 'savings', 'monthly', '2026-04-01', -100),
 				('r-swapped', 'r-savings', 'r-checking', 'monthly', '2026-04-01', -100),
 				('r-zero', 'r-checking', 'r-savings', 'monthly', '2026-04-01', 0);
 			INSERT INTO "transaction" (id, account_id, date, amount, scheduled_transaction_id, transfer_transaction_id, created_at) VALUES
@@ -1723,14 +1724,19 @@ describe("schedule link on primary rows migration", () => {
 				('bill-primary', 'checking', '2026-03-01', -100, 'bill', NULL, 2000),
 				('converted-primary', 'checking', '2026-02-01', -100, 'bill', 'converted-other', 2000),
 				('converted-other', 'savings', '2026-02-01', 100, NULL, 'converted-primary', 2000),
-				('survivor-other', 'savings', '2026-02-01', 100, 'plain', NULL, 2000),
-				('survivor-primary', 'checking', '2026-01-01', -100, 'plain', NULL, 2000),
+				('reversed-primary', 'savings', '2026-03-01', 100, 'reversed', NULL, 2000),
+				('unpaired-primary', 'checking', '2026-01-01', -100, 'plain', NULL, 2000),
 				('a-r-swapped-other', 'r-savings', '2026-03-01', 100, 'r-swapped', 'z-r-swapped-primary', 2000),
 				('z-r-swapped-primary', 'r-checking', '2026-03-01', -100, 'r-swapped', 'a-r-swapped-other', 2000),
 				('a-r-zero-other', 'r-savings', '2026-03-01', 0, 'r-zero', 'z-r-zero-primary', 2000),
 				('z-r-zero-primary', 'r-checking', '2026-03-01', 0, 'r-zero', 'a-r-zero-other', 2000);
 			INSERT INTO transaction_split (id, transaction_id, transfer_transaction_id, amount) VALUES
 				('line-1', 'z-split-primary', 'a-split-other', -60), ('line-2', 'z-split-primary', NULL, -40);
+			-- "reversed" posted twice as a plain Savings inflow, once with a Payee,
+			-- before it became the matching transfer from Checking.
+			INSERT INTO payee (id, budget_id, name) VALUES ('employer', 'here', 'Employer');
+			INSERT INTO "transaction" (id, account_id, date, amount, payee_id, scheduled_transaction_id, created_at)
+				VALUES ('reversed-payee-primary', 'savings', '2026-02-01', 100, 'employer', 'reversed', 2000);
 		`);
 		migrate(drizzle(sqlite), { migrationsFolder });
 
@@ -1743,7 +1749,9 @@ describe("schedule link on primary rows migration", () => {
 		).toEqual([
 			["bill-primary", "bill"],
 			["converted-primary", "bill"],
-			["survivor-primary", "plain"],
+			["reversed-payee-primary", "reversed"],
+			["reversed-primary", "reversed"],
+			["unpaired-primary", "plain"],
 			["z-plain-primary", "plain"],
 			["z-r-swapped-primary", "r-swapped"],
 			["z-r-zero-primary", "r-zero"],

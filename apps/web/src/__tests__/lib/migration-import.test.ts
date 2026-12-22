@@ -2329,7 +2329,7 @@ describe("Migration Import: Scheduled Transactions and Account Balance Snapshots
 	});
 
 	it("restores a backup that named the schedule on transfer counterparts too with only the primary rows posted", async () => {
-		const { budget, checking } = seedRentBudget();
+		const { budget, checking, landlordId } = seedRentBudget();
 		const savings = new AccountService(db).create(budget.id, {
 			name: "Savings",
 			type: "savings",
@@ -2366,13 +2366,26 @@ describe("Migration Import: Scheduled Transactions and Account Balance Snapshots
 				{ amount: -200 },
 			],
 		});
-		// Removing this transfer from Savings' side deleted its primary row.
-		const survivor = post({ memo: "Survivor", transferAccountId: savings.id });
+		// Plain inflows to Savings, each edited into the matching transfer from
+		// Checking after posting: that row is still the primary one.
+		for (const reversed of [
+			post({ memo: "Reversed", accountId: savings.id, amount: 500 }),
+			post({
+				memo: "Reversed with Payee",
+				accountId: savings.id,
+				amount: 500,
+				payeeId: landlordId,
+			}),
+		])
+			schedules.update(budget.id, reversed, {
+				accountId: checking.id,
+				transferAccountId: savings.id,
+				amount: -500,
+			});
 
 		const backup = JSON.parse(backupOf(budget.id));
 		type Row = {
 			id: string;
-			amount: number;
 			transferTransactionId: string | null;
 			scheduledTransactionId: string | null;
 		};
@@ -2384,13 +2397,6 @@ describe("Migration Import: Scheduled Transactions and Account Balance Snapshots
 			row.scheduledTransactionId ??=
 				rows.get(row.transferTransactionId ?? "")?.scheduledTransactionId ??
 				null;
-		backup.transactions = backup.transactions.filter(
-			(row: Row) =>
-				row.scheduledTransactionId !== survivor || row.amount === 500,
-		);
-		for (const row of rows.values())
-			if (row.scheduledTransactionId === survivor)
-				row.transferTransactionId = null;
 
 		const restored = await service.commit(restorerId, {
 			source: SOURCE,
@@ -2413,6 +2419,8 @@ describe("Migration Import: Scheduled Transactions and Account Balance Snapshots
 				.sort(),
 		).toEqual([
 			["Plain", "Checking", -500],
+			["Reversed with Payee", "Savings", 500],
+			["Reversed", "Savings", 500],
 			["Split", "Checking", -500],
 			["Swapped", "Checking", -500],
 		]);
