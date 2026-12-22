@@ -491,7 +491,7 @@ describe("ForecastActualService (shared Forecast budget Actual query contract)",
 					monthsReportPeriod("2026-03", "2026-03"),
 				)
 			).points,
-		).toEqual([
+		).toMatchObject([
 			{ month: "2026-03", assets: 611000, liabilities: 0, netWorth: 611000 },
 		]);
 	});

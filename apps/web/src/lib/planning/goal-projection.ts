@@ -150,8 +150,8 @@ export interface ComputeSaveUpProjectionInput {
 	monthlyPlanned: Minor;
 	expectedAnnualGrowthBps: number | null;
 	currentMonth: Month;
-	/** Funded balance in minor units; defaults to `0` without Fund Allocations. */
-	netFunded?: Minor;
+	/** Total of the Goal's Fund Allocations; defaults to `0`. */
+	allocated?: Minor;
 	spendFromGoal?: Minor;
 	contributionsLinked?: Minor;
 }
@@ -159,9 +159,13 @@ export interface ComputeSaveUpProjectionInput {
 export function computeSaveUpProjection(
 	input: ComputeSaveUpProjectionInput,
 ): SaveUpGoalProjection {
-	const netFunded = Math.max(0, input.netFunded ?? 0);
+	const allocated = Math.max(0, input.allocated ?? 0);
 	const spendFromGoal = Math.max(0, input.spendFromGoal ?? 0);
 	const contributionsLinked = Math.max(0, input.contributionsLinked ?? 0);
+	const netFunded = Math.max(
+		0,
+		allocated + contributionsLinked - spendFromGoal,
+	);
 	const growthBps = Math.max(0, input.expectedAnnualGrowthBps ?? 0);
 	const targetAmount = Math.max(0, input.targetAmount);
 	const monthlyPlanned = Math.max(0, input.monthlyPlanned);
@@ -267,9 +271,10 @@ export function computeSaveUpProjection(
 	}
 
 	return {
-		netFunded,
+		allocated,
 		spendFromGoal,
 		contributionsLinked,
+		netFunded,
 		remainingToTarget,
 		progressPct,
 		monthsRemaining,

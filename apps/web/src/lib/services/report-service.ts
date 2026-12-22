@@ -6,7 +6,7 @@ import {
 	financialAccount,
 	transaction,
 } from "@/db/schema";
-import type { Day } from "@/lib/contracts/common";
+import type { Day, Month } from "@/lib/contracts/common";
 import type {
 	IncomeExpenseReport,
 	NetWorthReport,
@@ -19,6 +19,7 @@ import {
 	type ReportFilters,
 } from "@/lib/contracts/report-filters";
 import {
+	monthsReportPeriod,
 	type ReportDateRange,
 	type ReportPeriod,
 	reportDateRangeError,
@@ -124,10 +125,14 @@ export class ReportService {
 			filter,
 			targetFilter,
 			query,
+			this.today(budgetId),
 		);
 	}
 
-	/** Net worth by month, after caching today's FX rates for foreign Holdings. */
+	/**
+	 * Net worth at each completed month-end, then today when the period includes
+	 * it, after caching today's FX rates for foreign Holdings.
+	 */
 	async getNetWorth(
 		budgetId: string,
 		period: ReportPeriod,
@@ -135,8 +140,48 @@ export class ReportService {
 	): Promise<NetWorthReport> {
 		const range = this.resolveRange(budgetId, period);
 		const filter = loadReportFilter(this.db, budgetId, filters);
+		const today = this.today(budgetId);
 		await this.fxRates.refreshBudgetRates(budgetId);
-		return computeNetWorth(this.db, this.resolvers, budgetId, range, filter);
+		return computeNetWorth(
+			this.db,
+			this.resolvers,
+			budgetId,
+			range,
+			filter,
+			today,
+		);
+	}
+
+	/**
+	 * Net worth at every month-end from `startMonth` to `endMonth`, for
+	 * `/api/v1`: the current month and later ones count with the balances dated
+	 * by their end, and there is no Today point.
+	 */
+	async getMonthEndNetWorth(
+		budgetId: string,
+		startMonth: Month,
+		endMonth: Month,
+	): Promise<NetWorthReport> {
+		const range = this.resolveRange(
+			budgetId,
+			monthsReportPeriod(startMonth, endMonth),
+		);
+		const filter = loadReportFilter(this.db, budgetId, NO_REPORT_FILTERS);
+		await this.fxRates.refreshBudgetRates(budgetId);
+		return computeNetWorth(
+			this.db,
+			this.resolvers,
+			budgetId,
+			range,
+			filter,
+			null,
+		);
+	}
+
+	/** The current day in the Budget's timezone. */
+	private today(budgetId: string): Day {
+		const { timezone } = requireBudget(this.db, budgetId);
+		return getTodayInTimezone(timezone, this.now());
 	}
 
 	/**
@@ -151,9 +196,8 @@ export class ReportService {
 			const error = reportDateRangeError(period.startDate, period.endDate);
 			if (error) throw new ReportServiceError(400, error);
 		}
-		const { timezone } = requireBudget(this.db, budgetId);
 		return resolveReportPeriod(period, {
-			today: getTodayInTimezone(timezone, this.now()),
+			today: this.today(budgetId),
 			earliestDay:
 				period.kind === "relative" && period.preset === "all_time"
 					? this.earliestDay(budgetId)

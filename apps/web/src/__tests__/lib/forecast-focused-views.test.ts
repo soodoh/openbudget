@@ -514,6 +514,37 @@ describe("Forecast Focused Views, Allocation, Pacing, and Overwrite Labels", () 
 				true,
 			),
 		).toBeNull();
+
+		// Spend from Goal purchases aren't in Actual, so the drill-down skips them.
+		const spend = {
+			goalId: "goal-japan",
+			goalLinkKind: "spend_from_goal",
+		} as const;
+		expect(
+			transactionAmountForCategories({ ...baseTxn, ...spend }, new Set(), true),
+		).toBeNull();
+		const line = {
+			id: "line-1",
+			transactionId: "txn-1",
+			payeeId: null,
+			transferTransactionId: null,
+			transferAccountId: null,
+			categoryId: "travel",
+			categoryName: "Travel",
+			amount: -2_000,
+			memo: null,
+			tags: [],
+		};
+		const split: TransactionDto = {
+			...baseTxn,
+			splits: [
+				{ ...line, ...spend },
+				{ ...line, id: "line-2", amount: -3_000 },
+			],
+		};
+		expect(
+			transactionAmountForCategories(split, new Set(["travel"]), false),
+		).toBe(-3_000);
 	});
 
 	it("computes current-day pacing tick ratio and formats overwrite sub-labels without height changes", () => {

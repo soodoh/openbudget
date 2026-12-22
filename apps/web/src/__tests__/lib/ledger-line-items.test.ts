@@ -86,11 +86,13 @@ describe("loadOnBudgetVisibleNormalLineItems", () => {
 				accountId: "checking",
 				payeeId: "market",
 				attributedUserId: "alex",
+				goalId: null,
+				goalLinkKind: null,
 				date: "2026-03-14",
 				createdAt: expect.any(Date),
 				categoryId: null,
 				amount: -3000,
-				isCrossBoundaryTransfer: false,
+				isTransfer: false,
 			},
 		]);
 	});
