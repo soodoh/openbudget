@@ -1,5 +1,11 @@
 # web
 
+## 0.67.2
+
+### Patch Changes
+
+- f510d8e: Keep the Dashboard Cash Flow chart's month labels apart on a phone, with or without Hide Amounts.
+
 ## 0.67.1
 
 ### Patch Changes
