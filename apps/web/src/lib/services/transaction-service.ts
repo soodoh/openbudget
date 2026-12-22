@@ -54,11 +54,17 @@ import {
 	requireAttributionMember,
 } from "./member-attribution";
 import {
+	removeCounterparts,
+	requireCounterpartUnlocked,
+	saveCounterpart,
+} from "./paired-transfer";
+import {
 	type DbExecutor,
 	type LedgerDb,
 	ledgerInput,
 	normalizeOptionalText,
 	PayeeService,
+	ReconciledTransactionError,
 	requireBudget,
 	requireCategories,
 	requireWriteRole,
@@ -72,10 +78,7 @@ import {
 	loadReviewPolicy,
 } from "./review-policy";
 import { loadTagsByOwnerId, requireTags } from "./tag-service";
-import {
-	insertSplitTags,
-	newSplitCounterpart,
-} from "./transaction-split-persistence";
+import { insertSplitTags } from "./transaction-split-persistence";
 import {
 	requireCrossBoundaryCategory,
 	transferCategoryAccountId,
@@ -231,14 +234,6 @@ export type ReconciledPolicy = "protect_facts" | "refuse" | "override";
 export interface ReconciledOptions {
 	/** Defaults to `protect_facts`. */
 	reconciled?: ReconciledPolicy;
-}
-
-/** A write refused because it touches a reconciled transaction. */
-export class ReconciledTransactionError extends ServiceError {
-	constructor(message: string) {
-		super(409, message);
-		this.name = "ReconciledTransactionError";
-	}
 }
 
 /** What `listForDeltaSync` narrows to; every field is optional. */
@@ -731,11 +726,7 @@ function moveEntries(
 	for (const row of affected) {
 		const other = counterparts.get(row.id);
 		if (!other || categoryUpdatesByTransactionId.has(row.id)) continue;
-		if (
-			row.amount !== -other.amount ||
-			row.date !== other.date ||
-			(row.categoryId && other.categoryId)
-		) {
+		if (row.amount !== -other.amount || (row.categoryId && other.categoryId)) {
 			throw new ServiceError(409, "Invalid paired transfer");
 		}
 		const categoryId = row.categoryId ?? other.categoryId;
@@ -761,8 +752,7 @@ function moveEntries(
 			parent.transferTransactionId ||
 			splitParents.has(leg.id) ||
 			categoryUpdatesByTransactionId.has(leg.id) ||
-			leg.amount !== -line.amount ||
-			leg.date !== parent.date
+			leg.amount !== -line.amount
 		) {
 			throw new ServiceError(409, "Invalid split transfer");
 		}
@@ -1059,7 +1049,8 @@ function saveSplits(
 		Entry,
 		"id" | "accountId" | "date" | "scheduledTransactionId"
 	> & {
-		previousAccountId?: string;
+		/** Before this save; absent for a new row. */
+		previous?: { accountId: string; date: string };
 		/** The parent's Member Attribution now, and before this save. */
 		attributedUserId: string | null;
 		previousAttributedUserId: string | null;
@@ -1122,15 +1113,6 @@ function saveSplits(
 	) {
 		throw new ServiceError(409, "Invalid reciprocal split transfer link");
 	}
-	if (
-		!allowReconciled &&
-		parent.previousAccountId !== parent.accountId &&
-		oldCounterparts.some((leg) => leg.reconciled)
-	) {
-		throw new ReconciledTransactionError(
-			"Cannot change reconciled transaction facts",
-		);
-	}
 	const remaining = new Map(oldCounterparts.map((leg) => [leg.id, leg]));
 	const accounts = requireOpenAccounts(db, budgetId, [
 		parent.accountId,
@@ -1154,35 +1136,20 @@ function saveSplits(
 				? remaining.get(line.oldCounterpartId)
 				: undefined;
 			const retained = prior?.accountId === destination.id ? prior : undefined;
-			counterpartId = retained?.id ?? generateId();
-			const { memo, cleared, attributedUserId, ...posting } =
-				newSplitCounterpart({
-					parent,
-					destination,
-					categoryAccountId,
-					line,
-				});
-			const paired = { id: counterpartId, ...posting };
-			if (retained) {
-				remaining.delete(retained.id);
-				const changesFacts =
-					retained.amount !== paired.amount || retained.date !== paired.date;
-				if (!allowReconciled && retained.reconciled && changesFacts) {
-					throw new ReconciledTransactionError(
-						"Cannot change reconciled transaction facts",
-					);
-				}
-				if (changesFacts || retained.categoryId !== paired.categoryId)
-					writeEntry(db, paired, retained);
-			} else {
-				writeEntry(db, {
-					...paired,
-					memo,
-					cleared,
-					attributedUserId,
+			if (retained) remaining.delete(retained.id);
+			counterpartId = saveCounterpart(db, {
+				leg: { ...parent, amount: line.amount },
+				counterpart: retained,
+				destination,
+				categoryId:
+					categoryAccountId === destination.id ? line.categoryId : null,
+				newLeg: {
+					memo: line.memo,
+					cleared: destination.type === "cash",
 					scheduledTransactionId: parent.scheduledTransactionId,
-				});
-			}
+				},
+				allowReconciled,
+			});
 		}
 		return {
 			id: line.id,
@@ -1196,14 +1163,6 @@ function saveSplits(
 			tagIds: "tagIds" in line ? (line.tagIds ?? []) : [],
 		};
 	});
-	if (
-		!allowReconciled &&
-		[...remaining.values()].some((leg) => leg.reconciled)
-	) {
-		throw new ReconciledTransactionError(
-			"Cannot remove a reconciled split transfer counterpart",
-		);
-	}
 	if (drafts !== undefined) {
 		db.delete(transactionSplit)
 			.where(eq(transactionSplit.transactionId, parent.id))
@@ -1215,10 +1174,9 @@ function saveSplits(
 			insertSplitTags(db, replacements);
 		}
 	}
-	if (remaining.size)
-		db.delete(transaction)
-			.where(inArray(transaction.id, [...remaining.keys()]))
-			.run();
+	removeCounterparts(db, parent.id, [...remaining.values()], {
+		allowReconciled,
+	});
 }
 
 export function requireReviewer(
@@ -1347,17 +1305,22 @@ function saveEntry(
 			"Change split transfer amounts and structure from the parent transaction",
 		);
 	}
-	const changesClearingOrSplits =
-		input.cleared === false || replacementSplits !== undefined;
 	if (
 		!allowReconciled &&
-		((current?.reconciled && changesClearingOrSplits) ||
-			(structuralEdit && (current?.reconciled || other?.reconciled)))
+		current?.reconciled &&
+		(structuralEdit ||
+			input.cleared === false ||
+			replacementSplits !== undefined)
 	) {
 		throw new ReconciledTransactionError(
 			"Cannot change reconciled transaction facts",
 		);
 	}
+	const entryId = current?.id ?? generateId();
+	const posting = { id: entryId, accountId, date, amount };
+	const leg = { ...posting, previous: current };
+	// Before Category validation, so a reconciled counterpart answers 409 first.
+	requireCounterpartUnlocked(other, leg, transferAccountId, allowReconciled);
 	if (
 		current &&
 		current.entryKind !== "normal" &&
@@ -1418,8 +1381,6 @@ function saveEntry(
 
 	const payees = new PayeeService(db);
 	const payeeId = payees.resolveTransactionPayee(budgetId, input);
-	const entryId = current?.id ?? generateId();
-	const otherId = destination ? (other?.id ?? generateId()) : null;
 	const {
 		memo = current?.memo,
 		originalStatement,
@@ -1478,7 +1439,6 @@ function saveEntry(
 			: normalizedReviewNote !== undefined
 				? normalizedReviewNote
 				: (current?.reviewNote ?? null);
-	const posting = { id: entryId, accountId, date, amount };
 	// An override can unclear or move a reconciled row; it isn't reconciled then.
 	const leavesReconciliation =
 		current?.reconciled &&
@@ -1495,6 +1455,22 @@ function saveEntry(
 		attributedUserId: nextAttributedUserId,
 		isHidden,
 	};
+	const otherId = destination
+		? saveCounterpart(db, {
+				leg,
+				counterpart: other,
+				destination,
+				categoryId: categoryAccountId === destination.id ? categoryId : null,
+				newLeg: {
+					memo,
+					reviewStatus: nextReviewStatus,
+					reviewerId: nextReviewerId,
+					reviewNote: nextReviewNote,
+					isHidden,
+				},
+				allowReconciled,
+			})
+		: null;
 	const link = {
 		categoryId: categoryAccountId === accountId ? categoryId : null,
 		transferTransactionId: isSplitCounterpart
@@ -1502,35 +1478,8 @@ function saveEntry(
 			: otherId,
 	};
 	writeEntry(db, { ...posting, ...metadata, ...link }, current);
-	if (destination && otherId) {
-		const reciprocal = {
-			id: otherId,
-			accountId: destination.id,
-			date,
-			amount: -amount,
-		};
-		const paired = {
-			...reciprocal,
-			categoryId: categoryAccountId === destination.id ? categoryId : null,
-			transferTransactionId: entryId,
-		};
-		writeEntry(
-			db,
-			other
-				? paired
-				: {
-						...paired,
-						reviewStatus: nextReviewStatus,
-						reviewerId: nextReviewerId,
-						reviewNote: nextReviewNote,
-						attributedUserId: accounts[destination.id].attributedUserId ?? null,
-						isHidden,
-						memo,
-					},
-			other,
-		);
-	} else if (other)
-		db.delete(transaction).where(eq(transaction.id, other.id)).run();
+	if (other && !destination)
+		removeCounterparts(db, entryId, [other], { allowReconciled });
 
 	if (input.tagIds !== undefined) {
 		if (current) {
@@ -1558,7 +1507,7 @@ function saveEntry(
 			{
 				id: entryId,
 				accountId,
-				previousAccountId: current?.accountId,
+				previous: current,
 				date,
 				scheduledTransactionId: current?.scheduledTransactionId ?? null,
 				attributedUserId: nextAttributedUserId,

@@ -80,10 +80,7 @@ import {
 	type ReviewPolicy,
 } from "./review-policy";
 import { loadTagsByOwnerId, requireTags } from "./tag-service";
-import {
-	insertSplitTags,
-	newSplitCounterpart,
-} from "./transaction-split-persistence";
+import { insertSplitTags } from "./transaction-split-persistence";
 import {
 	requireCrossBoundaryCategory,
 	transferCategoryAccountId,
@@ -1311,13 +1308,15 @@ function writeOccurrence(
 				entries.push({
 					...occurrence,
 					id: transferTransactionId,
-					...newSplitCounterpart({
-						parent: { id: transactionId, date: occurrence.date },
-						destination,
-						categoryAccountId,
-						line: split,
-					}),
+					accountId: destination.id,
+					amount: -split.amount,
 					payeeId: null,
+					categoryId:
+						categoryAccountId === destination.id ? split.categoryId : null,
+					memo: split.memo,
+					cleared: destination.type === "cash",
+					transferTransactionId: transactionId,
+					attributedUserId: destination.attributedUserId,
 				});
 			}
 			return {

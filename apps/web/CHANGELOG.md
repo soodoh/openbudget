@@ -1,5 +1,21 @@
 # web
 
+## 0.39.0
+
+### Minor Changes
+
+- 6ec5551: Pick report dates to the day from calendar presets, rolling windows, All Time or a custom range, in a command bar that every report shares and that stays in view while you scroll.
+
+### Patch Changes
+
+- 902b7fc: Fix how the two sides of a transfer follow each other. When the sides have different bank dates, editing one side no longer overwrites the other's date, a reconciled side stays untouched by edits to the other, and either side can be moved to another account. Turning a synced transfer back into a normal transaction, or dropping a split transfer line, no longer lets the deleted side come back on the next sync, and the remaining transaction isn't auto-paired again. A reconciled side that an API override moves to another account stops being reconciled.
+
+## 0.38.0
+
+### Minor Changes
+
+- c5be3ea: Add off-budget Investment Transactions (buy, sell, split, dividend, interest, contribution, withdrawal) with exact weighted average cost basis and cash settlement updates, plus an atomic CSV Holdings importer with row-level preview, on the Investment Account detail page.
+
 ## 0.37.0
 
 ### Minor Changes

@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, lte } from "drizzle-orm";
+import { eq, min } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import type * as schema from "@/db/schema";
 import {
@@ -6,38 +6,27 @@ import {
 	financialAccount,
 	transaction,
 } from "@/db/schema";
-import {
-	type BudgetMode,
-	type Day,
-	exceedsReportRangeCap,
-	lastDayOfMonth,
-	MAX_REPORT_MONTHS,
-	type Month,
-	monthFromDay,
-	monthRange,
-} from "@/lib/contracts/common";
-import { isHoldingsValuedAccount } from "@/lib/contracts/investments";
+import type { Day } from "@/lib/contracts/common";
 import type {
-	IncomeExpenseMonthRow,
 	IncomeExpenseReport,
-	NetWorthPoint,
 	NetWorthReport,
-	SpendingBreakdownItem,
 	SpendingBreakdownReport,
 } from "@/lib/contracts/planning";
+import {
+	type ReportDateRange,
+	type ReportPeriod,
+	reportDateRangeError,
+	resolveReportPeriod,
+} from "@/lib/contracts/report-period";
 import type { InvestmentValuationResolvers } from "@/lib/investments/resolvers";
 import { createInvestmentValuationResolvers } from "@/lib/market-data/fx-cache";
 import type { FxRateRefresher } from "@/lib/market-data/fx-rate-service";
 import { createFxRateService } from "@/lib/market-data/fx-runtime";
-import { AccountService } from "./account-service";
-import {
-	type EffectiveLedgerLineItem,
-	type LedgerCategoryMeta,
-	loadBudgetLedgerContext,
-	loadOnBudgetVisibleNormalLineItems,
-	validateMonthRange,
-} from "./ledger-line-items";
-import { ServiceError } from "./payee-service";
+import { getTodayInTimezone } from "@/lib/planning/occurrences";
+import { requireBudget, ServiceError } from "./payee-service";
+import { computeIncomeExpense } from "./reports/income-expense";
+import { computeNetWorth } from "./reports/net-worth";
+import { computeSpendingBreakdown } from "./reports/spending-breakdown";
 
 type Db = BunSQLiteDatabase<typeof schema>;
 
@@ -48,50 +37,15 @@ export class ReportServiceError extends ServiceError {
 	}
 }
 
-function validateReportRange(startMonth: Month, endMonth: Month): void {
-	validateMonthRange(
-		startMonth,
-		endMonth,
-		(status, message) => new ReportServiceError(status, message),
-	);
-	if (exceedsReportRangeCap(startMonth, endMonth)) {
-		throw new ReportServiceError(
-			400,
-			`Range must be ${MAX_REPORT_MONTHS} months or fewer`,
-		);
-	}
-}
-
-type LineRole = "income" | "expense" | "excluded";
-
-function classifyReportLine(
-	line: EffectiveLedgerLineItem,
-	mode: BudgetMode,
-	categoryById: Map<string, LedgerCategoryMeta>,
-): LineRole {
-	// Uncategorized cross-boundary transfers (Budget <-> Tracking) are excluded by default
-	if (line.isCrossBoundaryTransfer && line.categoryId === null) {
-		return "excluded";
-	}
-	if (line.categoryId === null) {
-		if (line.amount > 0) return "income";
-		if (line.amount < 0) return "expense";
-		return "excluded";
-	}
-	const groupKind = categoryById.get(line.categoryId)?.groupKind ?? "expense";
-	if (groupKind === "cc_payment") {
-		return "excluded";
-	}
-	if (groupKind === "income") {
-		return mode === "forecast" ? "income" : "excluded";
-	}
-	return "expense";
-}
-
+/**
+ * The entry point for Reports: resolves the period to dates and hands each report
+ * to its module under `./reports/`.
+ */
 export class ReportService {
 	private db: Db;
 	private readonly resolvers: InvestmentValuationResolvers;
 	private readonly fxRates: FxRateRefresher;
+	private readonly now: () => Date;
 
 	constructor(
 		db: Db,
@@ -99,268 +53,83 @@ export class ReportService {
 			db,
 		),
 		fxRates: FxRateRefresher = createFxRateService(db),
+		now: () => Date = () => new Date(),
 	) {
 		this.db = db;
 		this.resolvers = resolvers;
 		this.fxRates = fxRates;
+		this.now = now;
 	}
 
 	getSpendingBreakdown(
 		budgetId: string,
-		startMonth: Month,
-		endMonth: Month,
+		period: ReportPeriod,
 	): SpendingBreakdownReport {
-		validateReportRange(startMonth, endMonth);
-
-		const { mode, categoryById } = loadBudgetLedgerContext(this.db, budgetId);
-		const lines = loadOnBudgetVisibleNormalLineItems(
-			this.db,
-			budgetId,
-			startMonth,
-			endMonth,
-		);
-
-		// Map categoryId (or null for uncategorized) -> net signed sum (negative = net spending)
-		const netByCategory = new Map<string | null, number>();
-		for (const line of lines) {
-			if (classifyReportLine(line, mode, categoryById) !== "expense") {
-				continue;
-			}
-			netByCategory.set(
-				line.categoryId,
-				(netByCategory.get(line.categoryId) ?? 0) + line.amount,
-			);
-		}
-
-		const items: SpendingBreakdownItem[] = [];
-		for (const [categoryId, netSigned] of netByCategory.entries()) {
-			const netSpending = -netSigned;
-			if (netSpending > 0) {
-				items.push({
-					categoryId,
-					categoryName:
-						categoryId !== null
-							? (categoryById.get(categoryId)?.name ?? null)
-							: null,
-					amount: netSpending,
-				});
-			}
-		}
-
-		items.sort((a, b) => {
-			if (b.amount !== a.amount) return b.amount - a.amount;
-			return (a.categoryName ?? "").localeCompare(b.categoryName ?? "");
-		});
-
-		const total = items.reduce((sum, item) => sum + item.amount, 0);
-
-		return {
-			startMonth,
-			endMonth,
-			total,
-			items,
-		};
+		const range = this.resolveRange(budgetId, period);
+		return computeSpendingBreakdown(this.db, budgetId, range);
 	}
 
 	getIncomeExpense(
 		budgetId: string,
-		startMonth: Month,
-		endMonth: Month,
+		period: ReportPeriod,
 	): IncomeExpenseReport {
-		validateReportRange(startMonth, endMonth);
+		const range = this.resolveRange(budgetId, period);
+		return computeIncomeExpense(this.db, budgetId, range);
+	}
 
-		const { mode, categoryById } = loadBudgetLedgerContext(this.db, budgetId);
-		const months = monthRange(startMonth, endMonth);
-		const totalsByMonth = new Map<
-			Month,
-			{ income: number; expenseNet: number }
-		>();
-		for (const m of months) {
-			totalsByMonth.set(m, { income: 0, expenseNet: 0 });
-		}
-
-		const lines = loadOnBudgetVisibleNormalLineItems(
-			this.db,
-			budgetId,
-			startMonth,
-			endMonth,
-		);
-
-		for (const line of lines) {
-			const month = monthFromDay(line.date);
-			const bucket = totalsByMonth.get(month);
-			if (!bucket) continue;
-			const role = classifyReportLine(line, mode, categoryById);
-			if (role === "income") {
-				bucket.income += line.amount;
-			} else if (role === "expense") {
-				bucket.expenseNet += line.amount;
-			}
-		}
-
-		const rows: IncomeExpenseMonthRow[] = months.map((month) => {
-			const bucket = totalsByMonth.get(month) ?? { income: 0, expenseNet: 0 };
-			const income = bucket.income;
-			const expenses = bucket.expenseNet === 0 ? 0 : -bucket.expenseNet;
-			return {
-				month,
-				income,
-				expenses,
-				net: income - expenses,
-			};
-		});
-
-		return {
-			startMonth,
-			endMonth,
-			rows,
-		};
+	/** Net worth by month, after caching today's FX rates for foreign Holdings. */
+	async getNetWorth(
+		budgetId: string,
+		period: ReportPeriod,
+	): Promise<NetWorthReport> {
+		const range = this.resolveRange(budgetId, period);
+		await this.fxRates.refreshBudgetRates(budgetId);
+		return computeNetWorth(this.db, this.resolvers, budgetId, range);
 	}
 
 	/**
-	 * Net worth at the end of each month of the range, after caching today's FX
-	 * rates for the budget's foreign-currency Holdings. A Holdings-mode
-	 * Investment Account counts with its latest Account Balance Snapshot on or
-	 * before the month's end, or its live valuation before it has one; every
-	 * other account counts with its ledger balance.
+	 * The dates to report on. Only fixed dates are checked against the range cap:
+	 * All Time may be longer, because its start comes from the ledger.
 	 */
-	async getNetWorth(
+	private resolveRange(
 		budgetId: string,
-		startMonth: Month,
-		endMonth: Month,
-	): Promise<NetWorthReport> {
-		validateReportRange(startMonth, endMonth);
-		await this.fxRates.refreshBudgetRates(budgetId);
-		return this.valueNetWorth(budgetId, startMonth, endMonth);
+		period: ReportPeriod,
+	): ReportDateRange {
+		if (period.kind === "fixed") {
+			const error = reportDateRangeError(period.startDate, period.endDate);
+			if (error) throw new ReportServiceError(400, error);
+		}
+		const { timezone } = requireBudget(this.db, budgetId);
+		return resolveReportPeriod(period, {
+			today: getTodayInTimezone(timezone, this.now()),
+			earliestDay:
+				period.kind === "relative" && period.preset === "all_time"
+					? this.earliestDay(budgetId)
+					: null,
+		});
 	}
 
-	private valueNetWorth(
-		budgetId: string,
-		startMonth: Month,
-		endMonth: Month,
-	): NetWorthReport {
-		const months = monthRange(startMonth, endMonth);
-		const endDay = lastDayOfMonth(endMonth);
-
-		const txRows = this.db
-			.select({
-				accountId: transaction.accountId,
-				date: transaction.date,
-				amount: transaction.amount,
-			})
+	/** The day of the Budget's first ledger entry or Account Balance Snapshot. */
+	private earliestDay(budgetId: string): Day | null {
+		const entry = this.db
+			.select({ day: min(transaction.date) })
 			.from(transaction)
 			.innerJoin(
 				financialAccount,
 				eq(transaction.accountId, financialAccount.id),
 			)
-			.where(
-				and(
-					eq(financialAccount.budgetId, budgetId),
-					lte(transaction.date, endDay),
-				),
-			)
-			.all();
-
-		// A Holdings-mode Investment Account's balance is never a ledger sum, so
-		// its ledger entries are left out. This is its live valuation, the same
-		// `workingBalance` the sidebar shows, for months without a snapshot.
-		const holdingsValued = new Map<string, number>();
-		for (const account of new AccountService(this.db, this.resolvers).list(
-			budgetId,
-		)) {
-			if (isHoldingsValuedAccount(account)) {
-				holdingsValued.set(account.id, account.workingBalance);
-			}
-		}
-
-		const snapshots = this.loadSnapshots([...holdingsValued.keys()], endDay);
-
-		const runningBalance = new Map<string, number>(holdingsValued);
-		const monthlyDeltas = new Map<Month, Map<string, number>>();
-		for (const m of months) {
-			monthlyDeltas.set(m, new Map());
-		}
-
-		for (const tx of txRows) {
-			if (holdingsValued.has(tx.accountId)) continue;
-			const txMonth = monthFromDay(tx.date);
-			if (txMonth < startMonth) {
-				runningBalance.set(
-					tx.accountId,
-					(runningBalance.get(tx.accountId) ?? 0) + tx.amount,
-				);
-			} else {
-				const deltaMap = monthlyDeltas.get(txMonth);
-				if (deltaMap) {
-					deltaMap.set(
-						tx.accountId,
-						(deltaMap.get(tx.accountId) ?? 0) + tx.amount,
-					);
-				}
-			}
-		}
-
-		let nextSnapshot = 0;
-		const points: NetWorthPoint[] = months.map((month) => {
-			const deltaMap = monthlyDeltas.get(month);
-			if (deltaMap) {
-				for (const [accountId, delta] of deltaMap.entries()) {
-					runningBalance.set(
-						accountId,
-						(runningBalance.get(accountId) ?? 0) + delta,
-					);
-				}
-			}
-
-			const monthEnd = lastDayOfMonth(month);
-			while (snapshots[nextSnapshot]?.date <= monthEnd) {
-				const { accountId, balance } = snapshots[nextSnapshot];
-				runningBalance.set(accountId, balance);
-				nextSnapshot += 1;
-			}
-
-			let assets = 0;
-			let liabilities = 0;
-			for (const balance of runningBalance.values()) {
-				if (balance > 0) {
-					assets += balance;
-				} else if (balance < 0) {
-					liabilities += -balance;
-				}
-			}
-
-			return {
-				month,
-				assets,
-				liabilities,
-				netWorth: assets - liabilities,
-			};
-		});
-
-		return {
-			startMonth,
-			endMonth,
-			points,
-		};
-	}
-
-	/** The accounts' snapshots through `endDay`, oldest first. */
-	private loadSnapshots(accountIds: string[], endDay: Day) {
-		if (accountIds.length === 0) return [];
-		return this.db
-			.select({
-				accountId: accountBalanceSnapshot.accountId,
-				date: accountBalanceSnapshot.date,
-				balance: accountBalanceSnapshot.balance,
-			})
+			.where(eq(financialAccount.budgetId, budgetId))
+			.get();
+		const snapshot = this.db
+			.select({ day: min(accountBalanceSnapshot.date) })
 			.from(accountBalanceSnapshot)
-			.where(
-				and(
-					inArray(accountBalanceSnapshot.accountId, accountIds),
-					lte(accountBalanceSnapshot.date, endDay),
-				),
+			.innerJoin(
+				financialAccount,
+				eq(accountBalanceSnapshot.accountId, financialAccount.id),
 			)
-			.orderBy(asc(accountBalanceSnapshot.date))
-			.all();
+			.where(eq(financialAccount.budgetId, budgetId))
+			.get();
+		const days = [entry?.day, snapshot?.day].filter((day) => day != null);
+		return days.sort().at(0) ?? null;
 	}
 }

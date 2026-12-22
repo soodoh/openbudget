@@ -23,9 +23,8 @@ import {
 import {
 	type BudgetMode,
 	type CategoryGroupKind,
+	type Day,
 	isValidMonth,
-	lastDayOfMonth,
-	type Month,
 } from "@/lib/contracts/common";
 
 export type LedgerQueryDb = BunSQLiteDatabase<typeof schema>;
@@ -50,6 +49,14 @@ export function validateMonthRange(
 }
 
 export interface EffectiveLedgerLineItem {
+	transactionId: string;
+	/** `null` for an unsplit transaction. */
+	splitId: string | null;
+	accountId: string;
+	/** A split line without its own Payee carries its parent's. */
+	payeeId: string | null;
+	/** Member Attribution: `null` is Shared. */
+	attributedUserId: string | null;
 	date: string;
 	categoryId: string | null;
 	amount: number;
@@ -124,7 +131,7 @@ export function linksToTrackingAccount(
 
 /**
  * Loads effective on-budget, visible (`isHidden = false`), normal line items within
- * [startMonth, endMonth], excluding Budget <-> Budget transfers (and orphaned
+ * [startDay, endDay], excluding Budget <-> Budget transfers (and orphaned
  * transfer links), including Budget <-> Tracking cross-boundary transfers
  * (on-budget leg only), and replacing split parent transactions with their
  * constituent split lines so amounts are never double-counted.
@@ -135,12 +142,9 @@ export function linksToTrackingAccount(
 export function loadOnBudgetVisibleNormalLineItems(
 	db: LedgerReadDb,
 	budgetId: string,
-	startMonth: Month,
-	endMonth: Month,
+	startDay: Day,
+	endDay: Day,
 ): EffectiveLedgerLineItem[] {
-	const startDay = `${startMonth}-01`;
-	const endDay = lastDayOfMonth(endMonth);
-
 	const baseConditions = and(
 		eq(financialAccount.budgetId, budgetId),
 		eq(financialAccount.onBudget, true),
@@ -156,6 +160,9 @@ export function loadOnBudgetVisibleNormalLineItems(
 	const rawParents = db
 		.select({
 			id: transaction.id,
+			accountId: transaction.accountId,
+			payeeId: transaction.payeeId,
+			attributedUserId: transaction.attributedUserId,
 			date: transaction.date,
 			categoryId: transaction.categoryId,
 			amount: transaction.amount,
@@ -187,6 +194,11 @@ export function loadOnBudgetVisibleNormalLineItems(
 	const splitRows = db
 		.select({
 			transactionId: transactionSplit.transactionId,
+			splitId: transactionSplit.id,
+			accountId: transaction.accountId,
+			payeeId: transactionSplit.payeeId,
+			parentPayeeId: transaction.payeeId,
+			attributedUserId: transactionSplit.attributedUserId,
 			date: transaction.date,
 			categoryId: transactionSplit.categoryId,
 			amount: transactionSplit.amount,
@@ -211,6 +223,11 @@ export function loadOnBudgetVisibleNormalLineItems(
 	for (const tx of parentRows) {
 		if (!splitParentIds.has(tx.id)) {
 			lines.push({
+				transactionId: tx.id,
+				splitId: null,
+				accountId: tx.accountId,
+				payeeId: tx.payeeId,
+				attributedUserId: tx.attributedUserId,
 				date: tx.date,
 				categoryId: tx.categoryId,
 				amount: tx.amount,
@@ -221,6 +238,11 @@ export function loadOnBudgetVisibleNormalLineItems(
 	for (const split of splitRows) {
 		if (!split.effective) continue;
 		lines.push({
+			transactionId: split.transactionId,
+			splitId: split.splitId,
+			accountId: split.accountId,
+			payeeId: split.payeeId ?? split.parentPayeeId,
+			attributedUserId: split.attributedUserId,
 			date: split.date,
 			categoryId: split.categoryId,
 			amount: split.amount,

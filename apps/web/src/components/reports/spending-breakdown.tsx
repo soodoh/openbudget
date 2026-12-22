@@ -1,5 +1,6 @@
 import {
 	formatReportPercent,
+	ReportBody,
 	ReportChart,
 	ReportEmpty,
 	ReportError,
@@ -11,18 +12,17 @@ import {
 } from "@/components/reports/report-layout";
 import { useSpendingBreakdown } from "@/lib/hooks/use-reports";
 
-export function SpendingBreakdown({
-	budgetId,
-	currency,
-	startMonth,
-	endMonth,
-}: ReportProps) {
-	const { data, error } = useSpendingBreakdown(budgetId, startMonth, endMonth);
+export function SpendingBreakdown({ budgetId, currency, period }: ReportProps) {
+	const { data, error } = useSpendingBreakdown(budgetId, period);
 	const formatAmount = useReportAmount(currency);
 	if (error) return <ReportError error={error} />;
 	if (!data) return <ReportLoading />;
 	if (!data.items.length || data.total === 0)
-		return <ReportEmpty>No spending in this date range.</ReportEmpty>;
+		return (
+			<ReportBody range={data}>
+				<ReportEmpty>No spending in this date range.</ReportEmpty>
+			</ReportBody>
+		);
 
 	const items = [...data.items].sort((a, b) => b.amount - a.amount);
 	const rows = items.map((item) => ({
@@ -33,7 +33,7 @@ export function SpendingBreakdown({
 	}));
 
 	return (
-		<div className="space-y-4">
+		<ReportBody range={data}>
 			<ReportStats
 				stats={[
 					{
@@ -79,6 +79,6 @@ export function SpendingBreakdown({
 					cells: [name, formatReportPercent(share), amount],
 				}))}
 			/>
-		</div>
+		</ReportBody>
 	);
 }

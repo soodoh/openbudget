@@ -2,13 +2,9 @@ import { Tabs } from "@base-ui/react/tabs";
 import { useState } from "react";
 import { IncomeExpense } from "@/components/reports/income-expense";
 import { NetWorth } from "@/components/reports/net-worth";
-import {
-	currentReportMonth,
-	getReportRangeError,
-	ReportDateRange,
-	type ReportRange,
-} from "@/components/reports/report-date-range";
+import { ReportCommandBar } from "@/components/reports/report-command-bar";
 import { SpendingBreakdown } from "@/components/reports/spending-breakdown";
+import type { ReportPeriod } from "@/lib/contracts/report-period";
 
 const reportTabs = [
 	{ id: "spending", label: "Spending Breakdown", View: SpendingBreakdown },
@@ -16,19 +12,19 @@ const reportTabs = [
 	{ id: "net-worth", label: "Net Worth", View: NetWorth },
 ] as const;
 
-export function ReflectReports({
+export function Reports({
 	budgetId,
 	currency,
+	timezone,
 }: {
 	budgetId: string;
 	currency: string;
+	timezone: string;
 }) {
-	const [currentMonth] = useState(currentReportMonth);
-	const [range, setRange] = useState<ReportRange>({
-		startMonth: currentMonth,
-		endMonth: currentMonth,
+	const [period, setPeriod] = useState<ReportPeriod>({
+		kind: "relative",
+		preset: "this_month",
 	});
-	const rangeError = getReportRangeError(range);
 
 	return (
 		<div className="mx-auto max-w-6xl space-y-5">
@@ -38,11 +34,10 @@ export function ReflectReports({
 					See where your money goes and how your balances change over time.
 				</p>
 			</div>
-			<ReportDateRange
-				currentMonth={currentMonth}
-				range={range}
-				error={rangeError}
-				onChange={setRange}
+			<ReportCommandBar
+				period={period}
+				timezone={timezone}
+				onPeriodChange={setPeriod}
 			/>
 			<Tabs.Root defaultValue={reportTabs[0].id} className="space-y-4">
 				<Tabs.List
@@ -65,9 +60,7 @@ export function ReflectReports({
 						value={id}
 						className="rounded-xl focus-visible:outline-2 focus-visible:outline-ring"
 					>
-						{!rangeError && (
-							<View budgetId={budgetId} currency={currency} {...range} />
-						)}
+						<View budgetId={budgetId} currency={currency} period={period} />
 					</Tabs.Panel>
 				))}
 			</Tabs.Root>

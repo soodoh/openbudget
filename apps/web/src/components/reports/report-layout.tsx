@@ -1,17 +1,26 @@
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
-import type { Month } from "@/lib/contracts/common";
+import type { Day, Month } from "@/lib/contracts/common";
+import type {
+	ReportDateRange,
+	ReportPeriod,
+} from "@/lib/contracts/report-period";
 import { useFormatAmount } from "@/lib/hide-amounts";
 
 export type ReportProps = {
 	budgetId: string;
 	currency: string;
-	startMonth: Month;
-	endMonth: Month;
+	period: ReportPeriod;
 };
 
 const monthFormatter = new Intl.DateTimeFormat("en-US", {
 	month: "short",
+	year: "numeric",
+	timeZone: "UTC",
+});
+const dayFormatter = new Intl.DateTimeFormat("en-US", {
+	month: "short",
+	day: "numeric",
 	year: "numeric",
 	timeZone: "UTC",
 });
@@ -22,6 +31,14 @@ const percentFormatter = new Intl.NumberFormat("en-US", {
 
 export function formatReportMonth(month: Month) {
 	return monthFormatter.format(new Date(`${month}-01T00:00:00Z`));
+}
+
+export function formatReportDateRange({ startDate, endDate }: ReportDateRange) {
+	const format = (day: Day) =>
+		dayFormatter.format(new Date(`${day}T00:00:00Z`));
+	return startDate === endDate
+		? format(startDate)
+		: `${format(startDate)} – ${format(endDate)}`;
 }
 
 export function formatReportPercent(ratio: number) {
@@ -60,6 +77,24 @@ export function ReportEmpty({ children }: { children: React.ReactNode }) {
 				{children}
 			</CardContent>
 		</Card>
+	);
+}
+
+/** A loaded report under the dates the server resolved its period to. */
+export function ReportBody({
+	range,
+	children,
+}: {
+	range: ReportDateRange;
+	children: React.ReactNode;
+}) {
+	return (
+		<div className="space-y-4">
+			<p className="text-sm text-muted-foreground">
+				{formatReportDateRange(range)}
+			</p>
+			{children}
+		</div>
 	);
 }
 

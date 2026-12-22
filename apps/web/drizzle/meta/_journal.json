@@ -383,8 +383,15 @@
     {
       "idx": 54,
       "version": "6",
-      "when": 1797918174008,
-      "tag": "0054_forecast_goals",
+      "when": 1797918060615,
+      "tag": "0054_investment_transactions",
+      "breakpoints": true
+    },
+    {
+      "idx": 55,
+      "version": "6",
+      "when": 1797921113755,
+      "tag": "0055_forecast_goals",
       "breakpoints": true
     }
   ]

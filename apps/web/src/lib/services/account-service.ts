@@ -5,6 +5,7 @@ import {
 	categoryGroup,
 	financialAccount,
 	investmentHolding,
+	investmentTransaction,
 	scheduledTransaction,
 	scheduledTransactionSplit,
 	transaction,
@@ -331,6 +332,16 @@ function hasHoldings(db: DbExecutor, accountId: string): boolean {
 			.select({ id: investmentHolding.id })
 			.from(investmentHolding)
 			.where(eq(investmentHolding.accountId, accountId))
+			.get(),
+	);
+}
+
+function hasInvestmentTransactions(db: DbExecutor, accountId: string): boolean {
+	return Boolean(
+		db
+			.select({ id: investmentTransaction.id })
+			.from(investmentTransaction)
+			.where(eq(investmentTransaction.accountId, accountId))
 			.get(),
 	);
 }
@@ -675,6 +686,12 @@ export class AccountService {
 							"Cannot change account type or on-budget status while holdings exist",
 						);
 					}
+					if (hasInvestmentTransactions(tx, accountId)) {
+						throw new ServiceError(
+							409,
+							"Cannot change account type or on-budget status with investment transactions",
+						);
+					}
 					if (
 						leavingInvestment &&
 						current.cashSettlementBalance !== DEFAULT_CASH_SETTLEMENT_BALANCE
@@ -792,6 +809,12 @@ export class AccountService {
 					throw new ServiceError(
 						409,
 						"Close accounts with holdings instead of deleting",
+					);
+				}
+				if (hasInvestmentTransactions(tx, accountId)) {
+					throw new ServiceError(
+						409,
+						"Close accounts with investment transactions instead of deleting",
 					);
 				}
 				const scheduledTransfer = tx

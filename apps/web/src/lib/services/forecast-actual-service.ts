@@ -1,4 +1,9 @@
-import { type Month, monthFromDay, monthRange } from "@/lib/contracts/common";
+import {
+	lastDayOfMonth,
+	type Month,
+	monthFromDay,
+	monthRange,
+} from "@/lib/contracts/common";
 import type { PlanningGroupKind } from "@/lib/contracts/forecast";
 import type {
 	ForecastActualsQueryResult,
@@ -14,6 +19,7 @@ import {
 	validateMonthRange,
 } from "./ledger-line-items";
 import { ServiceError } from "./payee-service";
+import { classifyReportLine } from "./reports/classify-report-line";
 
 export class ForecastActualServiceError extends ServiceError {
 	declare readonly status: 400 | 404 | 422;
@@ -69,8 +75,8 @@ export function computeForecastActuals(
 	const lines = loadOnBudgetVisibleNormalLineItems(
 		db,
 		budgetId,
-		startMonth,
-		endMonth,
+		`${startMonth}-01`,
+		lastDayOfMonth(endMonth),
 	);
 
 	const buckets = new Map<
@@ -90,20 +96,18 @@ export function computeForecastActuals(
 	}
 
 	for (const line of lines) {
-		if (line.isCrossBoundaryTransfer && line.categoryId === null) {
-			continue;
-		}
+		// Callers have checked Forecast Mode, where income Categories count.
+		const role = classifyReportLine(line, "forecast", categoryById);
+		if (role === "excluded") continue;
 		const bucket = buckets.get(monthFromDay(line.date));
 		if (!bucket) continue;
 
 		if (line.categoryId === null) {
-			if (line.amount > 0) bucket.uncategorizedIncome += line.amount;
-			else if (line.amount < 0) bucket.uncategorizedExpenseNet += line.amount;
+			if (role === "income") bucket.uncategorizedIncome += line.amount;
+			else bucket.uncategorizedExpenseNet += line.amount;
 			continue;
 		}
 
-		const meta = categoryById.get(line.categoryId);
-		if (!meta || meta.groupKind === "cc_payment") continue;
 		bucket.byCategory.set(
 			line.categoryId,
 			(bucket.byCategory.get(line.categoryId) ?? 0) + line.amount,

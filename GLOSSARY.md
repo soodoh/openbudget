@@ -178,6 +178,10 @@ _Avoid_: Brokerage account, portfolio account
 A security, cryptocurrency, or custom-priced asset position inside an **Investment Account** tracking share quantity, average cost basis, asset class, and market valuation.
 _Avoid_: Position, ticker, lot
 
+**Investment Transaction**:
+An optional off-budget record of a `buy`, `sell`, `split`, `dividend`, `interest`, `contribution`, or `withdrawal` on an **Investment Account** that updates its **Holding** quantity and average cost basis and its cash settlement balance, and never enters the budget ledger. Deleting one removes the record without reversing its effects.
+_Avoid_: Trade, investment activity
+
 **FX Rate**:
 The daily exchange rate that converts a **Holding**'s quote currency into the **Budget**'s currency, fetched without an API key from Frankfurter (falling back to ExchangeRate-API) and cached per Frankfurter server, currency pair and day; an older cached rate used when no provider answers is a stale FX Rate.
 _Avoid_: Conversion factor, exchange multiplier

@@ -4,6 +4,7 @@ import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BudgetSummary, GridData } from "../src/lib/contracts/budget";
+import { lastDayOfMonth } from "../src/lib/contracts/common";
 import type {
 	DashboardPreferences,
 	DashboardResponse,
@@ -517,7 +518,11 @@ async function checkStandardBudget(
 		invalidCount: 0,
 	});
 
-	const reportQuery = `?startMonth=${month}&endMonth=${month}`;
+	const reportRange = {
+		startDate: `${month}-01`,
+		endDate: lastDayOfMonth(month),
+	};
+	const reportQuery = `?${new URLSearchParams(reportRange)}`;
 	const reportPaths = {
 		spending: `${path}/reports/spending-breakdown${reportQuery}`,
 		income: `${path}/reports/income-expense${reportQuery}`,
@@ -527,7 +532,6 @@ async function checkStandardBudget(
 	const expenses = groceriesSpent + 475;
 	const net = 12500 - expenses;
 	const assets = openingBalance + net;
-	const reportRange = { startMonth: month, endMonth: month };
 	assert.deepEqual(
 		await owner(reportPaths.spending),
 		{
@@ -542,7 +546,7 @@ async function checkStandardBudget(
 				{ categoryId: null, categoryName: null, amount: 475 },
 			],
 		},
-		"Reflect spending counts the card purchase once, not its payment",
+		"Reports spending counts the card purchase once, not its payment",
 	);
 	assert.deepEqual(await owner(reportPaths.income), {
 		...reportRange,
@@ -677,7 +681,7 @@ async function checkStandardBudget(
 	await viewer(
 		dashboardPrefsPath,
 		"PUT",
-		{ defaultLandingTab: "reflect" },
+		{ defaultLandingTab: "overview" },
 		400,
 	);
 	await viewer(
@@ -1190,7 +1194,7 @@ try {
 	await checkStandardBudget(owner, outsider, outsiderEmail);
 	await checkPersonalAccessTokens(owner, email);
 	console.log(
-		"Production smoke passed: SSR, auth, budget CRUD, templates, categories, money movement, credit cards, planning, scheduled auto-posting, CSV imports, Reflect reports, exports, settings, Hide Amounts, Differentiate Without Color, Focused Views, Starred Accounts, sharing, access isolation, Fresh Start, and Personal Access Tokens.",
+		"Production smoke passed: SSR, auth, budget CRUD, templates, categories, money movement, credit cards, planning, scheduled auto-posting, CSV imports, Reports, exports, settings, Hide Amounts, Differentiate Without Color, Focused Views, Starred Accounts, sharing, access isolation, Fresh Start, and Personal Access Tokens.",
 	);
 } finally {
 	server.kill();
