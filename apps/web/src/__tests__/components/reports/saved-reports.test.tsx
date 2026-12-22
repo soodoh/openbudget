@@ -408,7 +408,13 @@ async function manage() {
 	await expect.element(dialog).toBeVisible();
 }
 
+/** Waits out a pending change, which disables every control and hides Close. */
+async function settled() {
+	await expect.element(button("Close")).toBeVisible();
+}
+
 async function closeDialog() {
+	await settled();
 	await userEvent.keyboard("{Escape}");
 	await expect.element(dialog).not.toBeInTheDocument();
 }
@@ -514,8 +520,10 @@ it("moves reports up and down the shared list", async () => {
 	await expect.element(button("Move Three down")).toBeDisabled();
 
 	await button("Move Three up").click();
+	await settled();
 	await expect.element(button("Move Two down")).toBeDisabled();
 	await button("Move One down").click();
+	await settled();
 	await expect.element(button("Move Three up")).toBeDisabled();
 	await closeDialog();
 
