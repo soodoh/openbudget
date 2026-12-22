@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import {
 	INCOME_EXPENSE_FIGURES,
 	IncomeExpenseMatrix,
@@ -16,7 +16,13 @@ import {
 	ReportStats,
 	useReportAmount,
 } from "@/components/reports/report-layout";
+import { Button } from "@/components/ui/button";
+import { averagedMonthCount } from "@/lib/contracts/report-average";
 import { reportSavingsRate } from "@/lib/contracts/report-comparison";
+import {
+	REPORT_GROUPING_LABELS,
+	REPORT_GROUPING_MODES,
+} from "@/lib/contracts/report-grouping";
 import { useIncomeExpense } from "@/lib/hooks/use-reports";
 
 export function IncomeExpense({
@@ -26,17 +32,23 @@ export function IncomeExpense({
 	filters,
 	filtered,
 	comparison,
+	mode,
+	grouping,
+	onGroupingChange,
 }: ReportProps) {
 	const { data, error } = useIncomeExpense(
 		budgetId,
 		period,
 		filters,
+		grouping,
 		comparison,
 	);
 	const money = useReportAmount(currency);
 	const [collapsedGroupIds, setCollapsedGroupIds] = useState<
 		ReadonlySet<string>
 	>(new Set());
+	const [includeCurrentMonth, setIncludeCurrentMonth] = useState(false);
+	const noEndedMonthId = useId();
 	if (error) return <ReportError error={error} />;
 	if (!data) return <ReportLoading />;
 
@@ -58,6 +70,7 @@ export function IncomeExpense({
 
 	const { total: totals } = data;
 	const savingsRate = reportSavingsRate(totals);
+	const noEndedMonth = data.completedMonths === 0;
 	const maxBar = Math.max(
 		0,
 		...data.rows.flatMap(({ income, expenses }) => [income, expenses]),
@@ -163,8 +176,53 @@ export function IncomeExpense({
 					</div>
 				</div>
 			</ReportChart>
+			<div className="flex flex-wrap items-center justify-between gap-3">
+				{mode === "forecast" && (
+					<fieldset
+						aria-label="Group income by"
+						className="flex min-w-0 items-center gap-1 border-0 p-0"
+					>
+						<span aria-hidden="true" className="mr-1 text-sm font-medium">
+							Group income by
+						</span>
+						{REPORT_GROUPING_MODES.map((option) => (
+							<Button
+								key={option}
+								type="button"
+								size="sm"
+								variant={grouping === option ? "default" : "outline"}
+								aria-pressed={grouping === option}
+								onClick={() => onGroupingChange(option)}
+							>
+								{REPORT_GROUPING_LABELS[option]}
+							</Button>
+						))}
+					</fieldset>
+				)}
+				<div className="ml-auto space-y-1 text-right text-sm">
+					<label className="inline-flex items-center gap-2">
+						<input
+							type="checkbox"
+							className="size-4 rounded border-input accent-primary"
+							// With no ended month, the averages already cover it.
+							checked={noEndedMonth || includeCurrentMonth}
+							disabled={noEndedMonth}
+							aria-describedby={noEndedMonth ? noEndedMonthId : undefined}
+							onChange={(event) => setIncludeCurrentMonth(event.target.checked)}
+						/>
+						Include current month
+					</label>
+					{noEndedMonth && (
+						<p id={noEndedMonthId} className="text-muted-foreground">
+							No month in this range has ended yet, so averages cover every
+							month in it.
+						</p>
+					)}
+				</div>
+			</div>
 			<IncomeExpenseMatrix
 				report={data}
+				averagedMonths={averagedMonthCount(data, includeCurrentMonth)}
 				money={money}
 				collapsedGroupIds={collapsedGroupIds}
 				onToggleGroup={toggleGroup}

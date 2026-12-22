@@ -143,6 +143,7 @@ describe("ReportService period comparison", () => {
 				"budget",
 				THIS_MONTH,
 				undefined,
+				undefined,
 				"prior_period",
 			).comparison,
 		).toMatchObject({

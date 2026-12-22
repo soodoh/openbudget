@@ -17,6 +17,10 @@ import {
 	setReportFiltersParam,
 } from "@/lib/contracts/report-filters";
 import {
+	type ReportGroupingMode,
+	setReportGroupingParam,
+} from "@/lib/contracts/report-grouping";
+import {
 	type ReportPeriod,
 	reportPeriodParams,
 } from "@/lib/contracts/report-period";
@@ -48,8 +52,9 @@ function reportParams(period: ReportPeriod, filters: ReportFilters) {
 }
 
 /**
- * A report with its headline comparison. It stays on screen while only the
- * comparison changes; `queryKey` ends with the comparison for that.
+ * A report with its headline comparison. It stays on screen while only its view
+ * options change, such as the comparison; `queryKey` ends with them for that.
+ * `setViewParams` adds any others to the request.
  */
 function useComparedReport<T>(
 	budgetId: string,
@@ -59,12 +64,14 @@ function useComparedReport<T>(
 	filters: ReportFilters,
 	comparison: ReportComparisonKind,
 	fallbackMessage: string,
+	setViewParams?: (params: URLSearchParams) => void,
 ) {
 	const reportKey = hashKey(queryKey.slice(0, -1));
 	return useQuery({
 		queryKey,
 		queryFn: () => {
 			const params = reportParams(period, filters);
+			setViewParams?.(params);
 			params.set("comparison", comparison);
 			return fetchReport<T>(
 				`/api/budgets/${budgetId}/reports/${report}?${params}`,
@@ -121,16 +128,18 @@ export function useIncomeExpense(
 	budgetId: string,
 	period: ReportPeriod,
 	filters: ReportFilters,
+	grouping: ReportGroupingMode,
 	comparison: ReportComparisonKind,
 ) {
 	return useComparedReport<IncomeExpenseReport>(
 		budgetId,
 		"income-expense",
-		queryKeys.incomeExpense(budgetId, period, filters, comparison),
+		queryKeys.incomeExpense(budgetId, period, filters, grouping, comparison),
 		period,
 		filters,
 		comparison,
 		"Failed to fetch income vs expense report",
+		(params) => setReportGroupingParam(params, grouping),
 	);
 }
 

@@ -92,6 +92,7 @@ export async function renderReports() {
 					budgetId="report-budget"
 					currency="USD"
 					timezone="America/Los_Angeles"
+					mode="zero_based"
 				/>
 			</AmountsWorkspace>
 		</QueryClientProvider>,
@@ -158,6 +159,7 @@ export async function renderReportsInShell(width: number) {
 									budgetId="report-budget"
 									currency="USD"
 									timezone="America/Los_Angeles"
+									mode="zero_based"
 								/>
 							</AppShell>
 						</TooltipProvider>

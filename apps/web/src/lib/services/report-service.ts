@@ -26,6 +26,10 @@ import {
 	type ReportFilters,
 } from "@/lib/contracts/report-filters";
 import {
+	DEFAULT_REPORT_GROUPING,
+	type ReportGroupingMode,
+} from "@/lib/contracts/report-grouping";
+import {
 	monthsReportPeriod,
 	type ReportDateRange,
 	type ReportPeriod,
@@ -125,12 +129,14 @@ export class ReportService {
 		budgetId: string,
 		period: ReportPeriod,
 		filters: ReportFilters = NO_REPORT_FILTERS,
+		grouping: ReportGroupingMode = DEFAULT_REPORT_GROUPING,
 		comparison?: ReportComparisonKind,
 	): IncomeExpenseReport {
 		const range = this.resolveRange(budgetId, period);
 		const filter = loadReportFilter(this.db, budgetId, filters);
+		const today = this.today(budgetId);
 		const compute = (over: ReportDateRange) =>
-			computeIncomeExpense(this.db, budgetId, over, filter);
+			computeIncomeExpense(this.db, budgetId, over, filter, grouping, today);
 		return {
 			...compute(range),
 			comparison: this.compare(

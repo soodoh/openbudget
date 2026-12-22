@@ -5,12 +5,13 @@ import {
 } from "@/components/reports/report-comparison";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
-import type { Day, Month } from "@/lib/contracts/common";
+import type { BudgetMode, Day, Month } from "@/lib/contracts/common";
 import type {
 	ReportComparison,
 	ReportComparisonKind,
 } from "@/lib/contracts/report-comparison";
 import type { ReportFilters } from "@/lib/contracts/report-filters";
+import type { ReportGroupingMode } from "@/lib/contracts/report-grouping";
 import type {
 	ReportDateRange,
 	ReportPeriod,
@@ -26,6 +27,10 @@ export type ReportProps = {
 	filtered: boolean;
 	/** What the headline figures are compared with. */
 	comparison: ReportComparisonKind;
+	mode: BudgetMode;
+	/** The chosen grouping, for the reports that offer one. */
+	grouping: ReportGroupingMode;
+	onGroupingChange: (grouping: ReportGroupingMode) => void;
 };
 
 const monthFormatter = new Intl.DateTimeFormat("en-US", {

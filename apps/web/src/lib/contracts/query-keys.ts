@@ -5,6 +5,7 @@ import type { TransactionListFilter } from "./ledger";
 import type { ReportComparisonKind } from "./report-comparison";
 import type { ReportDrillDownTargetInput } from "./report-drill-down";
 import type { ReportFilters } from "./report-filters";
+import type { ReportGroupingMode } from "./report-grouping";
 import type { ReportPeriod } from "./report-period";
 
 const budgetGrids = (budgetId: string) => ["budget-grid", budgetId] as const;
@@ -138,10 +139,12 @@ export const queryKeys = {
 			filters,
 			comparison,
 		] as const,
+	/** The view options come last, so the keys of one report differ only there. */
 	incomeExpense: (
 		budgetId: string,
 		period: ReportPeriod,
 		filters: ReportFilters,
+		grouping: ReportGroupingMode,
 		comparison?: ReportComparisonKind,
 	) =>
 		[
@@ -149,7 +152,7 @@ export const queryKeys = {
 			"income-expense",
 			period,
 			filters,
-			comparison,
+			{ grouping, comparison },
 		] as const,
 	netWorth: (
 		budgetId: string,

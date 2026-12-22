@@ -316,7 +316,7 @@ it("masks monthly report totals and details without hiding dates or savings rate
 	await renderReports();
 	await page.getByRole("tab", { name: "Income vs. Expense" }).click();
 	await expect
-		.element(page.getByRole("row", { name: "Acme $60.00 $60.00" }))
+		.element(page.getByRole("row", { name: "Acme $60.00 $60.00 $60.00" }))
 		.toBeVisible();
 	await page.getByRole("button", { name: "Hide Amounts" }).click();
 
@@ -339,12 +339,12 @@ it("masks monthly report totals and details without hiding dates or savings rate
 	await expectMaskedMonthlyDetails(
 		"Income and expenses by month",
 		[
-			"Acme •••••• ••••••",
-			"Total Income •••••• ••••••",
-			"Food •••••• ••••••",
-			"Dining Out •••••• ••••••",
-			"Total Expenses •••••• ••••••",
-			"Net •••••• ••••••",
+			"Acme •••••• •••••• ••••••",
+			"Total Income •••••• •••••• ••••••",
+			"Food •••••• •••••• ••••••",
+			"Dining Out •••••• •••••• ••••••",
+			"Total Expenses •••••• •••••• ••••••",
+			"Net •••••• •••••• ••••••",
 		],
 		["Total Income", "Total Expenses", "Net Savings"],
 	);
@@ -411,10 +411,10 @@ it("renders refund-only negative monthly expenses without triggering empty state
 		.element(page.getByText("No income or expenses in this date range."))
 		.not.toBeInTheDocument();
 	for (const name of [
-		"Total Income $0.00 $0.00",
-		"Food -$50.00 -$50.00",
-		"Total Expenses -$50.00 -$50.00",
-		"Net $50.00 $50.00",
+		"Total Income $0.00 $0.00 $0.00",
+		"Food -$50.00 -$50.00 -$50.00",
+		"Total Expenses -$50.00 -$50.00 -$50.00",
+		"Net $50.00 $50.00 $50.00",
 	]) {
 		await expect
 			.element(page.getByRole("row", { name, exact: true }))
