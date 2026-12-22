@@ -78,6 +78,14 @@ import { transitionRulesNamingDeletedRows } from "./transaction-rule-warnings";
 
 type GoalRow = typeof goal.$inferSelect;
 
+/** Which Goals a list returns; its totals and conflicts always cover all. */
+export interface GoalListOptions {
+	/** Defaults to true. */
+	includeArchived?: boolean;
+	/** Only Goals changed after this **Budget Revision** (Delta Sync). */
+	changedSince?: number;
+}
+
 interface GoalFunding {
 	accountAllocations: AccountAllocationSummary[];
 	allocationsByGoal: ReadonlyMap<string, GoalFundAllocationDto[]>;
@@ -326,7 +334,7 @@ export class GoalService {
 		db: DbExecutor,
 		budgetId: string,
 		currentMonth: Month,
-		includeArchived = true,
+		{ includeArchived = true, changedSince }: GoalListOptions = {},
 	): GoalListResponse {
 		const rows = db
 			.select()
@@ -345,7 +353,11 @@ export class GoalService {
 		);
 		const linkTotals = loadGoalLinkTotals(db, budgetId);
 		const goals = rows
-			.filter((row) => includeArchived || !row.isArchived)
+			.filter(
+				(row) =>
+					(includeArchived || !row.isArchived) &&
+					(changedSince === undefined || row.updatedRevision > changedSince),
+			)
 			.map((row) =>
 				toGoalDto(
 					row,
@@ -387,7 +399,7 @@ export class GoalService {
 	/** `list`, after caching today's FX rates for the budget. */
 	async loadAll(
 		budgetId: string,
-		options: { includeArchived?: boolean } = {},
+		options: GoalListOptions = {},
 	): Promise<GoalListResponse> {
 		requireForecastGoals(this.db, budgetId, { read: true });
 		await this.fxRates.refreshBudgetRates(budgetId);
@@ -403,18 +415,13 @@ export class GoalService {
 
 	list(
 		budgetId: string,
-		options: { includeArchived?: boolean; now?: Date } = {},
+		options: GoalListOptions & { now?: Date } = {},
 	): GoalListResponse {
 		const { timezone } = requireForecastGoals(this.db, budgetId, {
 			read: true,
 		});
 		const currentMonth = currentBudgetMonth(timezone, options.now);
-		return this.loadGoalList(
-			this.db,
-			budgetId,
-			currentMonth,
-			options.includeArchived ?? true,
-		);
+		return this.loadGoalList(this.db, budgetId, currentMonth, options);
 	}
 
 	get(budgetId: string, goalId: string, now = new Date()): GoalDto {
