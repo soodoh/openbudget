@@ -71,6 +71,7 @@ import {
 	insertAccount,
 	postSystemBalanceEntry,
 } from "@/lib/services/account-service";
+import { disableAutoInterest } from "@/lib/services/loan-account-profile";
 import {
 	type DbExecutor,
 	type LedgerDb,
@@ -298,6 +299,7 @@ export class BankAccountLinkService {
 										type: link.target.type,
 										onBudget: !isOffBudgetOnlyAccountType(link.target.type),
 										notes: null,
+										today,
 										// Without synced Holdings, a Holdings-mode account would show $0
 										// and hide the synced ledger, so value it from the ledger.
 										...(isInvestmentAccountType(link.target.type)
@@ -322,6 +324,7 @@ export class BankAccountLinkService {
 								syncStartDate: link.syncStartDate,
 							})
 							.run();
+						disableAutoInterest(tx, accountId);
 					}
 					// A new account's Starting Balance carries the bank's balance:
 					// before the sync for Balance Only (so no adjustment is needed),

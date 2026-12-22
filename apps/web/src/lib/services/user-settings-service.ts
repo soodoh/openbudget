@@ -1,8 +1,8 @@
 import { and, eq } from "drizzle-orm";
 import { financialAccount, user, userStarredAccount } from "@/db/schema";
 import type { SetStarredAccountInput } from "@/lib/contracts/starred-accounts";
-import { requireAccount } from "./account-service";
 import type { LedgerDb } from "./payee-service";
+import { requireAccount } from "./require-account";
 
 type Theme = "light" | "dark" | "system";
 

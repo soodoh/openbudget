@@ -5,10 +5,10 @@ import {
 	type PayoffStrategy,
 } from "@/lib/contracts/common";
 import type { LiabilityTerms } from "@/lib/contracts/goals";
+import { monthlyInterest } from "./loan-interest";
 
 /** Payoffs further out than this (50 years) have no projected date. */
 const MAX_PAYOFF_MONTHS = 600;
-const BASIS_POINT_MONTHS = 10_000 * 12;
 
 /** One debt (0 or more is owed) and the terms it is repaid on. */
 export interface PayoffDebt extends LiabilityTerms {
@@ -83,9 +83,7 @@ function simulatePayoff({
 		const month = addMonths(currentMonth, months.length + 1);
 		let available = monthlyPayment;
 		const due = open.map((debt) => {
-			const interest = Math.round(
-				(debt.debtBalance * debt.aprBasisPoints) / BASIS_POINT_MONTHS,
-			);
+			const interest = monthlyInterest(debt.debtBalance, debt.aprBasisPoints);
 			const escrow = Math.min(debt.monthlyEscrowFees, available);
 			available -= escrow;
 			totalInterest += interest;

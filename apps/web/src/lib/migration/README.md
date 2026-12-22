@@ -40,13 +40,16 @@ source.
 - The currency (`isSupportedCurrency`) and timezone are valid.
 - Refs are unique per entity kind and resolve. A `transferPairSnapshot`'s
   Category ref only has to resolve.
-- Account off-budget and investment settings invariants: Tracking Accounts and
-  Investment Accounts must have `onBudget = false` (`accountOnBudgetRefusal` in
+- Account off-budget and investment settings invariants: Tracking Accounts,
+  Investment Accounts and Loan Accounts must have `onBudget = false` (`accountOnBudgetRefusal` in
   `lib/contracts/common.ts`), and `cashSettlementBalance` must be a valid
   integer Minor amount with non-default `valuationMode` (`balance_only`) or
   non-zero `cashSettlementBalance` refused on non-investment accounts
   (`accountInvestmentSettingsRefusal` in `lib/contracts/common.ts`, also used
   by `AccountService.create`).
+- Loan terms: every Loan Account has them and no other account does
+  (`loanTermsRefusal`), within the limits `AccountService` applies
+  (`loanTermsSchema`), both in `lib/contracts/loans.ts`.
 - Category Group kinds are allowed by `budget.mode` (`categoryGroupKindRefusal`
   in `lib/contracts/common.ts`, the predicate the Category service also uses).
 - Mode-specific metadata the Budget Mode doesn't allow is refused: a linked
@@ -253,7 +256,7 @@ start mid-history:
 
 ## OpenBudget JSON backups
 
-`sources/openbudget-json.ts` reads `formatVersion` 2 to 11 files written by
+`sources/openbudget-json.ts` reads `formatVersion` 2 to 13 files written by
 `ExportService.exportBackup`, and older unversioned exports (see
 [Legacy unversioned exports](#legacy-unversioned-exports)). A `formatVersion` above `BACKUP_FORMAT_VERSION`, or a top-level section
 it doesn't know, blocks the import with the "newer version of OpenBudget"
@@ -303,6 +306,8 @@ new version and adds the next one.
 | 9               | The release that includes this change       | Member Attribution rule support: optional per-split `attributedUserId` on Auto-Split `transactionRules` (`lines[]`)              |
 | 10              | The release that includes this change       | How a rule's Link to Goal action links rows: optional `goalLinkKind` in `transactionRules` actions                               |
 | 11              | The release that includes this change       | Off-budget Investment Transactions: `investmentTransactions`                                                                     |
+| 12              | The release that includes this change       | The six Loan Account types and their terms: `loanAccountProfiles`                                                                |
+| 13              | The release that includes this change       | Loan Account auto-interest: `autoInterestEnabled`, `interestStartsAfter` and `lastInterestPostedMonth` in `loanAccountProfiles`  |
 
 Never name the release for a `formatVersion` that hasn't shipped yet. Write "the
 release that includes this change" in the table, and a docs follow-up fills in
@@ -359,6 +364,19 @@ section is reported as damaged. Holdings and cash settlement balances are
 backed up as they stand, so restore never replays Investment Transactions: they
 come back as records only, on the restored Holding they name, with their
 `createdAt`, which orders the entries of one day.
+
+`upgradeFromVersion11` then reads a version 11 file as version 12 with no loan
+terms, since version 11 had no Loan Accounts. A file older than version 12 that
+already has a `loanAccountProfiles` section is reported as damaged, as is a file
+with two profiles for one account or one for a missing account. A Loan Account
+without a profile is refused, not given zero terms.
+
+`upgradeFromVersion12` then reads a version 12 file as version 13. Its loans had
+no auto-interest, so each restores with the manual default (on) and no
+`interestStartsAfter` or `lastInterestPostedMonth`. The commit starts a loan with
+no start day from the first due date after the day of the restore. A version 13
+loan keeps its start day and month, so the next catch-up posts whatever came due
+since the backup, as it does for Scheduled Transactions.
 
 A backup never holds Market Data API keys, the Budget's Market Data settings, or
 the price and FX rate caches.

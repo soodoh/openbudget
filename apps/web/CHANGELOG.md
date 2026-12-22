@@ -1,5 +1,35 @@
 # web
 
+## 0.66.0
+
+### Minor Changes
+
+- 5185731: The new Loan Planner page, in both Budget Modes, shows when each open Loan Account is paid off at its minimum payment, with total interest, an Amortization Schedule, this month's estimated interest and escrow, and a switch for posting interest automatically.
+
+## 0.65.0
+
+### Minor Changes
+
+- a643bab: Loan Accounts can post their own interest. On each payment due date, a loan adds one editable transaction for that month's interest plus its escrow and fees, starting with the first due date after you add it, or after this upgrade for a loan you already have. It is on for manual loans and off for loans linked to a Bank Connection; change it in Edit Account.
+
+## 0.64.1
+
+### Patch Changes
+
+- c510c9d: Label Investment Accounts as "Investment" and Loan Accounts as "Loan" in the transfer suggestions and the transfer account list, instead of "Tracking".
+
+## 0.64.0
+
+### Minor Changes
+
+- 3b6c9ac: Add off-budget Loan Accounts for mortgages and auto, student, personal, medical and other debt. Each stores its APR, minimum monthly payment, escrow and fees, and payment due day. Pay Down Goals use those terms, and Fresh Start and Budget Backups carry them over.
+
+## 0.63.3
+
+### Patch Changes
+
+- a8be935: Undo of a retroactive Transaction Rule apply no longer fails when a Category, Payee or Tag the transaction had was deleted or merged away. The transaction is restored without it.
+
 ## 0.63.2
 
 ### Patch Changes

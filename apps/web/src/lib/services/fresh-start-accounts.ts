@@ -1,5 +1,11 @@
 import { and, asc, eq, sql } from "drizzle-orm";
-import { financialAccount, investmentHolding, transaction } from "@/db/schema";
+import {
+	bankAccountLink,
+	financialAccount,
+	investmentHolding,
+	loanAccountProfile,
+	transaction,
+} from "@/db/schema";
 import {
 	type BudgetRole,
 	isInvestmentAccountType,
@@ -9,7 +15,9 @@ import {
 	type FreshStartInvestmentAccount,
 	isHoldingsValuedAccount,
 } from "@/lib/contracts/investments";
+import type { LoanTerms } from "@/lib/contracts/loans";
 import { requireFreshStartOwner } from "./forecast-fresh-start";
+import { loanTermsColumns } from "./loan-account-profile";
 import type { DbExecutor } from "./payee-service";
 
 /** What a **Fresh Start** carries over of one open account's value. */
@@ -17,6 +25,13 @@ export interface AccountCarryOver {
 	account: typeof financialAccount.$inferSelect;
 	/** Current **Holdings** to copy: only for an account valued from them. */
 	holdings: (typeof investmentHolding.$inferSelect)[];
+	/** A **Loan Account**'s terms and auto-interest, or null for any other account. */
+	loan: {
+		terms: LoanTerms;
+		autoInterestEnabled: boolean;
+		/** A **Bank Connection** syncs the source account. */
+		linked: boolean;
+	} | null;
 	/** Posted as the copy's Opening Balance unless it is 0. */
 	openingBalance: Minor;
 }
@@ -26,8 +41,8 @@ export interface AccountCarryOver {
  * (ADR-0005). An **Investment Account** in `Holdings` mode keeps its Holdings
  * and cash settlement balance, and any leftover ledger balance stays behind.
  * Every other account, `Balance Only` ones included, keeps its ledger balance,
- * and inactive Holdings stay behind. The one rule behind both the review step
- * and the copy.
+ * and inactive Holdings stay behind. A **Loan Account** also keeps its terms.
+ * The one rule behind both the review step and the copy.
  */
 export function readAccountCarryOvers(
 	db: DbExecutor,
@@ -59,25 +74,46 @@ export function readAccountCarryOvers(
 		.select({
 			account: financialAccount,
 			ledgerBalance: sql<number>`coalesce(sum(${transaction.amount}), 0)`,
+			loanTerms: loanTermsColumns,
+			autoInterestEnabled: loanAccountProfile.autoInterestEnabled,
+			linkId: bankAccountLink.id,
 		})
 		.from(financialAccount)
 		.leftJoin(transaction, eq(transaction.accountId, financialAccount.id))
+		.leftJoin(
+			loanAccountProfile,
+			eq(loanAccountProfile.accountId, financialAccount.id),
+		)
+		.leftJoin(
+			bankAccountLink,
+			eq(bankAccountLink.accountId, financialAccount.id),
+		)
 		.where(openAccounts)
 		.groupBy(financialAccount.id)
 		.orderBy(asc(financialAccount.sortOrder), asc(financialAccount.id))
 		.all()
-		.map(({ account, ledgerBalance }) =>
-			isHoldingsValuedAccount(account)
-				? {
-						account,
-						holdings: holdingsByAccount.get(account.id) ?? [],
-						openingBalance: 0,
-					}
-				: {
-						account,
-						holdings: [],
-						openingBalance: ledgerBalance,
-					},
+		.map(
+			({ account, ledgerBalance, loanTerms, autoInterestEnabled, linkId }) =>
+				isHoldingsValuedAccount(account)
+					? {
+							account,
+							holdings: holdingsByAccount.get(account.id) ?? [],
+							loan: null,
+							openingBalance: 0,
+						}
+					: {
+							account,
+							holdings: [],
+							loan:
+								loanTerms && autoInterestEnabled !== null
+									? {
+											terms: loanTerms,
+											autoInterestEnabled,
+											linked: linkId !== null,
+										}
+									: null,
+							openingBalance: ledgerBalance,
+						},
 		);
 }
 

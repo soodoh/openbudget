@@ -85,6 +85,7 @@ function getConversionPreview(
 } {
 	const sharedCarryOver = [
 		"Currency, timezone, and open Budget Accounts & Tracking Accounts (non-zero net balances become opening balances on the start month).",
+		"Open Loan Accounts with what is still owed as the opening balance, and their APR, minimum payment, escrow and fees, and payment due day.",
 		"Open Investment Accounts in their current valuation mode: with their Holdings and cash settlement balance, or as Balance Only with an opening balance.",
 		"Expense Category Groups and Categories (including notes and hidden state), Tags, Payees, active Scheduled Transactions, and Import Mappings.",
 		"Saved Reports. Filters on anything that doesn't carry over, such as closed accounts, are removed.",

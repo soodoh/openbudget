@@ -5,7 +5,7 @@ import {
 } from "../contracts/common";
 import { type DbExecutor, requireBudget, ServiceError } from "./payee-service";
 
-const CROSS_BOUNDARY_CATEGORY_REQUIRED = `Cross-boundary transfers between Budget Accounts and Tracking Accounts require a category in ${BUDGET_MODE_LABELS.zero_based}`;
+const CROSS_BOUNDARY_CATEGORY_REQUIRED = `Cross-boundary transfers between Budget Accounts and Tracking, Investment or Loan Accounts require a category in ${BUDGET_MODE_LABELS.zero_based}`;
 
 export function requireCrossBoundaryCategory(
 	db: DbExecutor,

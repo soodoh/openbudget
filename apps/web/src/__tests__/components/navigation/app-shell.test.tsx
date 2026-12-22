@@ -148,6 +148,7 @@ async function renderShell(width = 1280, withRegister = false) {
 				createRoute({ getParentRoute: () => budget, path: "dashboard" }),
 				createRoute({ getParentRoute: () => budget, path: "budget" }),
 				createRoute({ getParentRoute: () => budget, path: "goals" }),
+				createRoute({ getParentRoute: () => budget, path: "loans" }),
 				createRoute({ getParentRoute: () => budget, path: "reports" }),
 				createRoute({
 					getParentRoute: () => budget,
@@ -1035,6 +1036,9 @@ it("shows the Goals navigation link only in Forecast Mode and hides it in Zero-B
 	await expect
 		.element(page.getByRole("link", { name: "Goals" }))
 		.not.toBeInTheDocument();
+	await expect
+		.element(page.getByRole("link", { name: "Loan Planner" }))
+		.toBeVisible();
 
 	await router.navigate({
 		to: "/budgets/$budgetId",
@@ -1049,6 +1053,11 @@ it("shows the Goals navigation link only in Forecast Mode and hides it in Zero-B
 	await expect
 		.element(page.getByRole("navigation", { name: "Breadcrumb" }))
 		.toMatchTextContent(/Forecast Budget\s*Goals/);
+
+	await page.getByRole("link", { name: "Loan Planner" }).click();
+	await expect
+		.element(page.getByRole("navigation", { name: "Breadcrumb" }))
+		.toMatchTextContent(/Forecast Budget\s*Loan Planner/);
 });
 
 it("groups open Investment Accounts with live totals and navigates to Investments summary and account detail", async () => {
@@ -1092,4 +1101,33 @@ it("groups open Investment Accounts with live totals and navigates to Investment
 
 	await page.getByRole("link", { name: "Investments", exact: true }).click();
 	expect(router.state.location.pathname).toBe("/budgets/a/investments");
+});
+
+it("groups open Loan Accounts apart from Tracking Accounts", async () => {
+	stubWorkspaceFetch((url) => {
+		if (url === "/api/budgets") return Response.json(budgets);
+		if (url === "/api/budgets/a/accounts")
+			return Response.json([
+				account("a", "House", 45_000_000, {
+					onBudget: false,
+					type: "real_estate",
+				}),
+				account("a", "Mortgage", -28_450_000, {
+					onBudget: false,
+					type: "loan_mortgage",
+				}),
+			]);
+		throw new Error(`Unexpected request ${url}`);
+	});
+	await renderShell(1280);
+	await expect
+		.element(
+			page
+				.getByRole("list", { name: "Loan Accounts" })
+				.getByRole("link", { name: "Mortgage -$284,500.00" }),
+		)
+		.toBeVisible();
+	const tracking = page.getByRole("list", { name: "Tracking Accounts" });
+	await expect.element(tracking.getByText("House")).toBeVisible();
+	await expect.element(tracking.getByText("Mortgage")).not.toBeInTheDocument();
 });

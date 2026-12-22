@@ -38,6 +38,7 @@ import {
 import type { RecurringOccurrenceDto } from "@/lib/contracts/recurring";
 import { AMOUNT_MASK, HideAmountsProvider } from "@/lib/hide-amounts";
 import { Route as AccountsRoute } from "@/routes/_authenticated/budgets/$budgetId/accounts/index";
+import { makeRecurringOccurrence } from "../../recurring-fixture";
 import { stubRegisterApi } from "../register/register-harness";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -191,21 +192,11 @@ function makeOccurrence(
 	overrides: Partial<RecurringOccurrenceDto> &
 		Pick<RecurringOccurrenceDto, "scheduleId" | "dueDate" | "payeeName">,
 ): RecurringOccurrenceDto {
-	return {
-		scheduleStatus: "active",
-		accountName: "Checking",
-		transferAccountName: null,
+	return makeRecurringOccurrence({
 		categoryName: null,
-		cannotPost: false,
-		needsCategory: false,
 		expectedAmount: -150_000,
-		status: "upcoming",
-		override: null,
-		awaitingConfirmation: false,
-		delta: null,
-		resolution: null,
 		...overrides,
-	};
+	});
 }
 
 /** The worked acceptance example's two Scheduled Transactions. */

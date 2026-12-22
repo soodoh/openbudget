@@ -15,6 +15,7 @@ import {
 	type GoalLiabilityDto,
 	type GoalListResponse,
 	isTrackedByGoal,
+	type LiabilityTerms,
 	type PayDownGoalDto,
 	type ResolveDoubleCountInput,
 	type SetLiabilityTrackingInput,
@@ -71,8 +72,11 @@ function stubPayDownApi({
 	goals: initial,
 	categoryPlanned = 218_000,
 	resolveError,
+	loanTerms = null,
 }: {
 	goals: GoalState[];
+	/** The mortgage's Loan Account terms, once it is one. */
+	loanTerms?: LiabilityTerms | null;
 	categoryPlanned?: number;
 	resolveError?: string;
 }) {
@@ -164,7 +168,7 @@ function stubPayDownApi({
 						accountName: row.accountName,
 						accountType: row.accountType,
 						debtBalance: row.debtBalance,
-						loanTerms: null,
+						loanTerms: row === MORTGAGE ? loanTerms : null,
 					})),
 					doubleCountConflicts: conflicts(),
 				} satisfies GoalListResponse);
@@ -464,6 +468,36 @@ describe("Pay Down Goals in the Planner Rail and canvas", () => {
 		await expect
 			.element(canvas().getByText("Card Freedom", { exact: true }))
 			.toBeVisible();
+	});
+
+	it("shows a Loan Account's own terms read-only, and leaves them out of the link", async () => {
+		const { writes } = await renderPayDown({
+			goals: [],
+			loanTerms: {
+				aprBasisPoints: 600,
+				minimumPayment: 40_000,
+				monthlyEscrowFees: 5_000,
+			},
+		});
+		await rail().getByRole("button", { name: "New Pay Down Goal" }).click();
+		const dialog = page.getByRole("dialog", { name: "New Pay Down Goal" });
+		await dialog.getByLabelText("Goal name").fill("House");
+		await dialog.getByRole("checkbox", { name: "Home Mortgage" }).click();
+
+		await expect
+			.element(dialog.getByText(/From its Loan Account/))
+			.toMatchTextContent(
+				/6\.00% APR, \$400\.00\/mo minimum, including \$50\.00 escrow and fees/,
+			);
+		await expect
+			.element(dialog.getByLabelText("APR % for Home Mortgage"))
+			.not.toBeInTheDocument();
+		await dialog.getByRole("button", { name: "Create Pay Down Goal" }).click();
+		await expect.element(dialog).not.toBeInTheDocument();
+		expect(writes[0].body).toMatchObject({
+			monthlyPlanned: 40_000,
+			liabilities: [{ accountId: "a-mortgage", expenseCategoryId: null }],
+		});
 	});
 
 	it("drills from the list into the canvas and back on a phone", async () => {

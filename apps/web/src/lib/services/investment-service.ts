@@ -40,7 +40,6 @@ import {
 import { createInvestmentValuationResolvers } from "@/lib/market-data/fx-cache";
 import type { FxRateRefresher } from "@/lib/market-data/fx-rate-service";
 import { createFxRateService } from "@/lib/market-data/fx-runtime";
-import { requireAccount } from "./account-service";
 import {
 	type DbExecutor,
 	type LedgerDb,
@@ -49,6 +48,7 @@ import {
 	requireWriteRole,
 	ServiceError,
 } from "./payee-service";
+import { requireAccount } from "./require-account";
 import { recordClosedAccountValuation } from "./write-account-balance-snapshot";
 
 export class InvestmentServiceError extends ServiceError {
@@ -579,6 +579,8 @@ export function buildInvestmentAccountDetail(
 			clearedBalance: balances.cleared,
 			unclearedBalance: balances.uncleared,
 			linkedCategoryId: null,
+			loanTerms: null,
+			autoInterestEnabled: null,
 		},
 		budgetCurrency: budgetRow.currency,
 		valuationMode: account.valuationMode,

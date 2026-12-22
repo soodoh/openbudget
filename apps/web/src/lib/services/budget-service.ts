@@ -47,14 +47,17 @@ import {
 	type Month,
 	REFERENCE_MONTHLY_INCOME_INVALID_MESSAGE,
 } from "../contracts/common";
+import { DEFAULT_AUTO_INTEREST_ENABLED } from "../contracts/loans";
 import { isSupportedCurrency } from "../currency";
 import { generateId } from "../id";
+import { budgetValuationDate } from "../market-data/budget-valuation-date";
 import { requireModeAllows } from "./budget-mode-guard";
 import { cloneDashboardPreference } from "./dashboard-preferences-service";
 import { cloneFocusedViews } from "./focused-view-service";
 import { forecastFreshStartHooks } from "./forecast-fresh-start";
 import { readAccountCarryOvers } from "./fresh-start-accounts";
 import { cloneGoals } from "./goal-fresh-start";
+import { saveLoanProfile } from "./loan-account-profile";
 import { requireWriteRole, ServiceError } from "./payee-service";
 import { cloneSavedReports } from "./saved-report-service";
 import { cloneTransactionRules } from "./transaction-rule-fresh-start";
@@ -468,7 +471,8 @@ export class BudgetService {
 				name: string;
 			}> = [];
 			const accounts = readAccountCarryOvers(tx, sourceBudgetId);
-			for (const { account, holdings, openingBalance } of accounts) {
+			const today = budgetValuationDate(tx, created.id, this.now());
+			for (const { account, holdings, loan, openingBalance } of accounts) {
 				const id = generateId();
 				accountIds.set(account.id, id);
 				if (account.type === "credit_card" && account.onBudget) {
@@ -494,6 +498,17 @@ export class BudgetService {
 						attributedUserId,
 					})
 					.run();
+				if (loan) {
+					saveLoanProfile(tx, id, {
+						terms: loan.terms,
+						// A copy that leaves its Bank Connection behind is a manual loan.
+						autoInterestEnabled:
+							loan.linked && !moveConnections
+								? DEFAULT_AUTO_INTEREST_ENABLED
+								: loan.autoInterestEnabled,
+						today,
+					});
+				}
 				if (holdings.length > 0) {
 					tx.insert(investmentHolding)
 						.values(

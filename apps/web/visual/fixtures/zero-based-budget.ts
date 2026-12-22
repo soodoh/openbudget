@@ -3,7 +3,6 @@
  * **Available** status. Statuses come from `computeCategoryPlan`, so the
  * captures show what the server would report for these balances.
  */
-import { vi } from "vitest";
 import type { GridCategory, GridData, GridGroup } from "@/lib/contracts/budget";
 import { upsertTargetInput } from "@/lib/contracts/planning";
 import {
@@ -11,6 +10,7 @@ import {
 	toTargetSpec,
 } from "@/lib/planning/target-definition";
 import { computeCategoryPlan } from "@/lib/planning/target-progress";
+import { stubVisualApi } from "../fixtures";
 
 export const VISUAL_MONTH = "2026-06";
 export const VISUAL_DAY = "2026-06-15";
@@ -188,14 +188,14 @@ export function zeroBasedGrid({
 	};
 }
 
-/** Answers the reads the Budget workspace makes; any other request throws. */
+/** Answers the reads the Budget workspace makes. */
 export function stubZeroBasedBudgetApi(grid: GridData): void {
-	vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
-		const url = new URL(String(input), location.origin);
-		const path = url.pathname.replace(`/api/budgets/${VISUAL_BUDGET_ID}/`, "");
-		if (path === "grid") return Response.json(grid);
-		if (path === "focused-views" || path === "recent-moves")
-			return Response.json([]);
-		throw new Error(`Unexpected visual request: ${url.pathname}`);
+	stubVisualApi((url) => {
+		const path = new URL(url, location.origin).pathname.replace(
+			`/api/budgets/${VISUAL_BUDGET_ID}/`,
+			"",
+		);
+		if (path === "grid") return grid;
+		if (path === "focused-views" || path === "recent-moves") return [];
 	});
 }

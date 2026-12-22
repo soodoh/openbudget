@@ -10,6 +10,7 @@ import {
 	type GoalLinkKind,
 	type GoalStatus,
 	isInvestmentAccountType,
+	isLoanAccountType,
 	isValidDay,
 	type Minor,
 	type Month,
@@ -85,9 +86,16 @@ function hasAnyField(data: object): boolean {
 	return Object.values(data).some((value) => value !== undefined);
 }
 
-const paymentAmount = z
+/** A liability's payment, or the escrow and fees in it. */
+export const paymentAmount = z
 	.int("Payments must be integer minor units")
 	.nonnegative("Payments must be nonnegative");
+
+/** A liability's APR in basis points. */
+export const liabilityApr = z
+	.int("APR must be an integer in basis points")
+	.min(0, "APR must be nonnegative")
+	.max(MAX_LIABILITY_APR_BPS, "APR cannot exceed 100%");
 
 /**
  * One liability a **Pay Down** **Goal** links to. The terms are used only while
@@ -98,12 +106,7 @@ const liabilityLinkInput = z.object({
 	accountId: z.string().min(1),
 	/** The expense **Category** that also pays this liability, if any. */
 	expenseCategoryId: z.string().min(1).nullable().optional(),
-	aprBasisPoints: z
-		.int("APR must be an integer in basis points")
-		.min(0, "APR must be nonnegative")
-		.max(MAX_LIABILITY_APR_BPS, "APR cannot exceed 100%")
-		.nullable()
-		.optional(),
+	aprBasisPoints: liabilityApr.nullable().optional(),
 	minimumPayment: paymentAmount.nullable().optional(),
 	/** Escrow and fees included in `minimumPayment`. */
 	monthlyEscrowFees: paymentAmount.nullable().optional(),
@@ -199,14 +202,6 @@ export function fundedGoalRefusal(kind: GoalKind): string | null {
 	return kind === "save_up"
 		? null
 		: "Only Save Up Goals can have Fund Allocations";
-}
-
-/**
- * Whether `type` is a **Loan Account** subtype. Takes any string, because the
- * `loan_*` types only join `ACCOUNT_TYPES` with Loan Accounts (#51).
- */
-function isLoanAccountType(type: string): boolean {
-	return type.startsWith("loan_");
 }
 
 /**

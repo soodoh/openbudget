@@ -51,12 +51,12 @@ import {
 	createDashboardProviders,
 	type DashboardProviders,
 } from "./dashboard-providers";
+import { catchUpDuePostings } from "./due-postings";
 import { ForecastPlanningService } from "./forecast-planning-service";
 import type { LedgerDb } from "./payee-service";
 import { RecurringService } from "./recurring-service";
 import { ReportService } from "./report-service";
 import { ReviewQueueService } from "./review-queue-service";
-import { ScheduledTransactionService } from "./scheduled-transaction-service";
 import { TransactionService } from "./transaction-service";
 
 interface DashboardWidgetContext {
@@ -592,7 +592,7 @@ export class DashboardService {
 			ensureScheduledCatchUp: () => {
 				if (caughtUp) return;
 				caughtUp = true;
-				new ScheduledTransactionService(this.db).catchUp(budgetRow.id, now);
+				catchUpDuePostings(this.db, budgetRow.id, now);
 			},
 		};
 

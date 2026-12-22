@@ -22,22 +22,50 @@ import {
 import type { MemberAvatarDto } from "@/lib/contracts/budget";
 import {
 	ACCOUNT_TYPE_LABELS,
+	type AccountType,
 	INVESTMENT_ACCOUNT_TYPES,
-	type InvestmentAccountType,
 	isInvestmentAccountType,
-	isOffBudgetOnlyAccountType,
+	isLoanAccountType,
 	isTrackingAccountType,
+	LOAN_ACCOUNT_TYPES,
 	offBudgetSubtypeFieldLabel,
 	TRACKING_ACCOUNT_TYPES,
-	type TrackingAccountType,
 } from "@/lib/contracts/common";
 import type { AccountSummary } from "@/lib/contracts/ledger";
+import type { LoanTerms, LoanTermsPatch } from "@/lib/contracts/loans";
 import { useUpdateAccount } from "@/lib/hooks/use-accounts";
 import { AccountNotesField } from "./account-notes-field";
+import {
+	LoanTermsFields,
+	parseLoanTermsDraft,
+	toLoanTermsDraft,
+} from "./loan-terms-fields";
+
+/** The types an account can switch to here, or null when its type is fixed. */
+function subtypesOf(type: AccountType): readonly AccountType[] | null {
+	if (isInvestmentAccountType(type)) return INVESTMENT_ACCOUNT_TYPES;
+	if (isTrackingAccountType(type)) return TRACKING_ACCOUNT_TYPES;
+	if (isLoanAccountType(type)) return LOAN_ACCOUNT_TYPES;
+	return null;
+}
+
+/** The terms in `next` that differ from `saved`, or null when none do. */
+function changedLoanTerms(
+	saved: LoanTerms,
+	next: LoanTerms,
+): LoanTermsPatch | null {
+	const changed = (Object.keys(next) as (keyof LoanTerms)[]).filter(
+		(term) => next[term] !== saved[term],
+	);
+	return changed.length > 0
+		? Object.fromEntries(changed.map((term) => [term, next[term]]))
+		: null;
+}
 
 interface EditAccountDialogProps {
 	budgetId: string;
 	account: AccountSummary;
+	currency: string;
 	/** The Budget's members, when Member Attribution chrome is on. */
 	attributionMembers?: readonly MemberAvatarDto[];
 	open: boolean;
@@ -47,16 +75,19 @@ interface EditAccountDialogProps {
 export function EditAccountDialog({
 	budgetId,
 	account,
+	currency,
 	attributionMembers,
 	open,
 	onOpenChange,
 }: EditAccountDialogProps) {
-	const isTracking = isTrackingAccountType(account.type);
-	const isInvestment = isInvestmentAccountType(account.type);
+	const subtypeOptions = subtypesOf(account.type);
+	const { loanTerms } = account;
 	const [name, setName] = useState(account.name);
-	const [subtype, setSubtype] = useState<
-		TrackingAccountType | InvestmentAccountType
-	>(isOffBudgetOnlyAccountType(account.type) ? account.type : "other_asset");
+	const [subtype, setSubtype] = useState<AccountType>(account.type);
+	const [termsDraft, setTermsDraft] = useState(
+		() => loanTerms && toLoanTermsDraft(loanTerms, currency),
+	);
+	const [autoInterest, setAutoInterest] = useState(account.autoInterestEnabled);
 	const [notes, setNotes] = useState(account.notes ?? "");
 	const [attributedUserId, setAttributedUserId] = useState<string | null>(
 		account.attributedUserId ?? null,
@@ -72,9 +103,9 @@ export function EditAccountDialog({
 	useEffect(() => {
 		if (open) {
 			setName(account.name);
-			if (isOffBudgetOnlyAccountType(account.type)) {
-				setSubtype(account.type);
-			}
+			setSubtype(account.type);
+			setTermsDraft(loanTerms && toLoanTermsDraft(loanTerms, currency));
+			setAutoInterest(account.autoInterestEnabled);
 			setNotes(account.notes ?? "");
 			setAttributedUserId(account.attributedUserId ?? null);
 			setApplyToExisting(false);
@@ -86,6 +117,9 @@ export function EditAccountDialog({
 		account.type,
 		account.notes,
 		account.attributedUserId,
+		loanTerms,
+		account.autoInterestEnabled,
+		currency,
 	]);
 
 	function handleSave(e: React.FormEvent) {
@@ -95,7 +129,14 @@ export function EditAccountDialog({
 			setError("Account name cannot be empty.");
 			return;
 		}
+		const terms = termsDraft && parseLoanTermsDraft(termsDraft, currency);
+		if (typeof terms === "string") {
+			setError(terms);
+			return;
+		}
 		setError(null);
+		const changedTerms =
+			terms && loanTerms && changedLoanTerms(loanTerms, terms);
 		const normalizedNotes = notes.trim() || null;
 		updateAccount.mutate(
 			{
@@ -107,8 +148,11 @@ export function EditAccountDialog({
 							...(applyToExisting ? { applyAttributionToExisting: true } : {}),
 						}
 					: {}),
-				...((isTracking || isInvestment) && subtype !== account.type
-					? { type: subtype }
+				...(subtype !== account.type ? { type: subtype } : {}),
+				...(changedTerms ? { loanTerms: changedTerms } : {}),
+				...(autoInterest !== null &&
+				autoInterest !== account.autoInterestEnabled
+					? { autoInterestEnabled: autoInterest }
 					: {}),
 				notes: normalizedNotes,
 			},
@@ -137,10 +181,6 @@ export function EditAccountDialog({
 			},
 		);
 	}
-
-	const subtypeOptions = isInvestment
-		? INVESTMENT_ACCOUNT_TYPES
-		: TRACKING_ACCOUNT_TYPES;
 
 	return (
 		<Dialog open={open} onOpenChange={onOpenChange}>
@@ -205,7 +245,7 @@ export function EditAccountDialog({
 						</div>
 					)}
 
-					{(isTracking || isInvestment) && (
+					{subtypeOptions && (
 						<div className="space-y-1.5">
 							<Label htmlFor="edit-account-subtype">
 								{offBudgetSubtypeFieldLabel(account.type)}
@@ -226,6 +266,38 @@ export function EditAccountDialog({
 									))}
 								</SelectContent>
 							</Select>
+						</div>
+					)}
+
+					{termsDraft && (
+						<LoanTermsFields
+							idPrefix="edit-account"
+							draft={termsDraft}
+							currency={currency}
+							onChange={(patch) => setTermsDraft({ ...termsDraft, ...patch })}
+						/>
+					)}
+
+					{autoInterest !== null && (
+						<div className="space-y-1.5 rounded-lg border p-3">
+							<Label className="flex items-center gap-2">
+								<input
+									type="checkbox"
+									className="size-4 accent-primary"
+									checked={autoInterest}
+									aria-describedby="edit-account-auto-interest-hint"
+									onChange={(e) => setAutoInterest(e.target.checked)}
+								/>
+								Post interest automatically
+							</Label>
+							<p
+								id="edit-account-auto-interest-hint"
+								className="text-xs text-muted-foreground"
+							>
+								Adds interest, escrow and fees on each payment due day, starting
+								with the next one. Leave it off if your lender already reports
+								interest through a Bank Connection.
+							</p>
 						</div>
 					)}
 

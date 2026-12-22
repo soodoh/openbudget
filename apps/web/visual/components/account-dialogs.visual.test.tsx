@@ -31,6 +31,12 @@ const SHORT_VIEWPORTS = {
 	phone: { width: 390, height: 640 },
 } as const;
 
+/** Tall enough for a Loan Account's terms without scrolling. */
+const TALL_VIEWPORTS = {
+	desktop: { width: 1280, height: 1100 },
+	phone: { width: 390, height: 1400 },
+} as const;
+
 /** Scrolls a capped-height dialog to its footer. */
 async function scrollToEnd(dialog: Element) {
 	expect(dialog.scrollHeight).toBeGreaterThan(dialog.clientHeight);
@@ -65,6 +71,15 @@ describe.each(VIEWPORTS)("account dialogs on %s", (viewport) => {
 		await captureVisual(dialog, `add-account-investment-${viewport}`);
 	});
 
+	it("renders Add Account for a loan", async () => {
+		const dialog = await openAddAccount(
+			{ defaultType: "loan_mortgage" },
+			TALL_VIEWPORTS[viewport],
+		);
+
+		await captureVisual(dialog, `add-account-loan-${viewport}`);
+	});
+
 	it("scrolls Add Account in a short viewport", async () => {
 		const dialog = await openAddAccount(
 			{ defaultType: "inv_brokerage" },
@@ -88,6 +103,7 @@ describe.each(VIEWPORTS)("account dialogs on %s", (viewport) => {
 			<EditAccountDialog
 				budgetId="budget-1"
 				account={account}
+				currency="USD"
 				attributionMembers={[
 					{
 						userId: "u-1",
@@ -113,6 +129,26 @@ describe.each(VIEWPORTS)("account dialogs on %s", (viewport) => {
 		);
 
 		await captureVisual(dialog, `edit-account-${viewport}`);
+	});
+
+	it("renders Edit Account for a loan", async () => {
+		const dialog = await openEditAccount(
+			makeAccount({
+				name: "Home Mortgage",
+				type: "loan_mortgage",
+				onBudget: false,
+				loanTerms: {
+					aprBasisPoints: 625,
+					minimumPayment: 218_000,
+					monthlyEscrowFees: 42_000,
+					paymentDueDay: 17,
+				},
+				autoInterestEnabled: true,
+			}),
+			TALL_VIEWPORTS[viewport],
+		);
+
+		await captureVisual(dialog, `edit-account-loan-${viewport}`);
 	});
 
 	const closedHome = makeAccount({
