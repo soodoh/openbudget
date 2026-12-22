@@ -268,7 +268,9 @@ if [[ -n "${STUB_PNG:-}" && "$*" == *vitest* ]]; then
 	mkdir -p "$(dirname "${STUB_WORK:?}/$STUB_PNG")"
 	printf 'regenerated-png' > "$STUB_WORK/$STUB_PNG"
 fi
-exit "${STUB_BUN_EXIT:-0}"
+if [[ "$*" == *vitest* ]]; then
+	exit "${STUB_RUNNER_EXIT:-0}"
+fi
 EOF
 chmod +x "$bin_dir/bun"
 bun_log="$tmp/bun.log"
@@ -281,7 +283,7 @@ if [[ -n "${STUB_PNG:-}" ]]; then
 	mkdir -p "$(dirname "${STUB_WORK:?}/$STUB_PNG")"
 	printf 'regenerated-png' > "$STUB_WORK/$STUB_PNG"
 fi
-exit "${STUB_PLAYWRIGHT_EXIT:-0}"
+exit "${STUB_RUNNER_EXIT:-0}"
 EOF
 chmod +x "$fake_work/apps/web/node_modules/.bin/playwright"
 
@@ -303,7 +305,7 @@ references="$fake_work/apps/web/visual/components/__screenshots__/sample.visual.
 mkdir -p "$references"
 printf 'reference-png' > "$references/card-chromium-linux.png"
 status=0
-STUB_MISMATCH=1 STUB_BUN_EXIT=3 run_container components 0 || status=$?
+STUB_MISMATCH=1 STUB_RUNNER_EXIT=3 run_container components 0 || status=$?
 [[ "$status" -eq 3 ]]
 [[ "$(cat "$fake_work/apps/web/visual-results/components/visual/components/sample.visual.test.tsx/card-expected-chromium-linux.png")" == "reference-png" ]]
 
@@ -339,17 +341,13 @@ for suite in components app; do
 	fi
 	rm -f "$fake_tmp/visual-updates.tar"
 	status=0
-	STUB_PNG="$png" STUB_BUN_EXIT=0 STUB_PLAYWRIGHT_EXIT=0 \
+	STUB_PNG="$png" \
 		run_container "$suite" 0 >/dev/null || status=$?
 	[[ "$status" -eq 0 && ! -e "$fake_tmp/visual-updates.tar" ]]
 	rm -f "$fake_work/$png"
 
 	status=0
-	if [[ "$suite" == components ]]; then
-		STUB_PNG="$png" STUB_BUN_EXIT=3 run_container "$suite" 1 passing failing >/dev/null || status=$?
-	else
-		STUB_PNG="$png" STUB_PLAYWRIGHT_EXIT=3 run_container "$suite" 1 passing failing >/dev/null || status=$?
-	fi
+	STUB_PNG="$png" STUB_RUNNER_EXIT=3 run_container "$suite" 1 passing failing >/dev/null || status=$?
 	[[ "$status" -eq 3 ]]
 	[[ "$(tar -tf "$fake_tmp/visual-updates.tar")" == "$png" ]]
 done
@@ -372,6 +370,31 @@ for suite in components app; do
 	[[ -s "$work/$png" ]]
 	grep -Fq 'WARNING: the run failed' "$tmp/stderr"
 	grep -Fxq "  $png" "$tmp/stderr"
+done
+
+# 10. An archive that cannot be extracted is never reported as "nothing changed".
+# A directory in the PNG's place makes `tar -x` fail, even as root.
+png=apps/web/visual/components/__screenshots__/sample.visual.test.tsx/card-chromium-linux.png
+rm "$work/$png"
+mkdir "$work/$png"
+touch "$work/$png/blocker"
+for start_exit in 0 3; do
+	status=0
+	OPENBUDGET_VISUAL_IMAGE=prebuilt-visual:test STUB_START_EXIT="$start_exit" \
+		STUB_UPDATE_TAR="$tmp/updates.tar" GITHUB_ACTIONS='' \
+		run_runner components --update sample >"$tmp/stdout" 2>"$tmp/stderr" || status=$?
+	if grep -Eq 'no reference PNGs changed|PNGs copied' "$tmp/stdout"; then
+		printf 'expected no success message when extraction fails\n' >&2
+		exit 1
+	fi
+	if [[ "$start_exit" -eq 0 ]]; then
+		[[ "$status" -ne 0 ]]
+	else
+		# A failed run keeps its own status and still lists the archived PNGs.
+		[[ "$status" -eq "$start_exit" ]]
+		grep -Fq 'WARNING: the run failed and extracting' "$tmp/stderr"
+		grep -Fxq "  $png" "$tmp/stderr"
+	fi
 done
 
 printf 'Visual test runner tests passed.\n'

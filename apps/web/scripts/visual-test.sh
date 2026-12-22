@@ -297,10 +297,10 @@ docker start -a "$container_id"
 status=$?
 set -e
 
-# Fails when the container archived no changed PNGs.
-copy_updates() {
-	docker cp "$container_id:/tmp/visual-updates.tar" "$tmp/visual-updates.tar" 2>/dev/null || return 1
-	tar -C "$repo_root" -xf "$tmp/visual-updates.tar"
+# Fails when the container archived no changed PNGs. Extraction stays with the
+# callers: inside an 'if' condition, a tar failure would look like "no changes".
+fetch_updates() {
+	docker cp "$container_id:/tmp/visual-updates.tar" "$tmp/visual-updates.tar" 2>/dev/null
 }
 
 results_dir="$repo_root/apps/web/visual-results/$suite"
@@ -311,17 +311,24 @@ if [[ "$status" -ne 0 ]]; then
 	if docker cp "$container_id:/work/apps/web/visual-results/$suite" "$results_dir" 2>/dev/null; then
 		printf 'visual-test: diff artifacts saved to apps/web/visual-results/%s/\n' "$suite" >&2
 	fi
-	if [[ "$update" -eq 1 ]] && copy_updates; then
+	if [[ "$update" -eq 1 ]] && fetch_updates; then
+		if tar -C "$repo_root" -xf "$tmp/visual-updates.tar"; then
+			warning='the run failed, but these regenerated reference PNGs were copied into the workspace'
+		else
+			warning='the run failed and extracting the regenerated reference PNGs failed too, so some of these may be in the workspace'
+		fi
 		{
-			printf 'visual-test: WARNING: the run failed, but these regenerated reference PNGs were copied into the workspace. Check each one before committing it:\n'
-			tar -tf "$tmp/visual-updates.tar" | sed 's/^/  /'
+			printf 'visual-test: WARNING: %s. Check each one before committing it:\n' "$warning"
+			# Listing must not replace the run's exit status.
+			tar -tf "$tmp/visual-updates.tar" | sed 's/^/  /' || true
 		} >&2
 	fi
 	exit "$status"
 fi
 
 if [[ "$update" -eq 1 ]]; then
-	if copy_updates; then
+	if fetch_updates; then
+		tar -C "$repo_root" -xf "$tmp/visual-updates.tar"
 		printf 'visual-test: updated reference PNGs copied into workspace.\n'
 	else
 		printf 'visual-test: no reference PNGs changed.\n'
