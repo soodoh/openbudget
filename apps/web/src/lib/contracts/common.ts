@@ -770,6 +770,17 @@ export function isMoveDestination(
 	return !account.closed && !sourceAccountIds.has(account.id);
 }
 
+/**
+ * Whether Net Worth counts an account on `day`: a closed one counts on the days
+ * before it closed, and not on or after that date.
+ */
+export function countsInNetWorth(
+	{ closedDate }: { closedDate: string | null },
+	day: string,
+): boolean {
+	return closedDate === null || day < closedDate;
+}
+
 export function canDuplicateEntryKind(entryKind: EntryKind): boolean {
 	return entryKind === "normal";
 }
@@ -1595,6 +1606,7 @@ export const RULE_TRACE_STATUSES = [
 	"stopped_chain",
 	"already_split_guarded",
 	"transfer_category_skipped",
+	"goal_link_skipped",
 	"halted",
 	"condition_not_met",
 	"disabled",
@@ -1606,12 +1618,36 @@ export const RULE_TRACE_STATUS_LABELS: Record<RuleTraceStatus, string> = {
 	stopped_chain: "STOPPED CHAIN",
 	already_split_guarded: "Already-split guarded",
 	transfer_category_skipped: "Transfer has no Category",
+	goal_link_skipped: "Goal link skipped",
 	/** Transaction X-Ray appends the halting rule, e.g. `Halted by #2 Amazon`. */
 	halted: "Halted by",
 	condition_not_met: "Condition not met",
 	disabled: "Disabled",
 	protected_system: "Protected system entry",
 };
+
+/**
+ * Why a matched rule left part of the row alone, most prominent first:
+ * - `already_split`: the row was split before the cascade, so it holds its
+ *   Category and Goal links on its lines;
+ * - `transfer_category`: it is a transfer leg that carries no Category
+ *   (Budget↔Budget, Tracking↔Tracking, or the Tracking side of a
+ *   cross-boundary transfer);
+ * - `goal_link`: the rule's Goal is archived or deleted, or can't take a link
+ *   of this kind from this row (**Spend from Goal** on an inflow).
+ */
+export const RULE_GUARDS = [
+	"already_split",
+	"transfer_category",
+	"goal_link",
+] as const;
+export type RuleGuard = (typeof RULE_GUARDS)[number];
+/** The trace status a guard gives a matched step that has no stop gate. */
+export const RULE_GUARD_STATUSES = {
+	already_split: "already_split_guarded",
+	transfer_category: "transfer_category_skipped",
+	goal_link: "goal_link_skipped",
+} as const satisfies Record<RuleGuard, RuleTraceStatus>;
 
 /** Why the terminal Payee Auto-Category fallback left a row alone. */
 export const RULE_FALLBACK_SKIP_REASONS = [
@@ -1688,11 +1724,13 @@ export const RULE_ROW_REFERENCE_KINDS = [
 	"category",
 	"account",
 	"tag",
+	"goal",
 ] as const;
 export type RuleRowReferenceKind = (typeof RULE_ROW_REFERENCE_KINDS)[number];
 export const RULE_ROW_REFERENCE_LABELS: Record<RuleRowReferenceKind, string> = {
 	account: "Account",
 	category: "Category",
+	goal: "Goal",
 	payee: "Payee",
 	tag: "Tag",
 };
@@ -1891,6 +1929,8 @@ export const GOAL_LINK_KIND_LABELS: Record<GoalLinkKind, string> = {
 	contribution: "Contribution",
 	spend_from_goal: "Spend from Goal",
 };
+/** Shown for a transaction or split line that isn't linked to a **Goal**. */
+export const NO_GOAL_LABEL = "No Goal";
 
 /** How a liability payment is tracked in **Forecast Mode** (Double-Count Guard). */
 export const GOAL_LIABILITY_TRACKING_PATHS = [

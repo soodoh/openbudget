@@ -1,5 +1,25 @@
 # web
 
+## 0.46.1
+
+### Patch Changes
+
+- 9df1f41: Split lines keep the order they were entered or posted in. Splits that already read back shuffled show in that order too.
+
+## 0.46.0
+
+### Minor Changes
+
+- ceeb1e8: Let Transaction Rules link transactions to your Goals in Forecast Mode. Add **Link to Goal** to a rule, pick the Goal, and choose **Contribution** or **Spend from Goal**, and matching imports and Bank Sync transactions are linked as they arrive. The rule preview and Transaction X-Ray show the link before you save, applying a rule to past transactions links those too, and Undo puts the earlier links back.
+
+## 0.45.0
+
+### Minor Changes
+
+- 2470a31: Accounts now record the day they closed. Net Worth counts a closed account up to that day and leaves it out afterwards, even if it closed with a balance left. Accounts that were already closed are dated by their last transaction or balance snapshot.
+- 6e1a3af: Spending Breakdown lists Positive Inflow Categories, those refunded more than they spent, in their own section.
+- fc443a2: Add a Spending Trends report: spending per month as stacked bars by Category Group, with each group's Categories one click away and a drill-down to the transactions behind any figure.
+
 ## 0.44.0
 
 ### Minor Changes

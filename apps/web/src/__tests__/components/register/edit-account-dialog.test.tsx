@@ -4,6 +4,7 @@ import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { EditAccountDialog } from "@/components/register/edit-account-dialog";
 import type { AccountSummary } from "@/lib/contracts/ledger";
+import { makeAccount } from "../../account-fixture";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -25,20 +26,16 @@ function renderDialog(account: AccountSummary, onOpenChange = vi.fn()) {
 
 describe("EditAccountDialog", () => {
 	it("lets Owner/Editor change a Tracking Account subtype and edit Account Notes", async () => {
-		const trackingAccount: AccountSummary = {
+		const trackingAccount: AccountSummary = makeAccount({
 			id: "acc-home",
 			budgetId: "household",
 			name: "Primary Home",
 			type: "real_estate",
 			onBudget: false,
-			closed: false,
 			notes: "123 Oak St",
-			sortOrder: 0,
 			workingBalance: 45000000,
 			clearedBalance: 45000000,
-			unclearedBalance: 0,
-			linkedCategoryId: null,
-		};
+		});
 		let patchPayload: unknown = null;
 		vi.stubGlobal(
 			"fetch",
@@ -84,20 +81,15 @@ describe("EditAccountDialog", () => {
 	});
 
 	it("lets users edit or clear Account Notes on Budget Accounts without showing Tracking Account Subtype", async () => {
-		const checkingAccount: AccountSummary = {
+		const checkingAccount: AccountSummary = makeAccount({
 			id: "acc-checking",
 			budgetId: "household",
 			name: "Checking",
 			type: "checking",
-			onBudget: true,
-			closed: false,
 			notes: "Routing 011000015",
-			sortOrder: 0,
 			workingBalance: 10000,
 			clearedBalance: 10000,
-			unclearedBalance: 0,
-			linkedCategoryId: null,
-		};
+		});
 		let patchPayload: unknown = null;
 		vi.stubGlobal(
 			"fetch",
@@ -136,22 +128,18 @@ describe("EditAccountDialog", () => {
 	});
 
 	it("lets Owner/Editor switch an Investment Account subtype among all 7 subtypes", async () => {
-		const investmentAccount: AccountSummary = {
+		const investmentAccount: AccountSummary = makeAccount({
 			id: "acc-inv",
 			budgetId: "household",
 			name: "Retirement",
 			type: "inv_ira",
 			onBudget: false,
-			closed: false,
 			notes: "Vanguard IRA",
 			valuationMode: "holdings",
 			cashSettlementBalance: 0,
-			sortOrder: 0,
 			workingBalance: 500_000,
 			clearedBalance: 500_000,
-			unclearedBalance: 0,
-			linkedCategoryId: null,
-		};
+		});
 		let patchPayload: unknown = null;
 		vi.stubGlobal(
 			"fetch",

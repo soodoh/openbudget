@@ -24,6 +24,7 @@ import type {
 	TransactionDto,
 	UpdateTransactionInput,
 } from "@/lib/contracts/ledger";
+import { makeAccount } from "../../account-fixture";
 
 const members: MemberAvatarDto[] = [
 	{
@@ -53,36 +54,25 @@ const sharedBudget: BudgetSummary = {
 };
 
 const accounts: AccountSummary[] = [
-	{
+	makeAccount({
 		id: "acc-joint",
 		budgetId: "b1",
 		name: "Joint Checking",
 		type: "checking",
-		onBudget: true,
-		closed: false,
-		notes: null,
-		sortOrder: 0,
 		attributedUserId: null,
 		workingBalance: 50000,
 		clearedBalance: 50000,
-		unclearedBalance: 0,
-		linkedCategoryId: null,
-	},
-	{
+	}),
+	makeAccount({
 		id: "acc-ana",
 		budgetId: "b1",
 		name: "Ana Card",
 		type: "credit_card",
-		onBudget: true,
-		closed: false,
-		notes: null,
 		sortOrder: 1,
 		attributedUserId: "ana",
 		workingBalance: -12000,
 		clearedBalance: -12000,
-		unclearedBalance: 0,
-		linkedCategoryId: null,
-	},
+	}),
 ];
 
 function stubRegisterApi(

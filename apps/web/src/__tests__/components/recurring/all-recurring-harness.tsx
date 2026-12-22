@@ -13,25 +13,18 @@ import type {
 	RecurringMonthDto,
 	RecurringOccurrenceDto,
 } from "@/lib/contracts/recurring";
+import { makeAccount } from "../../account-fixture";
 
 /** Today in the harness budget (UTC): the month the List opens on. */
 export const TODAY_MONTH = new Date().toISOString().slice(0, 7);
 
 export const DEFAULT_ACCOUNTS = [
-	{
+	makeAccount({
 		id: "checking",
 		budgetId: "budget",
 		name: "Checking",
 		type: "checking",
-		onBudget: true,
-		closed: false,
-		notes: null,
-		sortOrder: 0,
-		workingBalance: 0,
-		clearedBalance: 0,
-		unclearedBalance: 0,
-		linkedCategoryId: null,
-	},
+	}),
 ];
 
 export function schedule(

@@ -6,7 +6,9 @@ import {
 	transactionTag,
 } from "@/db/schema";
 import type { Day, Minor } from "@/lib/contracts/common";
+import { goalLinkOf } from "@/lib/contracts/goals";
 import { generateId } from "@/lib/id";
+import { goalLinkColumns } from "@/lib/services/goal-links";
 import type { DbExecutor } from "@/lib/services/payee-service";
 import {
 	attributedReviewerId,
@@ -18,9 +20,10 @@ import {
 	type BudgetRuleSet,
 	loadBudgetRuleSet,
 	resolveRulePayeeName,
+	ruleSplitLineToWrite,
 } from "@/lib/services/rule-engine-service";
-import { writeRuleSplitLines } from "@/lib/services/rule-split-writer";
 import { linkTransferCounterpart } from "@/lib/services/rule-transfer-counterpart";
+import { replaceSplitLines } from "@/lib/services/split-lines";
 
 /**
  * A posted row from a statement or a bank feed, already parsed. The caller
@@ -191,6 +194,7 @@ export function ingestPostedRow(
 			reviewStatus: result.reviewStatus,
 			reviewerId: result.reviewerId,
 			attributedUserId: result.attributedUserId ?? null,
+			...goalLinkColumns(goalLinkOf(result)),
 			isHidden: result.isHidden,
 			entryKind: "normal",
 			importId: synced ? null : row.externalId,
@@ -206,11 +210,10 @@ export function ingestPostedRow(
 			.run();
 	}
 	if (result.splitLines) {
-		writeRuleSplitLines(
+		replaceSplitLines(
 			tx,
 			transactionId,
-			result.splitLines,
-			result.attributedUserId ?? null,
+			result.splitLines.map(ruleSplitLineToWrite),
 		);
 	}
 	if (result.transferAccountId !== null) {

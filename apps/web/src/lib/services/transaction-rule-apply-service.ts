@@ -7,6 +7,7 @@ import {
 	transactionTag,
 } from "@/db/schema";
 import type { BudgetRole } from "@/lib/contracts/common";
+import { goalLinkOf } from "@/lib/contracts/goals";
 import {
 	type ApplyTransactionRulesInput,
 	applyTransactionRulesInput,
@@ -21,7 +22,7 @@ import {
 	undoTransactionRuleApplyInput,
 } from "@/lib/contracts/transaction-rules";
 import { generateId } from "@/lib/id";
-import { moveGoalLinkToSplitLines } from "@/lib/services/goal-links";
+import { goalLinkColumns } from "@/lib/services/goal-links";
 import { propagateAttributionToInheritedSplits } from "@/lib/services/member-attribution";
 import {
 	type DbExecutor,
@@ -47,12 +48,13 @@ import {
 	type RuleEngineCatalog,
 	type RuleSubject,
 	resolveRulePayeeName,
+	ruleSplitLineToWrite,
 } from "@/lib/services/rule-engine-service";
-import { writeRuleSplitLines } from "@/lib/services/rule-split-writer";
 import {
 	findTransferCounterpart,
 	linkTransferCounterpart,
 } from "@/lib/services/rule-transfer-counterpart";
+import { replaceSplitLines } from "@/lib/services/split-lines";
 
 /** How long Undo stays available after an apply. */
 export const RULE_APPLY_UNDO_WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -357,6 +359,7 @@ function writeRuleOutcome(
 			reviewStatus: after.reviewStatus,
 			reviewerId: after.reviewerId,
 			attributedUserId: after.attributedUserId ?? null,
+			...goalLinkColumns(goalLinkOf(after)),
 			updatedAt: new Date(),
 		})
 		.where(eq(transaction.id, transactionId))
@@ -372,13 +375,11 @@ function writeRuleOutcome(
 	// Set only on rows the rules split; already-split rows keep their lines,
 	// with inherited split lines following any parent attribution change.
 	if (after.splitLines) {
-		writeRuleSplitLines(
+		replaceSplitLines(
 			db,
 			transactionId,
-			after.splitLines,
-			after.attributedUserId ?? null,
+			after.splitLines.map(ruleSplitLineToWrite),
 		);
-		moveGoalLinkToSplitLines(db, transactionId);
 	} else if (before.isSplit) {
 		propagateAttributionToInheritedSplits(
 			db,

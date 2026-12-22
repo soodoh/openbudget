@@ -19,6 +19,7 @@ import type {
 	IncomeExpenseReport,
 	NetWorthPoint,
 	SpendingBreakdownReport,
+	SpendingTrendsReport,
 } from "@/lib/contracts/planning";
 import type { ReportDrillDown } from "@/lib/contracts/report-drill-down";
 import { ThemeProvider } from "@/lib/theme";
@@ -285,6 +286,20 @@ export function stubReports({
 	mode = "zero_based",
 	drillDown = () => DRILL_DOWN,
 	incomeExpense = mayIncomeExpense(25000, 12050),
+	trends = () => ({
+		months: ["2026-05"],
+		groups: [
+			{
+				id: "food",
+				name: "Food",
+				colorIndex: 0,
+				amounts: [12050],
+				categories: [
+					{ id: "dining", name: "Dining Out", colorIndex: 0, amounts: [12050] },
+				],
+			},
+		],
+	}),
 	positiveInflowCategories = [],
 	netWorth = MAY_NET_WORTH,
 }: {
@@ -294,6 +309,9 @@ export function stubReports({
 	showAttributionOnSolo?: boolean;
 	drillDown?: (params: URLSearchParams) => ReportDrillDown;
 	incomeExpense?: IncomeExpenseReport;
+	trends?: (
+		params: URLSearchParams,
+	) => Pick<SpendingTrendsReport, "months" | "groups">;
 	positiveInflowCategories?: SpendingBreakdownReport["positiveInflowCategories"];
 	netWorth?: NetWorthPoint[];
 } = {}) {
@@ -318,6 +336,8 @@ export function stubReports({
 				},
 			]);
 		if (path.endsWith("/drill-down")) return Response.json(drillDown(params));
+		if (path.endsWith("/spending-trends"))
+			return Response.json({ ...range, ...trends(params) });
 		if (path.endsWith("/spending-breakdown"))
 			return Response.json({
 				...range,

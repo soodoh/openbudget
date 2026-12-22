@@ -25,6 +25,7 @@ import type {
 } from "@/lib/contracts/ledger";
 import type { ScheduledTransactionDto } from "@/lib/contracts/planning";
 import { ThemeProvider } from "@/lib/theme";
+import { makeAccount } from "../../account-fixture";
 
 const budgets: BudgetSummary[] = [
 	{
@@ -51,21 +52,14 @@ function account(
 	balance: number,
 	overrides: Partial<AccountSummary> = {},
 ): AccountSummary {
-	return {
+	return makeAccount({
 		id: name.toLowerCase(),
 		budgetId,
 		name,
 		workingBalance: balance,
 		clearedBalance: balance,
-		unclearedBalance: 0,
-		onBudget: true,
-		closed: false,
-		notes: null,
-		sortOrder: 0,
-		type: "checking",
-		linkedCategoryId: null,
 		...overrides,
-	};
+	});
 }
 
 const marketTransaction: TransactionDto = {

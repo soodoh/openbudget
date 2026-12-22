@@ -15,6 +15,7 @@ import {
 } from "@/components/reports/report-filters-popover";
 import type { ReportProps } from "@/components/reports/report-layout";
 import { SpendingBreakdown } from "@/components/reports/spending-breakdown";
+import { SpendingTrends } from "@/components/reports/spending-trends";
 import {
 	NO_REPORT_FILTERS,
 	REPORT_FILTER_DIMENSIONS,
@@ -27,6 +28,13 @@ const reportTabs = [
 		id: "spending",
 		label: "Spending Breakdown",
 		View: SpendingBreakdown,
+		dimensions: REPORT_FILTER_DIMENSIONS,
+		budgetAccountsOnly: true,
+	},
+	{
+		id: "trends",
+		label: "Spending Trends",
+		View: SpendingTrends,
 		dimensions: REPORT_FILTER_DIMENSIONS,
 		budgetAccountsOnly: true,
 	},

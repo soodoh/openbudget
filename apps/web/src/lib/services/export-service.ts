@@ -47,6 +47,7 @@ import { version as appVersion } from "../../../package.json";
 import type { TargetType } from "../contracts/common";
 import { toTargetSpec } from "../planning/target-definition";
 import { ServiceError } from "./payee-service";
+import { splitLineOrder } from "./split-lines";
 
 type Db = BunSQLiteDatabase<typeof schema>;
 
@@ -89,7 +90,7 @@ const DROPPED_BUDGET_COLUMNS = [
 	...COLLABORATION_SETTING_KEYS,
 ] as const;
 /** Member Attribution names a user of this instance, so a backup leaves it out. */
-const DROPPED_ACCOUNT_COLUMNS = ["attributedUserId"] as const;
+const DROPPED_ACCOUNT_COLUMNS = ["attributedUserId", "closedDate"] as const;
 /** A backup has no Goals, so it can't hold links to them either. */
 const GOAL_LINK_COLUMNS = ["goalId", "goalLinkKind"] as const;
 const DROPPED_TRANSACTION_COLUMNS = [
@@ -682,6 +683,7 @@ export class ExportService {
 					.select()
 					.from(transactionSplit)
 					.where(inArray(transactionSplit.transactionId, chunk))
+					.orderBy(splitLineOrder())
 					.all(),
 			);
 			appendRows(

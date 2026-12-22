@@ -116,6 +116,11 @@ export const queryKeys = {
 		period: ReportPeriod,
 		filters: ReportFilters,
 	) => [...reports(budgetId), "spending-breakdown", period, filters] as const,
+	spendingTrends: (
+		budgetId: string,
+		period: ReportPeriod,
+		filters: ReportFilters,
+	) => [...reports(budgetId), "spending-trends", period, filters] as const,
 	incomeExpense: (
 		budgetId: string,
 		period: ReportPeriod,

@@ -93,6 +93,9 @@ cd apps/web && bun run test:run <file> --silent=false
 - **Page API stubs:** Component tests for one page share one fake API and render
   helper beside them (for example, `settings/payees-settings-harness.tsx`). When
   the page starts a new request, answer it in that helper once.
+- **Account fixtures:** Component tests build `AccountSummary` values with
+  `makeAccount` from `src/__tests__/account-fixture.ts`, passing only the fields
+  the test cares about.
 
 Vitest failure screenshots and other generated artifacts are written under
 `.vitest/` and are ignored by Git.
