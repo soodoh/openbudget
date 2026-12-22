@@ -10,18 +10,22 @@ import {
 } from "@/lib/contracts/common";
 import {
 	createHoldingInputSchema,
-	defaultHoldingPricingSource,
 	HOLDINGS_CSV_REQUIRED_COLUMNS,
 	type HoldingsCsvImportResult,
 	type HoldingsCsvInput,
 	type HoldingsCsvPreview,
 	type HoldingsCsvPreviewRow,
 	holdingsCsvInputSchema,
-	manualPriceRefusal,
 } from "@/lib/contracts/investments";
 import { generateId } from "@/lib/id";
 import { normalizeDecimalString } from "@/lib/investments/decimal";
+import {
+	changeHolding,
+	type HoldingValues,
+	newHolding,
+} from "@/lib/investments/holding-change";
 import type { InvestmentValuationResolvers } from "@/lib/investments/resolvers";
+import type { HoldingRow } from "@/lib/investments/valuation";
 import { createInvestmentValuationResolvers } from "@/lib/market-data/fx-cache";
 import type { FxRateRefresher } from "@/lib/market-data/fx-rate-service";
 import { createFxRateService } from "@/lib/market-data/fx-runtime";
@@ -115,15 +119,32 @@ function issueMessage(issue: {
 		: `${label}: ${message}`;
 }
 
+/** The Holding contract for a CSV row, which always states its currency. */
+const holdingsCsvRowSchema = createHoldingInputSchema.required({
+	quoteCurrency: true,
+});
+
+/** What a valid row writes: a new Holding when `holdingId` is `null`. */
+interface HoldingWrite {
+	holdingId: string | null;
+	holding: HoldingValues;
+}
+
+interface DecidedRow {
+	row: HoldingsCsvPreviewRow;
+	/** `null` when the row has errors. */
+	write: HoldingWrite | null;
+}
+
 /**
- * Validate every row of a Holdings CSV against the account's current Holdings.
+ * Decide every row of a Holdings CSV against the account's current Holdings.
  * Rows whose symbol matches an existing Holding update it; the rest create one.
  */
 function previewRows(
 	db: DbExecutor,
 	accountId: string,
 	contents: string,
-): HoldingsCsvPreview {
+): DecidedRow[] {
 	const parsedRows = readRows(contents);
 	if (parsedRows.length < 2) {
 		throw new InvestmentServiceError(
@@ -147,20 +168,9 @@ function previewRows(
 		return index === -1 ? "" : (row[index] ?? "").trim();
 	};
 
-	const existingBySymbol = new Map<
-		string,
-		Pick<
-			typeof investmentHolding.$inferSelect,
-			"id" | "quoteCurrency" | "manualPrice"
-		>[]
-	>();
+	const existingBySymbol = new Map<string, HoldingRow[]>();
 	for (const holding of db
-		.select({
-			id: investmentHolding.id,
-			symbol: investmentHolding.symbol,
-			quoteCurrency: investmentHolding.quoteCurrency,
-			manualPrice: investmentHolding.manualPrice,
-		})
+		.select()
 		.from(investmentHolding)
 		.where(eq(investmentHolding.accountId, accountId))
 		.all()) {
@@ -171,7 +181,7 @@ function previewRows(
 	}
 
 	const firstRowBySymbol = new Map<string, number>();
-	const rows: HoldingsCsvPreviewRow[] = [];
+	const rows: DecidedRow[] = [];
 	for (let i = 1; i < parsedRows.length; i++) {
 		const row = parsedRows[i];
 		const rowNumber = i + 1;
@@ -192,7 +202,7 @@ function previewRows(
 			: null;
 
 		// Validate the row with the Holding contract, as createHolding does.
-		const result = createHoldingInputSchema.safeParse({
+		const result = holdingsCsvRowSchema.safeParse({
 			symbol: rawSymbol,
 			name: cell(row, "name"),
 			assetClass:
@@ -216,23 +226,34 @@ function previewRows(
 		const symbol = parsed ? (parsed.symbol ?? null) : symbolKey;
 		const manualPrice = parsed?.manualPrice ?? null;
 
-		// A new Holding gets createHolding's default pricing; an update keeps its own.
-		if (parsed && !existing) {
-			const refusal = manualPriceRefusal(
-				defaultHoldingPricingSource(symbol, manualPrice),
-				manualPrice,
-			);
-			if (refusal) errors.push(`${refusal} (custom holdings have no symbol)`);
-		}
-		// An update keeps its manual price, which is only valid in its old currency.
-		if (
-			parsed &&
-			existing &&
-			existing.manualPrice !== null &&
-			manualPrice === null &&
-			parsed.quoteCurrency !== existing.quoteCurrency
-		) {
-			errors.push("Manual price is required when the quote currency changes");
+		let holding: HoldingValues | null = null;
+		if (parsed) {
+			const stated = {
+				symbol,
+				name: parsed.name,
+				assetClass: parsed.assetClass,
+				quantity: parsed.quantity,
+				averageCostBasis: parsed.averageCostBasis,
+				quoteCurrency: parsed.quoteCurrency,
+				// A price switches the Holding to manual pricing. A blank cell states
+				// nothing, so an update keeps its own price.
+				...(manualPrice !== null && {
+					manualPrice,
+					pricingSource: "manual" as const,
+				}),
+			};
+			const decision = existing
+				? changeHolding(existing, stated)
+				: newHolding(stated);
+			if (decision.ok) {
+				holding = decision.holding;
+			} else {
+				errors.push(
+					existing
+						? decision.refusal
+						: `${decision.refusal} (custom holdings have no symbol)`,
+				);
+			}
 		}
 
 		if (symbolKey) {
@@ -249,28 +270,28 @@ function previewRows(
 			}
 		}
 
-		const valid = parsed !== null && errors.length === 0;
+		const write =
+			holding && errors.length === 0
+				? { holdingId: existing?.id ?? null, holding }
+				: null;
 		rows.push({
-			rowNumber,
-			action: valid ? (existing ? "update" : "create") : null,
-			holdingId: valid ? (existing?.id ?? null) : null,
-			symbol,
-			name: parsed?.name ?? cell(row, "name"),
-			assetClass: parsed?.assetClass ?? null,
-			quantity: parsed ? normalizeDecimalString(parsed.quantity) : null,
-			averageCostBasis: parsed?.averageCostBasis ?? null,
-			quoteCurrency: parsed?.quoteCurrency ?? null,
-			manualPrice,
-			errors,
+			row: {
+				rowNumber,
+				action: write ? (existing ? "update" : "create") : null,
+				holdingId: write?.holdingId ?? null,
+				symbol,
+				name: parsed?.name ?? cell(row, "name"),
+				assetClass: parsed?.assetClass ?? null,
+				quantity: parsed ? normalizeDecimalString(parsed.quantity) : null,
+				averageCostBasis: parsed?.averageCostBasis ?? null,
+				quoteCurrency: parsed?.quoteCurrency ?? null,
+				manualPrice,
+				errors,
+			},
+			write,
 		});
 	}
-
-	return {
-		rows,
-		createCount: rows.filter((row) => row.action === "create").length,
-		updateCount: rows.filter((row) => row.action === "update").length,
-		errorCount: rows.filter((row) => row.errors.length > 0).length,
-	};
+	return rows;
 }
 
 /** The one account guard behind both preview and commit. */
@@ -286,9 +307,9 @@ function requireImportableAccount(
 	return accountId;
 }
 
-/** Refuses a file with any row error, naming the first few rows. */
-function requireValidRows(preview: HoldingsCsvPreview): void {
-	const failed = preview.rows.filter((row) => row.errors.length > 0);
+/** Every row's write. Refuses a file with any row error, naming the first few. */
+function requireWrites(decided: DecidedRow[]): HoldingWrite[] {
+	const failed = decided.flatMap(({ row, write }) => (write ? [] : [row]));
 	if (failed.length > 0) {
 		const shown = failed
 			.slice(0, MAX_ERRORS_IN_MESSAGE)
@@ -303,6 +324,7 @@ function requireValidRows(preview: HoldingsCsvPreview): void {
 			`Invalid Holdings CSV: ${shown}${more}`,
 		);
 	}
+	return decided.flatMap(({ write }) => write ?? []);
 }
 
 /**
@@ -335,11 +357,17 @@ export class HoldingsCsvImportService {
 	): HoldingsCsvPreview {
 		requireWriteRole(actorRole);
 		const { contents } = ledgerInput(holdingsCsvInputSchema, draft);
-		return previewRows(
+		const rows = previewRows(
 			this.db,
 			requireImportableAccount(this.db, budgetId, accountId),
 			contents,
-		);
+		).map(({ row }) => row);
+		return {
+			rows,
+			createCount: rows.filter((row) => row.action === "create").length,
+			updateCount: rows.filter((row) => row.action === "update").length,
+			errorCount: rows.filter((row) => row.errors.length > 0).length,
+		};
 	}
 
 	async commit(
@@ -351,59 +379,36 @@ export class HoldingsCsvImportService {
 		requireWriteRole(actorRole);
 		const { contents } = ledgerInput(holdingsCsvInputSchema, draft);
 
-		const checked = previewRows(
-			this.db,
-			requireImportableAccount(this.db, budgetId, accountId),
-			contents,
+		const checked = requireWrites(
+			previewRows(
+				this.db,
+				requireImportableAccount(this.db, budgetId, accountId),
+				contents,
+			),
 		);
-		requireValidRows(checked);
 		await this.fxRates.refreshBudgetRates(
 			budgetId,
-			checked.rows.flatMap((row) => row.quoteCurrency ?? []),
+			checked.map(({ holding }) => holding.quoteCurrency),
 		);
 		return this.db.transaction(
 			(tx) => {
-				const preview = previewRows(
-					tx,
-					requireImportableAccount(tx, budgetId, accountId),
-					contents,
+				const writes = requireWrites(
+					previewRows(
+						tx,
+						requireImportableAccount(tx, budgetId, accountId),
+						contents,
+					),
 				);
-				requireValidRows(preview);
 
-				for (const row of preview.rows) {
-					const values = {
-						symbol: row.symbol,
-						name: row.name,
-						assetClass: row.assetClass ?? "other",
-						quantity: row.quantity ?? "0",
-						averageCostBasis: row.averageCostBasis ?? 0,
-						quoteCurrency: row.quoteCurrency ?? "USD",
-					};
-					// A manual price switches the Holding to manual pricing.
-					const pricing =
-						row.manualPrice !== null
-							? {
-									pricingSource: "manual" as const,
-									manualPrice: row.manualPrice,
-								}
-							: null;
-					if (row.action === "update" && row.holdingId) {
-						tx.update(investmentHolding)
-							.set({ ...values, ...pricing, updatedAt: new Date() })
-							.where(eq(investmentHolding.id, row.holdingId))
+				for (const { holdingId, holding } of writes) {
+					if (holdingId === null) {
+						tx.insert(investmentHolding)
+							.values({ id: generateId(), accountId, ...holding })
 							.run();
 					} else {
-						tx.insert(investmentHolding)
-							.values({
-								id: generateId(),
-								accountId,
-								...values,
-								pricingSource: defaultHoldingPricingSource(
-									values.symbol,
-									row.manualPrice,
-								),
-								manualPrice: row.manualPrice,
-							})
+						tx.update(investmentHolding)
+							.set({ ...holding, updatedAt: new Date() })
+							.where(eq(investmentHolding.id, holdingId))
 							.run();
 					}
 				}
@@ -411,10 +416,13 @@ export class HoldingsCsvImportService {
 				// Valuing the account now rolls the import back if it overflows.
 				buildInvestmentAccountDetail(tx, budgetId, accountId, this.resolvers);
 
+				const createdCount = writes.filter(
+					({ holdingId }) => holdingId === null,
+				).length;
 				return {
-					importedCount: preview.rows.length,
-					createdCount: preview.createCount,
-					updatedCount: preview.updateCount,
+					importedCount: writes.length,
+					createdCount,
+					updatedCount: writes.length - createdCount,
 				};
 			},
 			{ behavior: "immediate" },

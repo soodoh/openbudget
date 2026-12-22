@@ -10,12 +10,10 @@ import {
 import {
 	type CreateHoldingInput,
 	createHoldingInputSchema,
-	defaultHoldingPricingSource,
 	type HoldingDto,
 	type InvestmentAccountDetail,
 	type InvestmentPortfolioAccountItem,
 	type InvestmentPortfolioSummary,
-	manualPriceRefusal,
 	type UpdateHoldingInput,
 	type UpdateInvestmentAccountSettingsInput,
 	updateHoldingInputSchema,
@@ -23,10 +21,13 @@ import {
 	usesHoldingsValuation,
 } from "@/lib/contracts/investments";
 import { generateId } from "@/lib/id";
+import { computePercentageString } from "@/lib/investments/decimal";
 import {
-	computePercentageString,
-	normalizeDecimalString,
-} from "@/lib/investments/decimal";
+	changeHolding,
+	type HoldingDecision,
+	type HoldingValues,
+	newHolding,
+} from "@/lib/investments/holding-change";
 import type { InvestmentValuationResolvers } from "@/lib/investments/resolvers";
 import {
 	buildAssetAllocation,
@@ -55,6 +56,14 @@ export class InvestmentServiceError extends ServiceError {
 		super(status, message);
 		this.name = "InvestmentServiceError";
 	}
+}
+
+/** The decided Holding, or a 400 with the refusal. */
+function requireDecidedHolding(decision: HoldingDecision): HoldingValues {
+	if (!decision.ok) {
+		throw new InvestmentServiceError(400, decision.refusal);
+	}
+	return decision.holding;
 }
 
 type InvestmentAccountRow = typeof financialAccount.$inferSelect & {
@@ -362,39 +371,23 @@ export class InvestmentService {
 		const parsed = ledgerInput(createHoldingInputSchema, draft);
 		const budgetRow = requireBudget(this.db, budgetId);
 
-		const symbol = parsed.symbol ?? null;
-		const manualPrice = parsed.manualPrice ?? null;
-		const pricingSource =
-			parsed.pricingSource ?? defaultHoldingPricingSource(symbol, manualPrice);
-		const manualPriceProblem = manualPriceRefusal(pricingSource, manualPrice);
-		if (manualPriceProblem) {
-			throw new InvestmentServiceError(400, manualPriceProblem);
-		}
-		const quantity = normalizeDecimalString(parsed.quantity);
-		const quoteCurrency = (
-			parsed.quoteCurrency ?? budgetRow.currency
-		).toUpperCase();
+		const holding = requireDecidedHolding(
+			newHolding({
+				...parsed,
+				quoteCurrency: (
+					parsed.quoteCurrency ?? budgetRow.currency
+				).toUpperCase(),
+			}),
+		);
 
-		await this.fxRates.refreshBudgetRates(budgetId, [quoteCurrency]);
+		await this.fxRates.refreshBudgetRates(budgetId, [holding.quoteCurrency]);
 		const id = generateId();
 		return this.db.transaction(
 			(tx) => {
 				const account = requireInvestmentAccount(tx, budgetId, accountId);
 				requireOpenInvestmentAccount(account);
 				tx.insert(investmentHolding)
-					.values({
-						id,
-						accountId,
-						symbol,
-						name: parsed.name,
-						assetClass: parsed.assetClass,
-						quantity,
-						averageCostBasis: parsed.averageCostBasis,
-						quoteCurrency,
-						pricingSource,
-						manualPrice,
-						externalHoldingId: parsed.externalHoldingId ?? null,
-					})
+					.values({ id, accountId, ...holding })
 					.run();
 				touchAccount(tx, accountId);
 				return this.valueHolding(tx, budgetId, accountId, id);
@@ -435,42 +428,9 @@ export class InvestmentService {
 					throw new InvestmentServiceError(404, "Holding not found");
 				}
 
-				const nextPricingSource =
-					parsed.pricingSource ?? existing.pricingSource;
-				const nextManualPrice =
-					parsed.manualPrice !== undefined
-						? parsed.manualPrice
-						: existing.manualPrice;
-				const manualPriceProblem = manualPriceRefusal(
-					nextPricingSource,
-					nextManualPrice,
-				);
-				if (manualPriceProblem) {
-					throw new InvestmentServiceError(400, manualPriceProblem);
-				}
-
-				const updateValues: Partial<typeof investmentHolding.$inferInsert> = {
-					updatedAt: new Date(),
-				};
-				if (parsed.symbol !== undefined) updateValues.symbol = parsed.symbol;
-				if (parsed.name !== undefined) updateValues.name = parsed.name;
-				if (parsed.assetClass !== undefined)
-					updateValues.assetClass = parsed.assetClass;
-				if (parsed.quantity !== undefined)
-					updateValues.quantity = normalizeDecimalString(parsed.quantity);
-				if (parsed.averageCostBasis !== undefined)
-					updateValues.averageCostBasis = parsed.averageCostBasis;
-				if (parsed.quoteCurrency !== undefined)
-					updateValues.quoteCurrency = parsed.quoteCurrency;
-				if (parsed.pricingSource !== undefined)
-					updateValues.pricingSource = parsed.pricingSource;
-				if (parsed.manualPrice !== undefined)
-					updateValues.manualPrice = parsed.manualPrice;
-				if (parsed.externalHoldingId !== undefined)
-					updateValues.externalHoldingId = parsed.externalHoldingId;
-
+				const holding = requireDecidedHolding(changeHolding(existing, parsed));
 				tx.update(investmentHolding)
-					.set(updateValues)
+					.set({ ...holding, updatedAt: new Date() })
 					.where(eq(investmentHolding.id, holdingId))
 					.run();
 				touchAccount(tx, accountId);

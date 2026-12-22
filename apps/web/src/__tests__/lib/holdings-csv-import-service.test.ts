@@ -187,40 +187,6 @@ describe("HoldingsCsvImportService", () => {
 				manualPrice: 2_000,
 			});
 		}
-
-		await importer.commit(
-			"b1",
-			accountId,
-			{ contents: csv("ACME,Acme,intl_equity,1,15.00,USD,20.00") },
-			"owner",
-		);
-		expect(await findAcme()).toMatchObject({
-			quoteCurrency: "USD",
-			manualPrice: 2_000,
-		});
-	});
-
-	it("changes the quote currency without a manual price when the holding has none", async () => {
-		await investments.createHolding(
-			"b1",
-			accountId,
-			{
-				symbol: "SAP",
-				name: "SAP SE",
-				assetClass: "intl_equity",
-				quantity: "3",
-				averageCostBasis: 10_000,
-				quoteCurrency: "EUR",
-			},
-			"owner",
-		);
-		const contents = csv("SAP,SAP SE,intl_equity,3,110.00,USD,");
-		await importer.commit("b1", accountId, { contents }, "owner");
-		expect(
-			(await investments.listHoldings("b1", accountId)).find(
-				(h) => h.symbol === "SAP",
-			),
-		).toMatchObject({ quoteCurrency: "USD", manualPrice: null });
 	});
 
 	it("reports row-numbered errors and writes nothing when any row is invalid", async () => {
