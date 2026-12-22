@@ -250,28 +250,54 @@ script=$(sed -e "s#/tmp/#$fake_tmp/#g" -e "s#/work#$fake_work#g" "$container_scr
 cat > "$bin_dir/bun" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
-printf '%s\n' "$*" > "${STUB_BUN_LOG:?}"
+printf '%s\n' "$*" >> "${STUB_BUN_LOG:?}"
+if [[ "$*" == 'run typecheck' ]]; then
+	if [[ -n "${STUB_TYPE_ERROR:-}" ]]; then
+		printf '%s\n' "$STUB_TYPE_ERROR"
+		exit 2
+	fi
+	exit 0
+fi
 if [[ -n "${STUB_MISMATCH:-}" ]]; then
 	results=visual-results/components/visual/components/sample.visual.test.tsx
 	mkdir -p "$results"
 	printf 'actual-png' > "$results/card-actual-chromium-linux.png"
 	printf 'diff-png' > "$results/card-diff-chromium-linux.png"
 fi
-exit "${STUB_BUN_EXIT:-0}"
+if [[ -n "${STUB_PNG:-}" && "$*" == *vitest* ]]; then
+	mkdir -p "$(dirname "${STUB_WORK:?}/$STUB_PNG")"
+	printf 'regenerated-png' > "$STUB_WORK/$STUB_PNG"
+fi
+if [[ "$*" == *vitest* ]]; then
+	exit "${STUB_RUNNER_EXIT:-0}"
+fi
 EOF
 chmod +x "$bin_dir/bun"
 bun_log="$tmp/bun.log"
+mkdir -p "$fake_work/apps/web/node_modules/.bin"
+cat > "$fake_work/apps/web/node_modules/.bin/playwright" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+printf 'playwright %s\n' "$*" >> "${STUB_BUN_LOG:?}"
+if [[ -n "${STUB_PNG:-}" ]]; then
+	mkdir -p "$(dirname "${STUB_WORK:?}/$STUB_PNG")"
+	printf 'regenerated-png' > "$STUB_WORK/$STUB_PNG"
+fi
+exit "${STUB_RUNNER_EXIT:-0}"
+EOF
+chmod +x "$fake_work/apps/web/node_modules/.bin/playwright"
 
 run_container() {
-	local update=$1
-	shift
-	PATH="$bin_dir:$PATH" STUB_BUN_LOG="$bun_log" \
-		VISUAL_SUITE=components VISUAL_UPDATE="$update" VISUAL_REPEAT=1 \
+	local suite=$1 update=$2
+	shift 2
+	: > "$bun_log"
+	PATH="$bin_dir:$PATH" STUB_BUN_LOG="$bun_log" STUB_WORK="$fake_work" GITHUB_ACTIONS="${STUB_GITHUB_ACTIONS:-}" \
+		VISUAL_SUITE="$suite" VISUAL_UPDATE="$update" VISUAL_REPEAT=1 \
 		bash -c "$script" -- "$@"
 }
 
 # A targeted update must not let Vitest take the filter as the --update value.
-run_container 1 sample
+run_container components 1 sample
 grep -Fq -- '--update=all sample' "$bun_log"
 
 # A mismatch exports the committed reference as `expected` and keeps the exit status.
@@ -279,8 +305,96 @@ references="$fake_work/apps/web/visual/components/__screenshots__/sample.visual.
 mkdir -p "$references"
 printf 'reference-png' > "$references/card-chromium-linux.png"
 status=0
-STUB_MISMATCH=1 STUB_BUN_EXIT=3 run_container 0 || status=$?
+STUB_MISMATCH=1 STUB_RUNNER_EXIT=3 run_container components 0 || status=$?
 [[ "$status" -eq 3 ]]
 [[ "$(cat "$fake_work/apps/web/visual-results/components/visual/components/sample.visual.test.tsx/card-expected-chromium-linux.png")" == "reference-png" ]]
+
+# 7. A local run typechecks first, and a type error stops it before any browser
+# test or build starts.
+for suite in components app; do
+	run_container "$suite" 0 >/dev/null
+	[[ "$(head -n 1 "$bun_log")" == 'run typecheck' ]]
+	[[ "$(wc -l < "$bun_log")" -gt 1 ]]
+
+	status=0
+	STUB_TYPE_ERROR='visual/components/sample.visual.test.tsx(1,1): error TS2322' \
+		run_container "$suite" 0 >"$tmp/stdout" 2>&1 || status=$?
+	[[ "$status" -ne 0 ]]
+	grep -Fq 'sample.visual.test.tsx(1,1): error TS2322' "$tmp/stdout"
+	[[ "$(cat "$bun_log")" == 'run typecheck' ]]
+
+	# CI has its own typecheck job.
+	STUB_GITHUB_ACTIONS=true run_container "$suite" 0 >/dev/null
+	if grep -Fxq 'run typecheck' "$bun_log"; then
+		printf 'expected no typecheck in GitHub Actions for %s\n' "$suite" >&2
+		exit 1
+	fi
+done
+
+# 8. With --update, a failing run still archives the PNGs that were regenerated,
+# and keeps the runner's exit status.
+for suite in components app; do
+	if [[ "$suite" == components ]]; then
+		png=apps/web/visual/components/__screenshots__/passing.visual.test.tsx/card-chromium-linux.png
+	else
+		png=apps/web/e2e/visual/__screenshots__/passing.visual.spec.ts/chromium-desktop-1280/page.png
+	fi
+	rm -f "$fake_tmp/visual-updates.tar"
+	status=0
+	STUB_PNG="$png" \
+		run_container "$suite" 0 >/dev/null || status=$?
+	[[ "$status" -eq 0 && ! -e "$fake_tmp/visual-updates.tar" ]]
+	rm -f "$fake_work/$png"
+
+	status=0
+	STUB_PNG="$png" STUB_RUNNER_EXIT=3 run_container "$suite" 1 passing failing >/dev/null || status=$?
+	[[ "$status" -eq 3 ]]
+	[[ "$(tar -tf "$fake_tmp/visual-updates.tar")" == "$png" ]]
+done
+
+# 9. The host copies those PNGs back after a failed --update run, lists them in a
+# warning, and still exits non-zero.
+for suite in components app; do
+	if [[ "$suite" == components ]]; then
+		updates="$tmp/updates.tar"
+		png=apps/web/visual/components/__screenshots__/sample.visual.test.tsx/card-chromium-linux.png
+	else
+		updates="$tmp/e2e-updates.tar"
+		png=apps/web/e2e/visual/__screenshots__/login.visual.spec.ts/chromium-desktop-1280/login-page.png
+	fi
+	rm "$work/$png"
+	status=0
+	OPENBUDGET_VISUAL_IMAGE=prebuilt-visual:test STUB_START_EXIT=3 STUB_UPDATE_TAR="$updates" \
+		GITHUB_ACTIONS='' run_runner "$suite" --update sample >"$tmp/stdout" 2>"$tmp/stderr" || status=$?
+	[[ "$status" -eq 3 ]]
+	[[ -s "$work/$png" ]]
+	grep -Fq 'WARNING: the run failed' "$tmp/stderr"
+	grep -Fxq "  $png" "$tmp/stderr"
+done
+
+# 10. An archive that cannot be extracted is never reported as "nothing changed".
+# A directory in the PNG's place makes `tar -x` fail, even as root.
+png=apps/web/visual/components/__screenshots__/sample.visual.test.tsx/card-chromium-linux.png
+rm "$work/$png"
+mkdir "$work/$png"
+touch "$work/$png/blocker"
+for start_exit in 0 3; do
+	status=0
+	OPENBUDGET_VISUAL_IMAGE=prebuilt-visual:test STUB_START_EXIT="$start_exit" \
+		STUB_UPDATE_TAR="$tmp/updates.tar" GITHUB_ACTIONS='' \
+		run_runner components --update sample >"$tmp/stdout" 2>"$tmp/stderr" || status=$?
+	if grep -Eq 'no reference PNGs changed|PNGs copied' "$tmp/stdout"; then
+		printf 'expected no success message when extraction fails\n' >&2
+		exit 1
+	fi
+	if [[ "$start_exit" -eq 0 ]]; then
+		[[ "$status" -ne 0 ]]
+	else
+		# A failed run keeps its own status and still lists the archived PNGs.
+		[[ "$status" -eq "$start_exit" ]]
+		grep -Fq 'WARNING: the run failed and extracting' "$tmp/stderr"
+		grep -Fxq "  $png" "$tmp/stderr"
+	fi
+done
 
 printf 'Visual test runner tests passed.\n'
