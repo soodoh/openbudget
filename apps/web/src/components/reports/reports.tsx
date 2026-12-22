@@ -5,6 +5,7 @@ import { IncomeExpense } from "@/components/reports/income-expense";
 import { NetWorth } from "@/components/reports/net-worth";
 import { ReportCommandBar } from "@/components/reports/report-command-bar";
 import { ReportComparisonSelect } from "@/components/reports/report-comparison";
+import { ReportExportMenu } from "@/components/reports/report-export-menu";
 import {
 	ReportDrillDownContext,
 	type ReportFigureSource,
@@ -87,6 +88,7 @@ export function Reports({
 	const [filters, setFilters] = useState(NO_REPORT_FILTERS);
 	const [comparison, setComparison] = useState(DEFAULT_REPORT_COMPARISON);
 	const [grouping, setGrouping] = useState(DEFAULT_REPORT_GROUPING);
+	const [includeCurrentMonth, setIncludeCurrentMonth] = useState(false);
 	const [reportType, setReportType] = useState<ReportType>(initialReportType);
 	const tab =
 		reportTabs.find(({ type }) => type === reportType) ?? reportTabs[0];
@@ -138,6 +140,7 @@ export function Reports({
 		setGrouping(report.groupingMode ?? DEFAULT_REPORT_GROUPING);
 		// Not saved, so a load returns it to its default.
 		setComparison(DEFAULT_REPORT_COMPARISON);
+		setIncludeCurrentMonth(false);
 		setSavedReport(report);
 		setLoads((count) => count + 1);
 		setDrillDown(null);
@@ -214,6 +217,20 @@ export function Reports({
 				comparison={
 					<ReportComparisonSelect value={comparison} onChange={setComparison} />
 				}
+				exportControl={
+					<ReportExportMenu
+						// A failed export's message belongs to the report it was for.
+						key={`${tab.type}:${loads}`}
+						budgetId={budgetId}
+						request={{
+							report: tab.type,
+							period,
+							filters,
+							grouping,
+							includeCurrentMonth,
+						}}
+					/>
+				}
 			/>
 			{savedReport && <RemovedFiltersNotice report={savedReport} />}
 			<Tabs.Root
@@ -221,6 +238,7 @@ export function Reports({
 				onValueChange={(type) => {
 					setReportType(type);
 					setDrillDown(null);
+					setIncludeCurrentMonth(false);
 				}}
 				className="min-w-0 space-y-4"
 			>
@@ -247,8 +265,8 @@ export function Reports({
 					>
 						<ReportDrillDownContext value={drillDownContext}>
 							<View
-								// A load starts the report afresh, so what isn't saved, such as
-								// Include current month, returns to its default.
+								// A load starts the report afresh, so what the view holds and
+								// isn't saved, such as collapsed groups, returns to its default.
 								key={loads}
 								budgetId={budgetId}
 								currency={currency}
@@ -259,6 +277,8 @@ export function Reports({
 								mode={mode}
 								grouping={grouping}
 								onGroupingChange={setGrouping}
+								includeCurrentMonth={includeCurrentMonth}
+								onIncludeCurrentMonthChange={setIncludeCurrentMonth}
 							/>
 						</ReportDrillDownContext>
 					</Tabs.Panel>

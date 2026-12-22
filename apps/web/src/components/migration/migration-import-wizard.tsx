@@ -49,6 +49,11 @@ import {
 	useMigrationPreview,
 } from "@/lib/hooks/use-migration-import";
 import { cn } from "@/lib/utils";
+import {
+	type CurrentBalances,
+	type OpeningAnchorControl,
+	OpeningAnchorField,
+} from "./opening-anchor-field";
 
 const COUNT_LABELS: Array<[keyof MigrationPreviewCounts, string]> = [
 	["accounts", "Accounts"],
@@ -104,6 +109,20 @@ function arrayBufferToBase64(buffer: ArrayBuffer): string {
 	return btoa(parts.join(""));
 }
 
+/** What a Monarch import can add to its Transactions CSVs. */
+interface MonarchOptions {
+	balanceHistoryFile: MigrationNamedFile | null;
+	budgetFile: MigrationNamedFile | null;
+	/** Anchor balances the user entered or cleared in Preview. */
+	currentBalances: CurrentBalances;
+}
+
+const NO_MONARCH_OPTIONS: MonarchOptions = {
+	balanceHistoryFile: null,
+	budgetFile: null,
+	currentBalances: {},
+};
+
 interface LoadedMonarchFile extends MigrationNamedFile {
 	id: string;
 }
@@ -135,8 +154,8 @@ export function MigrationImportWizard({
 		zipBase64: string;
 	} | null>(null);
 	const [monarchFiles, setMonarchFiles] = useState<LoadedMonarchFile[]>([]);
-	const [monarchBudgetFile, setMonarchBudgetFile] =
-		useState<MigrationNamedFile | null>(null);
+	const [monarchOptions, setMonarchOptions] =
+		useState<MonarchOptions>(NO_MONARCH_OPTIONS);
 	// Strictly in-memory React state: never persisted to browser storage.
 	const [ynabToken, setYnabToken] = useState("");
 	const [ynabPlans, setYnabPlans] = useState<YnabPlanSummary[] | null>(null);
@@ -174,7 +193,7 @@ export function MigrationImportWizard({
 		setUpload(null);
 		setYnabZipUpload(null);
 		setMonarchFiles([]);
-		setMonarchBudgetFile(null);
+		setMonarchOptions(NO_MONARCH_OPTIONS);
 		setYnabToken("");
 		setYnabPlans(null);
 		setSelectedYnabPlanId("");
@@ -251,15 +270,22 @@ export function MigrationImportWizard({
 		commit.reset();
 	}
 
-	function monarchBundle(
-		budgetFile: MigrationNamedFile | null,
-	): MonarchBundlePayload {
+	/** The payload the preview, every re-stage and the commit all send. */
+	function monarchBundle({
+		balanceHistoryFile,
+		budgetFile,
+		currentBalances,
+	}: MonarchOptions): MonarchBundlePayload {
 		return {
 			transactionsFiles: monarchFiles.map(({ fileName, contents }) => ({
 				fileName,
 				contents,
 			})),
+			...(balanceHistoryFile && { balanceHistoryFile }),
 			...(budgetFile && { budgetFile }),
+			...(Object.keys(currentBalances).length > 0 && {
+				overrides: { currentBalances },
+			}),
 		};
 	}
 
@@ -267,14 +293,15 @@ export function MigrationImportWizard({
 		if (monarchFiles.length === 0) return;
 		commit.reset();
 		preview.mutate(
-			{ source: "monarch", bundle: monarchBundle(monarchBudgetFile) },
+			{ source: "monarch", bundle: monarchBundle(monarchOptions) },
 			{ onSuccess: (result) => setName(result.budget?.name ?? "") },
 		);
 	}
 
-	/** Sets or clears the Budget CSV, re-staging the preview if one is shown. */
-	function changeMonarchBudgetFile(next: MigrationNamedFile | null) {
-		setMonarchBudgetFile(next);
+	/** Changes the Monarch options, re-staging the preview if one is shown. */
+	function changeMonarchOptions(change: Partial<MonarchOptions>) {
+		const next = { ...monarchOptions, ...change };
+		setMonarchOptions(next);
 		commit.reset();
 		const staged = preview.data ?? heldPreview;
 		if (!staged) {
@@ -294,11 +321,35 @@ export function MigrationImportWizard({
 	}
 
 	async function chooseMonarchBudgetFile(file: File) {
-		changeMonarchBudgetFile({
-			fileName: file.name,
-			contents: await file.text(),
+		const contents = await file.text();
+		changeMonarchOptions({ budgetFile: { fileName: file.name, contents } });
+	}
+
+	/** Cleared anchors were for the old file's snapshots, so they start over. */
+	function changeMonarchBalanceHistoryFile(next: MigrationNamedFile | null) {
+		changeMonarchOptions({
+			balanceHistoryFile: next,
+			currentBalances: Object.fromEntries(
+				Object.entries(monarchOptions.currentBalances).filter(
+					([, balance]) => balance !== null,
+				),
+			),
 		});
 	}
+
+	async function chooseMonarchBalanceHistoryFile(file: File) {
+		const contents = await file.text();
+		changeMonarchBalanceHistoryFile({ fileName: file.name, contents });
+	}
+
+	const changeOpeningAnchor: OpeningAnchorControl["onChange"] = (
+		{ ref },
+		currentBalance,
+	) => {
+		const { [ref]: _, ...currentBalances } = monarchOptions.currentBalances;
+		if (currentBalance !== undefined) currentBalances[ref] = currentBalance;
+		changeMonarchOptions({ currentBalances });
+	};
 
 	function loadYnabPlans() {
 		const token = ynabToken.trim();
@@ -398,7 +449,7 @@ export function MigrationImportWizard({
 			commit.mutate(
 				{
 					source: "monarch",
-					bundle: monarchBundle(monarchBudgetFile),
+					bundle: monarchBundle(monarchOptions),
 					name: trimmedName,
 				},
 				{ onSuccess: (created) => onCommitted(created.id) },
@@ -427,16 +478,27 @@ export function MigrationImportWizard({
 	}
 
 	const result = preview.data ?? heldPreview ?? undefined;
-	const monarchBudgetSlot = source === "monarch" && (
-		<OptionalCsvSlot
-			label="Budget CSV"
-			description="Adds your Category Groups and monthly Planned amounts."
-			inputAriaLabel="Choose Monarch Budget CSV file"
-			fileName={monarchBudgetFile?.fileName ?? null}
-			disabled={preview.isPending || commit.isPending}
-			onChoose={(file) => void chooseMonarchBudgetFile(file)}
-			onRemove={() => changeMonarchBudgetFile(null)}
-		/>
+	const monarchOptionalSlots = source === "monarch" && (
+		<>
+			<OptionalCsvSlot
+				label="Balance History CSV"
+				description="Adds past account balances and sets each account's Starting Balance."
+				inputAriaLabel="Choose Monarch Balance History CSV file"
+				fileName={monarchOptions.balanceHistoryFile?.fileName ?? null}
+				disabled={preview.isPending || commit.isPending}
+				onChoose={(file) => void chooseMonarchBalanceHistoryFile(file)}
+				onRemove={() => changeMonarchBalanceHistoryFile(null)}
+			/>
+			<OptionalCsvSlot
+				label="Budget CSV"
+				description="Adds your Category Groups and monthly Planned amounts."
+				inputAriaLabel="Choose Monarch Budget CSV file"
+				fileName={monarchOptions.budgetFile?.fileName ?? null}
+				disabled={preview.isPending || commit.isPending}
+				onChoose={(file) => void chooseMonarchBudgetFile(file)}
+				onRemove={() => changeMonarchOptions({ budgetFile: null })}
+			/>
+		</>
 	);
 	const selectedYnabPlan = ynabPlans?.find(
 		(plan) => plan.id === selectedYnabPlanId,
@@ -511,7 +573,12 @@ export function MigrationImportWizard({
 							}
 						: null
 				}
-				optionalFiles={monarchBudgetSlot}
+				optionalFiles={monarchOptionalSlots}
+				openingAnchors={{
+					currentBalances: monarchOptions.currentBalances,
+					onChange: changeOpeningAnchor,
+					disabled: commit.isPending,
+				}}
 				restaging={preview.isPending}
 				restageError={heldPreview ? (preview.error?.message ?? null) : null}
 			/>
@@ -611,7 +678,7 @@ export function MigrationImportWizard({
 							Add Transactions CSVs
 						</Button>
 					</section>
-					{monarchBudgetSlot}
+					{monarchOptionalSlots}
 					{monarchFiles.length > 0 && (
 						<Card>
 							<CardHeader>
@@ -1076,6 +1143,7 @@ function MigrationPreviewStep({
 	commitError,
 	ynabOverrides,
 	optionalFiles,
+	openingAnchors,
 	restaging,
 	restageError,
 }: {
@@ -1093,6 +1161,8 @@ function MigrationPreviewStep({
 	ynabOverrides: YnabOverridesControl | null;
 	/** Slots for optional files the user can add or remove from the preview. */
 	optionalFiles: React.ReactNode;
+	/** Used for accounts whose preview has an `openingAnchor`. */
+	openingAnchors: OpeningAnchorControl;
 	/** True while a change made here re-stages the preview. */
 	restaging: boolean;
 	/** Why the last re-stage failed, if it did. */
@@ -1102,6 +1172,9 @@ function MigrationPreviewStep({
 	const isYnab = preview.source === "ynab";
 	const isMonarch = preview.source === "monarch";
 	const isExternalImport = isYnab || isMonarch;
+	const canAnchor = preview.accounts.some(
+		({ openingAnchor }) => openingAnchor !== null,
+	);
 	const transferPairing = preview.transferPairing;
 	const hasTransfers =
 		transferPairing !== null &&
@@ -1201,16 +1274,30 @@ function MigrationPreviewStep({
 				<Card>
 					<CardHeader>
 						<CardTitle>Account balances</CardTitle>
+						{canAnchor && (
+							<CardDescription>
+								Enter an account's current balance to add a Starting Balance
+								that makes up the difference, or clear it to import only the
+								transactions.
+							</CardDescription>
+						)}
 					</CardHeader>
-					<CardContent>
+					<CardContent className="overflow-x-auto">
 						<table className="w-full text-sm" aria-label="Account balances">
 							<thead>
 								<tr className="border-b text-left text-muted-foreground">
 									<th className="py-1 font-normal">Account</th>
-									<th className="py-1 font-normal">Type</th>
-									<th className="py-1 text-right font-normal">Transactions</th>
-									<th className="py-1 text-right font-normal">Balance</th>
-									<th className="py-1 text-right font-normal">Check</th>
+									<th className="py-1 pl-3 font-normal">Type</th>
+									<th className="py-1 pl-3 text-right font-normal">
+										Transactions
+									</th>
+									{canAnchor && (
+										<th className="py-1 pl-3 text-right font-normal">
+											Anchor balance
+										</th>
+									)}
+									<th className="py-1 pl-3 text-right font-normal">Balance</th>
+									<th className="py-1 pl-3 text-right font-normal">Check</th>
 								</tr>
 							</thead>
 							<tbody>
@@ -1240,7 +1327,7 @@ function MigrationPreviewStep({
 													</Badge>
 												)}
 											</td>
-											<td className="py-1">
+											<td className="py-1 pl-3">
 												<span>{targetLabel}</span>
 												{showSourceType && (
 													<span className="ml-1.5 text-xs text-muted-foreground">
@@ -1249,13 +1336,25 @@ function MigrationPreviewStep({
 												)}
 												{typeOverride}
 											</td>
-											<td className="py-1 text-right tabular-nums">
+											<td className="py-1 pl-3 text-right tabular-nums">
 												{account.transactionCount}
 											</td>
-											<td className="py-1 text-right tabular-nums">
+											{canAnchor && (
+												<td className="py-1 pl-3">
+													{account.openingAnchor && (
+														<OpeningAnchorField
+															account={account}
+															anchor={account.openingAnchor}
+															currency={currency}
+															control={openingAnchors}
+														/>
+													)}
+												</td>
+											)}
+											<td className="py-1 pl-3 text-right tabular-nums">
 												{formatSafeCurrency(account.balance, currency)}
 											</td>
-											<td className="py-1 text-right">
+											<td className="py-1 pl-3 text-right">
 												{account.matches ? (
 													<span className="inline-flex items-center gap-1">
 														<Check className="size-4" /> Matches
