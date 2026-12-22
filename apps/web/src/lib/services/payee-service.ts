@@ -74,6 +74,14 @@ export class ServiceError extends Error {
 	}
 }
 
+/** A write refused because it touches a reconciled transaction. */
+export class ReconciledTransactionError extends ServiceError {
+	constructor(message: string) {
+		super(409, message);
+		this.name = "ReconciledTransactionError";
+	}
+}
+
 export function ledgerInput<T>(schema: z.ZodType<T>, value: unknown): T {
 	const result = schema.safeParse(value);
 	if (result.success) return result.data;
