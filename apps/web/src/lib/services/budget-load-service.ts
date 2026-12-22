@@ -2,6 +2,7 @@ import type { Month } from "../contracts/common";
 import type { TransactionListFilter } from "../contracts/ledger";
 import { AccountService } from "./account-service";
 import { BudgetGridService } from "./budget-grid-service";
+import { catchUpDuePostings } from "./due-postings";
 import { ForecastPlanningService } from "./forecast-planning-service";
 import { GoalService } from "./goal-service";
 import type { LedgerDb } from "./payee-service";
@@ -11,29 +12,25 @@ import { ScheduledTransactionService } from "./scheduled-transaction-service";
 import { TransactionService } from "./transaction-service";
 
 export class BudgetLoadService {
-	private readonly schedules: ScheduledTransactionService;
-
-	constructor(private readonly db: LedgerDb) {
-		this.schedules = new ScheduledTransactionService(db);
-	}
+	constructor(private readonly db: LedgerDb) {}
 
 	loadGrid(budgetId: string, month: Month) {
-		this.schedules.catchUp(budgetId);
+		catchUpDuePostings(this.db, budgetId);
 		return new BudgetGridService(this.db).getGridData(budgetId, month);
 	}
 
 	loadForecastMonth(budgetId: string, month: Month) {
-		this.schedules.catchUp(budgetId);
+		catchUpDuePostings(this.db, budgetId);
 		return new ForecastPlanningService(this.db).getMonth(budgetId, month);
 	}
 
 	loadForecastStructure(budgetId: string, month?: Month) {
-		this.schedules.catchUp(budgetId);
+		catchUpDuePostings(this.db, budgetId);
 		return new ForecastPlanningService(this.db).getStructure(budgetId, month);
 	}
 
 	loadForecastCalendar(budgetId: string, year: number) {
-		this.schedules.catchUp(budgetId);
+		catchUpDuePostings(this.db, budgetId);
 		return new ForecastPlanningService(this.db).getYearlyCalendar(
 			budgetId,
 			year,
@@ -41,24 +38,24 @@ export class BudgetLoadService {
 	}
 
 	loadTransactions(budgetId: string, filter: TransactionListFilter) {
-		this.schedules.catchUp(budgetId);
+		catchUpDuePostings(this.db, budgetId);
 		return new TransactionService(this.db).list(budgetId, filter);
 	}
 
 	loadSchedules(budgetId: string) {
-		this.schedules.catchUp(budgetId);
-		return this.schedules.list(budgetId);
+		catchUpDuePostings(this.db, budgetId);
+		return new ScheduledTransactionService(this.db).list(budgetId);
 	}
 
 	loadRecurringMonth(budgetId: string, month: Month) {
 		// The Recurring page itself never writes, but like every other load it
 		// first runs the catch-up, which may auto-post due occurrences.
-		this.schedules.catchUp(budgetId);
+		catchUpDuePostings(this.db, budgetId);
 		return new RecurringService(this.db).getMonth(budgetId, month);
 	}
 
 	loadScheduleHistory(budgetId: string, scheduleId: string) {
-		this.schedules.catchUp(budgetId);
+		catchUpDuePostings(this.db, budgetId);
 		return new RecurringService(this.db).getScheduleHistory(
 			budgetId,
 			scheduleId,
@@ -67,23 +64,23 @@ export class BudgetLoadService {
 
 	loadDetectedRecurring(budgetId: string) {
 		// The catch-up first, so newly auto-posted rows count as scheduled.
-		this.schedules.catchUp(budgetId);
+		catchUpDuePostings(this.db, budgetId);
 		return new RecurringDetectionService(this.db).detect(budgetId);
 	}
 
 	loadAccounts(budgetId: string) {
-		this.schedules.catchUp(budgetId);
+		catchUpDuePostings(this.db, budgetId);
 		return new AccountService(this.db).loadAll(budgetId);
 	}
 
 	loadGoals(budgetId: string, options: { includeArchived?: boolean }) {
 		// Fund Allocations read live working balances, which the catch-up changes.
-		this.schedules.catchUp(budgetId);
+		catchUpDuePostings(this.db, budgetId);
 		return new GoalService(this.db).loadAll(budgetId, options);
 	}
 
 	loadGoal(budgetId: string, goalId: string) {
-		this.schedules.catchUp(budgetId);
+		catchUpDuePostings(this.db, budgetId);
 		return new GoalService(this.db).load(budgetId, goalId);
 	}
 }

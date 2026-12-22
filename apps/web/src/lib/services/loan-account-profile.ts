@@ -1,5 +1,6 @@
 import { eq, getTableColumns } from "drizzle-orm";
 import { financialAccount, loanAccountProfile } from "@/db/schema";
+import type { Day } from "@/lib/contracts/common";
 import type { LoanTerms } from "@/lib/contracts/loans";
 import type { DbExecutor } from "./payee-service";
 
@@ -33,40 +34,65 @@ export function loadLoanProfiles(
 	);
 }
 
-/** One account's loan terms, or null when it isn't a **Loan Account**. */
-export function readLoanTerms(
-	db: DbExecutor,
-	accountId: string,
-): LoanTerms | null {
-	return (
-		db
-			.select(loanTermsColumns)
-			.from(loanAccountProfile)
-			.where(eq(loanAccountProfile.accountId, accountId))
-			.get() ?? null
-	);
+/** One account's loan profile, or null when it isn't a **Loan Account**. */
+export function readLoanProfile(db: DbExecutor, accountId: string) {
+	const row = db
+		.select({
+			autoInterestEnabled: loanAccountProfile.autoInterestEnabled,
+			terms: loanTermsColumns,
+		})
+		.from(loanAccountProfile)
+		.where(eq(loanAccountProfile.accountId, accountId))
+		.get();
+	return row ?? null;
 }
 
 /**
- * Makes `terms` the account's loan profile, or removes it when null. Callers
- * check `loanTermsRefusal` first.
+ * Saves the account's loan profile. Auto-interest then starts from the first
+ * due date after `today`, so adding a loan, reopening it, turning auto-interest
+ * on or changing its due day never posts for `today` or earlier. It keeps the
+ * month catch-up last handled, so that month never posts twice. An open loan
+ * first needs what is already due posted (`catchUpDuePostings`), or it is
+ * skipped. Callers check `loanTermsRefusal` first.
  */
-export function saveLoanTerms(
+export function saveLoanProfile(
 	db: DbExecutor,
 	accountId: string,
-	terms: LoanTerms | null,
+	{
+		terms,
+		autoInterestEnabled,
+		today,
+	}: { terms: LoanTerms; autoInterestEnabled: boolean; today: Day },
 ): void {
-	if (terms === null) {
-		db.delete(loanAccountProfile)
-			.where(eq(loanAccountProfile.accountId, accountId))
-			.run();
-		return;
-	}
+	const values = {
+		...terms,
+		autoInterestEnabled,
+		interestStartsAfter: today,
+	};
 	db.insert(loanAccountProfile)
-		.values({ accountId, ...terms })
+		.values({ accountId, ...values })
 		.onConflictDoUpdate({
 			target: loanAccountProfile.accountId,
-			set: { ...terms, updatedAt: new Date() },
+			set: { ...values, updatedAt: new Date() },
 		})
+		.run();
+}
+
+/** Removes the profile of an account that stops being a **Loan Account**. */
+export function deleteLoanProfile(db: DbExecutor, accountId: string): void {
+	db.delete(loanAccountProfile)
+		.where(eq(loanAccountProfile.accountId, accountId))
+		.run();
+}
+
+/**
+ * Turns auto-interest off for an account being linked to a **Bank
+ * Connection**, because the lender may report its own interest. Does nothing
+ * for an account that isn't a **Loan Account**.
+ */
+export function disableAutoInterest(db: DbExecutor, accountId: string): void {
+	db.update(loanAccountProfile)
+		.set({ autoInterestEnabled: false })
+		.where(eq(loanAccountProfile.accountId, accountId))
 		.run();
 }

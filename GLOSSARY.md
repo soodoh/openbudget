@@ -171,7 +171,7 @@ _Avoid_: Duplicate check, conflict warning
 ### Debt & Wealth
 
 **Loan Account**:
-An off-budget liability account (mortgage, auto, student, personal, medical, or other debt) storing principal balance, interest rate, minimum monthly payment, payment due day, and optional escrow/fees for amortization and payoff planning.
+An off-budget liability account (mortgage, auto, student, personal, medical, or other debt) storing principal balance, interest rate, minimum monthly payment, payment due day, and optional escrow/fees for amortization and payoff planning. With auto-interest on, each payment due date posts that month's interest plus escrow/fees as one editable transaction.
 _Avoid_: Debt account, mortgage account
 
 **Loan Planner**:
@@ -299,7 +299,7 @@ An optional ownership tag (`Shared` or a specific **Budget** member) on an accou
 _Avoid_: Account owner, transaction owner, shared view tag
 
 **Review Queue**:
-The unified workspace inbox of transactions marked `Needs Review` — covering bank-synced imports, **Transaction Matches**, auto-posted **Scheduled Transactions**, uncategorized entries, and partner-flagged items — awaiting explicit confirmation.
+The unified workspace inbox of transactions marked `Needs Review` — covering bank-synced imports, **Transaction Matches**, auto-posted **Scheduled Transactions** and **Loan Account** interest, uncategorized entries, and partner-flagged items — awaiting explicit confirmation.
 _Avoid_: Approval queue, unapproved list, inbox
 
 **Reviewer**:

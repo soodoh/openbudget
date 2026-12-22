@@ -1,6 +1,6 @@
 import { and, eq, inArray } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as schema from "@/db/schema";
 import { isLoanAccountType, LOAN_ACCOUNT_TYPES } from "@/lib/contracts/common";
 import { BACKUP_FORMAT_VERSION } from "@/lib/contracts/export";
@@ -16,6 +16,7 @@ import { AutoAssignService } from "@/lib/services/auto-assign-service";
 import { BudgetGridService } from "@/lib/services/budget-grid-service";
 import { BudgetService } from "@/lib/services/budget-service";
 import { CategoryService } from "@/lib/services/category-service";
+import { catchUpDuePostings } from "@/lib/services/due-postings";
 import { ExportService } from "@/lib/services/export-service";
 import { InvestmentService } from "@/lib/services/investment-service";
 import { InvestmentTransactionService } from "@/lib/services/investment-transaction-service";
@@ -3165,6 +3166,96 @@ describe("Migration Import: Scheduled Transactions and Account Balance Snapshots
 				type: "loan_mortgage",
 				workingBalance: -100_000,
 				loanTerms: terms(100),
+			});
+		});
+
+		describe("auto-interest", () => {
+			afterEach(() => vi.useRealTimers());
+			const on = (day: string) =>
+				vi.setSystemTime(new Date(`${day}T12:00:00Z`));
+			const DUE_ON_15 = { aprBasisPoints: 600, paymentDueDay: 15 };
+
+			/** Two loans added on January 15, one with auto-interest off. */
+			function backUpLoans() {
+				vi.useFakeTimers({ toFake: ["Date"] });
+				on("2026-01-15");
+				const source = seedWorkedExample(db, ownerId);
+				const accounts = new AccountService(db);
+				for (const name of ["Off", "On"]) {
+					const { id } = accounts.create(source.budget.id, {
+						name,
+						type: "loan_auto",
+						openingBalance: -1_200_000,
+						loanTerms: DUE_ON_15,
+					});
+					if (name === "Off")
+						accounts.update(source.budget.id, id, {
+							autoInterestEnabled: false,
+						});
+				}
+				return JSON.parse(backupOf(source.budget.id));
+			}
+
+			/** Restores on March 20 and catches up then and on April 15. */
+			async function restoreLoans(backup: Record<string, unknown>) {
+				on("2026-03-20");
+				const { id } = await service.commit(restorerId, {
+					source: SOURCE,
+					contents: JSON.stringify(backup),
+					name: "Restored",
+				});
+				const loans = () => {
+					catchUpDuePostings(db, id);
+					return new AccountService(db)
+						.list(id)
+						.filter(({ type }) => isLoanAccountType(type))
+						.map(({ name, autoInterestEnabled, workingBalance }) => [
+							name,
+							autoInterestEnabled,
+							workingBalance,
+						]);
+				};
+				const restored = loans();
+				on("2026-04-15");
+				return { restored, nextMonth: loans() };
+			}
+
+			it("round-trips the toggle and posts what came due since the backup", async () => {
+				expect(await restoreLoans(backUpLoans())).toEqual({
+					restored: [
+						["Off", false, -1_200_000],
+						["On", true, -1_212_030],
+					],
+					nextMonth: [
+						["Off", false, -1_200_000],
+						["On", true, -1_218_090],
+					],
+				});
+			});
+
+			it("restores a formatVersion 12 backup with it on, starting after the restore day", async () => {
+				const v12 = backupAtVersion(backUpLoans(), 12);
+				v12.loanAccountProfiles = (
+					v12.loanAccountProfiles as Record<string, unknown>[]
+				).map(
+					({
+						autoInterestEnabled: _enabled,
+						interestStartsAfter: _startsAfter,
+						lastInterestPostedMonth: _month,
+						...row
+					}) => row,
+				);
+
+				expect(await restoreLoans(v12)).toEqual({
+					restored: [
+						["Off", true, -1_200_000],
+						["On", true, -1_200_000],
+					],
+					nextMonth: [
+						["Off", true, -1_206_000],
+						["On", true, -1_206_000],
+					],
+				});
 			});
 		});
 

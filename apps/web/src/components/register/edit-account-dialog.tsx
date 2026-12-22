@@ -87,6 +87,7 @@ export function EditAccountDialog({
 	const [termsDraft, setTermsDraft] = useState(
 		() => loanTerms && toLoanTermsDraft(loanTerms, currency),
 	);
+	const [autoInterest, setAutoInterest] = useState(account.autoInterestEnabled);
 	const [notes, setNotes] = useState(account.notes ?? "");
 	const [attributedUserId, setAttributedUserId] = useState<string | null>(
 		account.attributedUserId ?? null,
@@ -104,6 +105,7 @@ export function EditAccountDialog({
 			setName(account.name);
 			setSubtype(account.type);
 			setTermsDraft(loanTerms && toLoanTermsDraft(loanTerms, currency));
+			setAutoInterest(account.autoInterestEnabled);
 			setNotes(account.notes ?? "");
 			setAttributedUserId(account.attributedUserId ?? null);
 			setApplyToExisting(false);
@@ -116,6 +118,7 @@ export function EditAccountDialog({
 		account.notes,
 		account.attributedUserId,
 		loanTerms,
+		account.autoInterestEnabled,
 		currency,
 	]);
 
@@ -147,6 +150,10 @@ export function EditAccountDialog({
 					: {}),
 				...(subtype !== account.type ? { type: subtype } : {}),
 				...(changedTerms ? { loanTerms: changedTerms } : {}),
+				...(autoInterest !== null &&
+				autoInterest !== account.autoInterestEnabled
+					? { autoInterestEnabled: autoInterest }
+					: {}),
 				notes: normalizedNotes,
 			},
 			{
@@ -269,6 +276,29 @@ export function EditAccountDialog({
 							currency={currency}
 							onChange={(patch) => setTermsDraft({ ...termsDraft, ...patch })}
 						/>
+					)}
+
+					{autoInterest !== null && (
+						<div className="space-y-1.5 rounded-lg border p-3">
+							<Label className="flex items-center gap-2">
+								<input
+									type="checkbox"
+									className="size-4 accent-primary"
+									checked={autoInterest}
+									aria-describedby="edit-account-auto-interest-hint"
+									onChange={(e) => setAutoInterest(e.target.checked)}
+								/>
+								Post interest automatically
+							</Label>
+							<p
+								id="edit-account-auto-interest-hint"
+								className="text-xs text-muted-foreground"
+							>
+								Adds interest, escrow and fees on each payment due day, starting
+								with the next one. Leave it off if your lender already reports
+								interest through a Bank Connection.
+							</p>
+						</div>
 					)}
 
 					<AccountNotesField

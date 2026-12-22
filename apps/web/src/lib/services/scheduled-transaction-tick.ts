@@ -1,20 +1,19 @@
 import { budget } from "../../db/schema";
+import { catchUpDuePostings } from "./due-postings";
 import type { LedgerDb } from "./payee-service";
-import { ScheduledTransactionService } from "./scheduled-transaction-service";
 
 export function startScheduledTransactionTick(
 	db: LedgerDb,
 	intervalMs: number,
 ): () => void {
-	const schedules = new ScheduledTransactionService(db);
 	const timer = setInterval(() => {
 		const now = new Date();
 		for (const { id } of db.select({ id: budget.id }).from(budget).all()) {
 			try {
-				schedules.catchUp(id, now);
+				catchUpDuePostings(db, id, now);
 			} catch (error) {
 				console.error(
-					`Scheduled Transaction catch-up failed for Budget ${id}`,
+					`Scheduled Transaction and loan interest catch-up failed for Budget ${id}`,
 					error,
 				);
 			}

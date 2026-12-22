@@ -462,6 +462,9 @@ console.log(z);`,
 			// Posting a scheduled occurrence (auto-post or Enter Now): Payee
 			// learning; no autofill and never Transaction Rules.
 			"lib/services/scheduled-transaction-service.ts": 1,
+			// Loan Account interest: a system Payee on an off-budget account with no
+			// Category, so no Payee learning, and never Transaction Rules.
+			"lib/services/loan-interest-service.ts": 1,
 			// Posted-row ingestion (file import, later Bank Sync): Transaction Rules
 			// cascade, then the Payee fallback, on newly ingested rows only (callers
 			// skip duplicates, so re-ingests never rerun them). Rows land Needs

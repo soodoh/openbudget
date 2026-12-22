@@ -145,6 +145,10 @@ describe("/api/budgets/$budgetId/accounts routes RBAC & typed Tracking Accounts"
 			loanTerms: { ...loanTerms, paymentDueDay: 31 },
 		});
 
+		const toggled = await patch(loan.id, { autoInterestEnabled: false });
+		expect(toggled.status).toBe(200);
+		expect(await toggled.json()).toMatchObject({ autoInterestEnabled: false });
+
 		expect((await create({ onBudget: true })).status).toBe(422);
 		expect((await create({ type: "checking", loanTerms })).status).toBe(422);
 		const badDay = await patch(loan.id, { loanTerms: { paymentDueDay: 32 } });
@@ -156,12 +160,16 @@ describe("/api/budgets/$budgetId/accounts routes RBAC & typed Tracking Accounts"
 		setRole("viewer");
 		expect((await create({ loanTerms })).status).toBe(403);
 		expect((await patch(loan.id, { loanTerms })).status).toBe(403);
+		expect((await patch(loan.id, { autoInterestEnabled: true })).status).toBe(
+			403,
+		);
 		const read = (await getHandler({
 			request: new Request(`${url}/${loan.id}`),
 			params: { budgetId, accountId: loan.id },
 		} as Parameters<typeof getHandler>[0])) as Response;
 		expect(await read.json()).toMatchObject({
 			loanTerms: { ...loanTerms, paymentDueDay: 31 },
+			autoInterestEnabled: false,
 		});
 	});
 

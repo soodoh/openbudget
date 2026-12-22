@@ -25,6 +25,7 @@ import {
 	DETECTED_RECURRING_FREQUENCIES,
 	type DetectedRecurringFrequency,
 	dayDistance,
+	isSystemPayeeName,
 	monthFromDay,
 } from "../contracts/common";
 import type { DetectedRecurringCandidateDto } from "../contracts/recurring";
@@ -133,7 +134,8 @@ function groupBy<T, K>(items: T[], keyOf: (item: T) => K): Map<K, T[]> {
  * The ledger rows detection reads: visible, normal (not opening or
  * adjustment), non-zero rows with a Payee, dated in the window up to today.
  * Transfers stay out, including split ones, and so do rows a schedule posted
- * or a live Occurrence Link resolves, which are already scheduled.
+ * or a live Occurrence Link resolves, which are already scheduled, and so do
+ * rows with a system Payee: Loan Account interest already posts itself.
  */
 function loadDetectionRows(
 	db: DbExecutor,
@@ -197,7 +199,8 @@ function loadDetectionRows(
 			),
 		)
 		.orderBy(asc(transaction.date), asc(transaction.id))
-		.all();
+		.all()
+		.filter(({ payeeName }) => !isSystemPayeeName(payeeName));
 }
 
 /** Every Payee schedule in the budget, whatever its status. */

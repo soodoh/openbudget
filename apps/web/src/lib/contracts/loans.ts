@@ -21,6 +21,9 @@ export const DEFAULT_LOAN_TERMS: LoanTerms = {
 	paymentDueDay: 1,
 };
 
+/** Whether a loan posts its own interest when nothing says otherwise. */
+export const DEFAULT_AUTO_INTEREST_ENABLED = true;
+
 const PAYMENT_DUE_DAY_MESSAGE =
 	"Payment due day must be from 1 to 31, as a whole number";
 

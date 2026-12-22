@@ -110,7 +110,7 @@ services:
       OPENBUDGET_GITHUB_CLIENT_SECRET_FILE: /run/secrets/github_client_secret
       # Bank Sync and market prices.
       OPENBUDGET_ENCRYPTION_KEY_FILE: /run/secrets/encryption_key
-      # Scheduled Transaction catch-up across all budgets, every 60 seconds (0 or unset: off).
+      # Scheduled Transaction and loan interest catch-up across all budgets, every 60 seconds (0 or unset: off).
       OPENBUDGET_SCHEDULED_TRANSACTION_TICK_INTERVAL_MS: "60000"
       # Public API: requests per minute per token (default 300, 0: no limit), and
       # the origins of browser-based companion apps allowed to call it.

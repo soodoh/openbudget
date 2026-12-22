@@ -824,13 +824,15 @@ export function foldPayeeName(name: string): string {
 }
 
 /**
- * Payees the ledger resolves by exact name when posting opening balances and
- * reconciliation adjustments, so they cannot be renamed.
+ * Payees the ledger resolves by exact name when posting opening balances,
+ * reconciliation adjustments and Loan Account interest, so they cannot be
+ * renamed.
  */
 export const SYSTEM_PAYEE_NAMES = {
 	startingBalance: "Starting Balance",
 	reconciliationAdjustment: "Reconciliation Balance Adjustment",
 	balanceSyncAdjustment: "Balance Sync Adjustment",
+	loanInterest: "Loan Interest and Fees",
 } as const;
 
 const SYSTEM_PAYEE_FOLDED_NAMES: ReadonlySet<string> = new Set(

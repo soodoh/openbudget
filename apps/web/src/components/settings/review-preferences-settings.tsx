@@ -27,7 +27,8 @@ const OPTIONS: {
 	{
 		key: "autoFlagScheduled",
 		label: "Flag auto-posted scheduled transactions",
-		description: "Scheduled Transactions that post themselves need review.",
+		description:
+			"Scheduled Transactions that post themselves and Loan Account interest need review.",
 	},
 	{
 		key: "autoFlagUncategorized",
