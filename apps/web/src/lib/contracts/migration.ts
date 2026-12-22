@@ -60,8 +60,9 @@ export type MigrationNamedFile = z.infer<typeof migrationNamedFileSchema>;
 
 /**
  * Structured multi-file Monarch Money CSV bundle payload.
- * `balanceHistoryFile`, `budgetFile`, and `overrides` are extensible slots
- * reserved for follow-up Monarch bundle stages.
+ * `budgetFile` adds the **Category Group** hierarchy and monthly **Planned**
+ * amounts. `balanceHistoryFile` and `overrides` are extensible slots reserved
+ * for follow-up Monarch bundle stages.
  */
 export const monarchBundlePayloadSchema = z.object({
 	transactionsFiles: z.array(migrationNamedFileSchema).min(1),
@@ -310,6 +311,9 @@ export interface MigrationPreviewCounts {
 	/** Transfer pairs, each counted once (a split transfer line is one). */
 	transfers: number;
 	assignedMonths: number;
+	/** Months with at least one stored **Planned** entry. */
+	plannedMonths: number;
+	plannedEntries: number;
 	targets: number;
 	targetSnoozes: number;
 	investmentHoldings: number;

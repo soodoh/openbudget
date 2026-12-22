@@ -192,15 +192,34 @@ stages exactly what the preview showed:
 ## Monarch Money CSV bundles
 
 `sources/monarch-csv.ts` reads one or more Monarch Transactions CSV files
-(`bundle.transactionsFiles`, plus extensible optional slots for Balance History
-CSV, Budget CSV, and Preview overrides) into a **Forecast Mode** IR without
-touching `commitNormalizedImport`. Overlapping split exports deduplicate via
-Monarch's `Id` (`monarch:<id>`) with a deterministic SHA-256 content-hash
-fallback incorporating per-file occurrence index so genuine same-day duplicate
-purchases survive. Non-zero `Transfer` and `Credit Card Payment` rows pair
-reciprocally across distinct accounts within ±3 days, clearing `categoryRef` on
-same-boundary pairs; unpaired transfer rows and `Owner` labels surface in
-`MigrationPreview` with non-blocking warnings.
+(`bundle.transactionsFiles`), an optional Budget CSV (`bundle.budgetFile`), and
+extensible optional slots for Balance History CSV and Preview overrides into a
+**Forecast Mode** IR without touching `commitNormalizedImport`. Overlapping
+split exports deduplicate via Monarch's `Id` (`monarch:<id>`) with a
+deterministic SHA-256 content-hash fallback incorporating per-file occurrence
+index so genuine same-day duplicate purchases survive. Non-zero `Transfer` and
+`Credit Card Payment` rows pair reciprocally across distinct accounts within ±3
+days, clearing `categoryRef` on same-boundary pairs; unpaired transfer rows and
+`Owner` labels surface in `MigrationPreview` with non-blocking warnings.
+
+`sources/monarch-budget-csv.ts` parses the Budget CSV: one row per Category,
+with `Category Group` (or `Group`), `Category`, and one **Planned** column per
+month (`2026-01`, `2026-01-01`, `Jan 2026` or `January 2026`). No real Monarch
+export has been checked against this layout yet (see the human verification
+checklist in #61).
+
+- The file defines the Category Groups and their order. A group is `income` when
+  its name reads as income (`isRecognizedIncomeName`), otherwise `expense`.
+- The `Transfers` group is skipped with a warning. Transactions in its
+  Categories import as uncategorized.
+- Transactions attach to Categories by name, ignoring case and extra spaces. A
+  Category that only transactions use goes in the `Expenses` expense group with
+  a warning.
+- The latest month with an amount becomes a `from` Planned entry, so later
+  months inherit it. Earlier months become `month` entries. Blank cells store
+  nothing.
+- Unreadable CSVs, headers or amounts, and negative amounts, block the import.
+  Other columns, and rows without a Category, are skipped with a warning.
 
 ## OpenBudget JSON backups
 
