@@ -38,6 +38,7 @@ function occurrence(
 		transferAccountName: null,
 		payeeName: "Apple",
 		categoryName: "Subscriptions",
+		cannotPost: false,
 		expectedAmount: -299,
 		status: "upcoming",
 		override: null,
@@ -699,6 +700,12 @@ it("lets an Editor Enter Now any unresolved occurrence, but not a resolved, skip
 						payeeName: "Gym",
 						status: "skipped",
 					}),
+					occurrence({
+						scheduleId: "storage",
+						dueDate: `${m}-24`,
+						payeeName: "Storage",
+						cannotPost: true,
+					}),
 				],
 			}),
 		TIMEZONE,
@@ -715,13 +722,14 @@ it("lets an Editor Enter Now any unresolved occurrence, but not a resolved, skip
 		)
 		.toBeVisible();
 	// Paid (by Payee match or by its own post), awaiting confirmation, on a
-	// Paused schedule, or skipped: nothing to enter.
+	// Paused schedule, skipped, or posting to a closed account: nothing to enter.
 	for (const [id, day] of [
 		["music", "03"],
 		["power", "05"],
 		["rent", "10"],
 		["savings", "20"],
 		["gym", "22"],
+		["storage", "24"],
 	]) {
 		await expect
 			.element(

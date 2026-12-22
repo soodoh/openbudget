@@ -11,7 +11,12 @@ import type {
 	ProviderErrorMessage,
 	ReconnectSessionDto,
 } from "@/lib/contracts/bank-sync";
-import type { BankSyncProviderId, Day, Minor } from "@/lib/contracts/common";
+import type {
+	BankSyncProviderId,
+	Day,
+	InvestmentAssetClass,
+	Minor,
+} from "@/lib/contracts/common";
 
 export type { ProviderErrorMessage };
 
@@ -82,6 +87,46 @@ export interface FetchResult {
 	providerErrors: ProviderErrorMessage[];
 }
 
+/** One investment position the provider reports. */
+export interface ProviderHolding {
+	/** Stable across syncs and unique within the account. */
+	externalHoldingId: string;
+	externalAccountId: string;
+	symbol: string | null;
+	name: string;
+	assetClass: InvestmentAssetClass;
+	/** Exact plain decimal string; negative for a short position. */
+	quantity: string;
+	/** Per unit, in `quoteCurrency` minor units; null when not reported. */
+	averageCostBasis: Minor | null;
+	/** ISO 4217 code, or the provider's identifier for custom currencies. */
+	quoteCurrency: string;
+	/** The institution's exact unit price, in major units of `quoteCurrency`. */
+	institutionPrice?: string | null;
+	/** The day `institutionPrice` is from, when the provider says. */
+	institutionPriceAsOf?: Day | null;
+}
+
+export interface ProviderHoldingsAccount {
+	externalAccountId: string;
+	currency: string;
+	/** Uninvested cash that is not one of the `holdings`, in `currency`. */
+	cashSettlementBalance: Minor;
+}
+
+export interface ProviderHoldingsResult {
+	/** Every account the provider reported positions for, even with none left. */
+	accounts: ProviderHoldingsAccount[];
+	holdings: ProviderHolding[];
+}
+
+export interface HoldingsRequest {
+	/** Plaintext credentials, opened from the vault just for this call. */
+	credentials: string;
+	/** Limits the request to these external accounts (omit for all). */
+	externalAccountIds?: readonly string[];
+}
+
 export interface ConnectResult {
 	/** Secret to seal in the vault; never returned to clients or logged. */
 	credentials: string;
@@ -117,6 +162,10 @@ export interface BankSyncProvider {
 		clientUserId: string;
 	}): Promise<ReconnectSessionDto>;
 	fetch(request: FetchRequest): Promise<FetchResult>;
+	/** Current positions of investment accounts, for providers that report them. */
+	fetchInvestmentsHoldings?(
+		request: HoldingsRequest,
+	): Promise<ProviderHoldingsResult>;
 }
 
 export type BankSyncProviderErrorKind =

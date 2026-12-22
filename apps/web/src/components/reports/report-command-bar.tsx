@@ -50,6 +50,7 @@ export function ReportCommandBar({
 	saveReport,
 	filters,
 	comparison,
+	exportControl,
 }: {
 	period: ReportPeriod;
 	timezone: string;
@@ -62,6 +63,8 @@ export function ReportCommandBar({
 	filters: React.ReactNode;
 	/** The control for what headline figures are compared with. */
 	comparison: React.ReactNode;
+	/** The control that downloads the report. */
+	exportControl: React.ReactNode;
 }) {
 	return (
 		<section
@@ -77,6 +80,8 @@ export function ReportCommandBar({
 				timezone={timezone}
 				onPeriodChange={onPeriodChange}
 			/>
+			{/* Ahead of the filters: a phone has room for it beside the dates. */}
+			{exportControl}
 			{filters}
 			{comparison}
 		</section>
