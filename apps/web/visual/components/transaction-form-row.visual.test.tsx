@@ -3,6 +3,7 @@ import { page } from "vitest/browser";
 import { TransactionFormRow } from "@/components/register/transaction-form-row";
 import type { GridGroup } from "@/lib/contracts/budget";
 import { makeAccount } from "../../src/__tests__/account-fixture";
+import { captureVisual } from "../capture";
 import {
 	freezeVisualDate,
 	restoreVisualStubs,
@@ -55,7 +56,7 @@ describe.each(["desktop", "phone"] as const)(
 		it("renders the transaction entry row", async () => {
 			const { root } = await renderRow();
 
-			await expect(root).toMatchScreenshot(`transaction-row-${viewport}`);
+			await captureVisual(root, `transaction-row-${viewport}`);
 		});
 
 		it("renders the transfer entry row", async () => {
@@ -67,7 +68,7 @@ describe.each(["desktop", "phone"] as const)(
 				.toBeVisible();
 			await settleAtRest();
 
-			await expect(root).toMatchScreenshot(`transfer-row-${viewport}`);
+			await captureVisual(root, `transfer-row-${viewport}`);
 		});
 
 		it("renders the split entry row", async () => {
@@ -80,7 +81,7 @@ describe.each(["desktop", "phone"] as const)(
 				.toBeVisible();
 			await settleAtRest();
 
-			await expect(root).toMatchScreenshot(`split-row-${viewport}`);
+			await captureVisual(root, `split-row-${viewport}`);
 		});
 	},
 );

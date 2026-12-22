@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, it } from "vitest";
 import { TargetEditor } from "@/components/budget/target-editor";
 import type { TargetProgress, TargetSpec } from "@/lib/contracts/budget";
+import { captureVisual } from "../capture";
 import { renderVisual, type VisualViewportPreset } from "../helpers";
 
 function target(overrides: Partial<TargetSpec>): TargetSpec {
@@ -119,7 +120,7 @@ describe.each(["desktop", "phone"] as const)(
 				},
 			);
 
-			await expect(root).toMatchScreenshot(`target-${name}-${viewport}`);
+			await captureVisual(root, `target-${name}-${viewport}`);
 		});
 	},
 );

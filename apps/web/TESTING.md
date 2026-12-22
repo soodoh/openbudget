@@ -110,6 +110,14 @@ cd apps/web && bun run test:run <file> --silent=false
     `visual/fixtures.ts`), and Playwright clock/theme/seeding helpers
     in `e2e/helpers/visual.ts`. Downstream specs placed under `visual/` or
     `e2e/visual/` are discovered automatically with zero config edits.
+  - Component specs capture with `captureVisual` from `visual/capture.ts`, never
+    `toMatchScreenshot` directly. It parks the pointer in a corner
+    (`userEvent.unhover` hovers the body's centre instead), blurs focus
+    (`keepFocus` keeps it for a focus ring), settles the frame, and fails if the
+    element is larger than the viewport or cuts off its own content. Grow the
+    viewport to fit, or pass `clipped: true` for a capture that is meant to be
+    cut off, such as a short-viewport dialog. `architecture.test.ts` enforces
+    this and rejects `fullPage: true` under `e2e/`.
   - To capture a page taller than the viewport, use `expectFullPageScreenshot`
     from `e2e/helpers/full-page-capture.ts`. Playwright's `fullPage: true` does
     not repeat exactly on pages with dotted underlines below the fold.

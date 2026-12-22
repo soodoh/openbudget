@@ -1,6 +1,6 @@
 import { QueryClient } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { page, userEvent } from "vitest/browser";
+import { page } from "vitest/browser";
 import { AMOUNT_MASK } from "@/lib/hide-amounts";
 import {
 	type RegisterApiOptions,
@@ -8,10 +8,10 @@ import {
 	registerInRouter,
 	stubRegisterApi,
 } from "../../src/__tests__/components/register/register-harness";
+import { captureVisual } from "../capture";
 import {
 	type RenderVisualOptions,
 	renderVisual,
-	settleVisualFrame,
 	type VisualTheme,
 } from "../helpers";
 import {
@@ -64,24 +64,16 @@ async function renderLedger({
 	return screen;
 }
 
-/** Drops the hover and focus states that clicks leave behind, then captures. */
+/** Captures the ledger once its table fits inside its card. */
 async function capture(
 	root: Awaited<ReturnType<typeof renderVisual>>["root"],
 	name: string,
 ) {
-	await userEvent.hover(page.getByRole("heading", { level: 1 }));
-	if (document.activeElement instanceof HTMLElement) {
-		document.activeElement.blur();
-	}
-	await settleVisualFrame();
-
-	// An element taller or wider than its frame would be silently clipped.
-	const element = root.element();
-	expect(element.scrollHeight).toBeLessThanOrEqual(viewport.height);
-	const tableFrame = element.querySelector("table")?.parentElement;
+	// The card scrolls sideways, which the root's own size doesn't show.
+	const tableFrame = root.element().querySelector("table")?.parentElement;
 	expect(tableFrame?.scrollWidth).toBe(tableFrame?.clientWidth);
 
-	await expect(root).toMatchScreenshot(name);
+	await captureVisual(root, name);
 }
 
 const themes: VisualTheme[] = ["light", "dark"];
