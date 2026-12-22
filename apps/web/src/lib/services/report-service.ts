@@ -6,13 +6,20 @@ import {
 	financialAccount,
 	transaction,
 } from "@/db/schema";
-import type { Day, Month } from "@/lib/contracts/common";
-import type {
-	IncomeExpenseReport,
-	NetWorthReport,
-	SpendingBreakdownReport,
-	SpendingTrendsReport,
+import type { Day, Minor, Month } from "@/lib/contracts/common";
+import {
+	type IncomeExpenseReport,
+	type NetWorthReport,
+	type SpendingBreakdownReport,
+	type SpendingTrendsReport,
+	spendingTrendsTotal,
 } from "@/lib/contracts/planning";
+import {
+	compareReportFigures,
+	type ReportComparison,
+	type ReportComparisonKind,
+	reportComparisonWindows,
+} from "@/lib/contracts/report-comparison";
 import type { ReportDrillDown } from "@/lib/contracts/report-drill-down";
 import {
 	NO_REPORT_FILTERS,
@@ -36,7 +43,7 @@ import {
 	type ReportDrillDownQuery,
 } from "./reports/drill-down";
 import { computeIncomeExpense } from "./reports/income-expense";
-import { computeNetWorth } from "./reports/net-worth";
+import { computeBalanceTotals, computeNetWorth } from "./reports/net-worth";
 import { loadReportFilter } from "./reports/report-filter";
 import { computeSpendingBreakdown } from "./reports/spending-breakdown";
 import { computeSpendingTrends } from "./reports/spending-trends";
@@ -74,34 +81,66 @@ export class ReportService {
 		this.now = now;
 	}
 
+	/**
+	 * Every report takes a `comparison`: the earlier period its headline figures
+	 * are compared with, or none when left out.
+	 */
 	getSpendingBreakdown(
 		budgetId: string,
 		period: ReportPeriod,
 		filters: ReportFilters = NO_REPORT_FILTERS,
+		comparison?: ReportComparisonKind,
 	): SpendingBreakdownReport {
 		const range = this.resolveRange(budgetId, period);
 		const filter = loadReportFilter(this.db, budgetId, filters);
-		return computeSpendingBreakdown(this.db, budgetId, range, filter);
+		const compute = (over: ReportDateRange) =>
+			computeSpendingBreakdown(this.db, budgetId, over, filter);
+		return {
+			...compute(range),
+			comparison: this.compare(budgetId, period, range, comparison, (over) => ({
+				total: compute(over).total,
+			})),
+		};
 	}
 
 	getSpendingTrends(
 		budgetId: string,
 		period: ReportPeriod,
 		filters: ReportFilters = NO_REPORT_FILTERS,
+		comparison?: ReportComparisonKind,
 	): SpendingTrendsReport {
 		const range = this.resolveRange(budgetId, period);
 		const filter = loadReportFilter(this.db, budgetId, filters);
-		return computeSpendingTrends(this.db, budgetId, range, filter);
+		const compute = (over: ReportDateRange) =>
+			computeSpendingTrends(this.db, budgetId, over, filter);
+		return {
+			...compute(range),
+			comparison: this.compare(budgetId, period, range, comparison, (over) => ({
+				total: spendingTrendsTotal(compute(over)),
+			})),
+		};
 	}
 
 	getIncomeExpense(
 		budgetId: string,
 		period: ReportPeriod,
 		filters: ReportFilters = NO_REPORT_FILTERS,
+		comparison?: ReportComparisonKind,
 	): IncomeExpenseReport {
 		const range = this.resolveRange(budgetId, period);
 		const filter = loadReportFilter(this.db, budgetId, filters);
-		return computeIncomeExpense(this.db, budgetId, range, filter);
+		const compute = (over: ReportDateRange) =>
+			computeIncomeExpense(this.db, budgetId, over, filter);
+		return {
+			...compute(range),
+			comparison: this.compare(
+				budgetId,
+				period,
+				range,
+				comparison,
+				(over) => compute(over).total,
+			),
+		};
 	}
 
 	/** The ledger lines behind one figure of a report with this period and filters. */
@@ -137,19 +176,38 @@ export class ReportService {
 		budgetId: string,
 		period: ReportPeriod,
 		filters: ReportFilters = NO_REPORT_FILTERS,
+		comparison?: ReportComparisonKind,
 	): Promise<NetWorthReport> {
 		const range = this.resolveRange(budgetId, period);
 		const filter = loadReportFilter(this.db, budgetId, filters);
 		const today = this.today(budgetId);
 		await this.fxRates.refreshBudgetRates(budgetId);
-		return computeNetWorth(
-			this.db,
-			this.resolvers,
-			budgetId,
-			range,
-			filter,
-			today,
-		);
+		return {
+			...computeNetWorth(
+				this.db,
+				this.resolvers,
+				budgetId,
+				range,
+				filter,
+				today,
+			),
+			// Net Worth compares the balances at the end of each period.
+			comparison: this.compare(
+				budgetId,
+				period,
+				range,
+				comparison,
+				({ endDate }) =>
+					computeBalanceTotals(
+						this.db,
+						this.resolvers,
+						budgetId,
+						endDate,
+						filter,
+						today,
+					),
+			),
+		};
 	}
 
 	/**
@@ -176,6 +234,25 @@ export class ReportService {
 			filter,
 			null,
 		);
+	}
+
+	private compare<Figure extends string>(
+		budgetId: string,
+		period: ReportPeriod,
+		range: ReportDateRange,
+		kind: ReportComparisonKind | undefined,
+		figuresFor: (range: ReportDateRange) => Record<Figure, Minor>,
+	): ReportComparison<Figure> | undefined {
+		if (kind === undefined) return undefined;
+		// All Time has no earlier period, however far back an offset may reach.
+		if (period.kind === "relative" && period.preset === "all_time") {
+			return { status: "no_earlier_data" };
+		}
+		const windows = reportComparisonWindows(kind, range, {
+			today: this.today(budgetId),
+			earliestDay: this.earliestDay(budgetId),
+		});
+		return compareReportFigures(windows, figuresFor);
 	}
 
 	/** The current day in the Budget's timezone. */

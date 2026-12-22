@@ -2,6 +2,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import type { FreshStartReviewStepId } from "./budget";
 import type { Month } from "./common";
 import type { TransactionListFilter } from "./ledger";
+import type { ReportComparisonKind } from "./report-comparison";
 import type { ReportDrillDownTargetInput } from "./report-drill-down";
 import type { ReportFilters } from "./report-filters";
 import type { ReportPeriod } from "./report-period";
@@ -115,19 +116,48 @@ export const queryKeys = {
 		budgetId: string,
 		period: ReportPeriod,
 		filters: ReportFilters,
-	) => [...reports(budgetId), "spending-breakdown", period, filters] as const,
+		comparison?: ReportComparisonKind,
+	) =>
+		[
+			...reports(budgetId),
+			"spending-breakdown",
+			period,
+			filters,
+			comparison,
+		] as const,
 	spendingTrends: (
 		budgetId: string,
 		period: ReportPeriod,
 		filters: ReportFilters,
-	) => [...reports(budgetId), "spending-trends", period, filters] as const,
+		comparison?: ReportComparisonKind,
+	) =>
+		[
+			...reports(budgetId),
+			"spending-trends",
+			period,
+			filters,
+			comparison,
+		] as const,
 	incomeExpense: (
 		budgetId: string,
 		period: ReportPeriod,
 		filters: ReportFilters,
-	) => [...reports(budgetId), "income-expense", period, filters] as const,
-	netWorth: (budgetId: string, period: ReportPeriod, filters: ReportFilters) =>
-		[...reports(budgetId), "net-worth", period, filters] as const,
+		comparison?: ReportComparisonKind,
+	) =>
+		[
+			...reports(budgetId),
+			"income-expense",
+			period,
+			filters,
+			comparison,
+		] as const,
+	netWorth: (
+		budgetId: string,
+		period: ReportPeriod,
+		filters: ReportFilters,
+		comparison?: ReportComparisonKind,
+	) =>
+		[...reports(budgetId), "net-worth", period, filters, comparison] as const,
 	/** `search` comes last, so the keys of one figure differ only there. */
 	reportDrillDown: (
 		budgetId: string,

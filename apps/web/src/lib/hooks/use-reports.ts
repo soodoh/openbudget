@@ -6,6 +6,7 @@ import type {
 	SpendingTrendsReport,
 } from "@/lib/contracts/planning";
 import { queryKeys } from "@/lib/contracts/query-keys";
+import type { ReportComparisonKind } from "@/lib/contracts/report-comparison";
 import {
 	type ReportDrillDown,
 	type ReportDrillDownTargetInput,
@@ -46,68 +47,108 @@ function reportParams(period: ReportPeriod, filters: ReportFilters) {
 	return params;
 }
 
+/**
+ * A report with its headline comparison. It stays on screen while only the
+ * comparison changes; `queryKey` ends with the comparison for that.
+ */
+function useComparedReport<T>(
+	budgetId: string,
+	report: string,
+	queryKey: readonly unknown[],
+	period: ReportPeriod,
+	filters: ReportFilters,
+	comparison: ReportComparisonKind,
+	fallbackMessage: string,
+) {
+	const reportKey = hashKey(queryKey.slice(0, -1));
+	return useQuery({
+		queryKey,
+		queryFn: () => {
+			const params = reportParams(period, filters);
+			params.set("comparison", comparison);
+			return fetchReport<T>(
+				`/api/budgets/${budgetId}/reports/${report}?${params}`,
+				fallbackMessage,
+			);
+		},
+		placeholderData: <Data>(
+			previous: Data | undefined,
+			previousQuery: { queryKey: readonly unknown[] } | undefined,
+		) =>
+			previousQuery &&
+			hashKey(previousQuery.queryKey.slice(0, -1)) === reportKey
+				? previous
+				: undefined,
+		enabled: Boolean(budgetId),
+	});
+}
+
 export function useSpendingBreakdown(
 	budgetId: string,
 	period: ReportPeriod,
 	filters: ReportFilters,
+	comparison: ReportComparisonKind,
 ) {
-	return useQuery({
-		queryKey: queryKeys.spendingBreakdown(budgetId, period, filters),
-		queryFn: () =>
-			fetchReport<SpendingBreakdownReport>(
-				`/api/budgets/${budgetId}/reports/spending-breakdown?${reportParams(period, filters)}`,
-				"Failed to fetch spending breakdown report",
-			),
-		enabled: Boolean(budgetId),
-	});
+	return useComparedReport<SpendingBreakdownReport>(
+		budgetId,
+		"spending-breakdown",
+		queryKeys.spendingBreakdown(budgetId, period, filters, comparison),
+		period,
+		filters,
+		comparison,
+		"Failed to fetch spending breakdown report",
+	);
 }
 
 export function useSpendingTrends(
 	budgetId: string,
 	period: ReportPeriod,
 	filters: ReportFilters,
+	comparison: ReportComparisonKind,
 ) {
-	return useQuery({
-		queryKey: queryKeys.spendingTrends(budgetId, period, filters),
-		queryFn: () =>
-			fetchReport<SpendingTrendsReport>(
-				`/api/budgets/${budgetId}/reports/spending-trends?${reportParams(period, filters)}`,
-				"Failed to fetch spending trends report",
-			),
-		enabled: Boolean(budgetId),
-	});
+	return useComparedReport<SpendingTrendsReport>(
+		budgetId,
+		"spending-trends",
+		queryKeys.spendingTrends(budgetId, period, filters, comparison),
+		period,
+		filters,
+		comparison,
+		"Failed to fetch spending trends report",
+	);
 }
 
 export function useIncomeExpense(
 	budgetId: string,
 	period: ReportPeriod,
 	filters: ReportFilters,
+	comparison: ReportComparisonKind,
 ) {
-	return useQuery({
-		queryKey: queryKeys.incomeExpense(budgetId, period, filters),
-		queryFn: () =>
-			fetchReport<IncomeExpenseReport>(
-				`/api/budgets/${budgetId}/reports/income-expense?${reportParams(period, filters)}`,
-				"Failed to fetch income vs expense report",
-			),
-		enabled: Boolean(budgetId),
-	});
+	return useComparedReport<IncomeExpenseReport>(
+		budgetId,
+		"income-expense",
+		queryKeys.incomeExpense(budgetId, period, filters, comparison),
+		period,
+		filters,
+		comparison,
+		"Failed to fetch income vs expense report",
+	);
 }
 
 export function useNetWorth(
 	budgetId: string,
 	period: ReportPeriod,
 	filters: ReportFilters,
+	comparison: ReportComparisonKind,
 ) {
-	return useQuery({
-		queryKey: queryKeys.netWorth(budgetId, period, filters),
-		queryFn: () =>
-			fetchReport<NetWorthReport>(
-				`/api/budgets/${budgetId}/reports/net-worth?${reportParams(period, filters)}`,
-				"Failed to fetch net worth report",
-			),
-		enabled: Boolean(budgetId),
-	});
+	return useComparedReport<NetWorthReport>(
+		budgetId,
+		"net-worth",
+		queryKeys.netWorth(budgetId, period, filters, comparison),
+		period,
+		filters,
+		comparison,
+		"Failed to fetch net worth report",
+	);
 }
 
 /**

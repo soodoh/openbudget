@@ -21,6 +21,10 @@ import type {
 	SpendingBreakdownReport,
 	SpendingTrendsReport,
 } from "@/lib/contracts/planning";
+import type {
+	ReportComparison,
+	ReportComparisonKind,
+} from "@/lib/contracts/report-comparison";
 import type { ReportDrillDown } from "@/lib/contracts/report-drill-down";
 import { ThemeProvider } from "@/lib/theme";
 import { Route as ReportsRoute } from "@/routes/_authenticated/budgets/$budgetId/reports";
@@ -272,7 +276,7 @@ const MAY_NET_WORTH: NetWorthPoint[] = [
 ];
 
 export const requestUrl = (report: string, query: string) =>
-	`/api/budgets/report-budget/reports/${report}?${query}`;
+	`/api/budgets/report-budget/reports/${report}?${query}&comparison=prior_period`;
 
 /**
  * Answers every report, for May 2026 or the custom dates asked for, the lists
@@ -302,6 +306,7 @@ export function stubReports({
 	}),
 	positiveInflowCategories = [],
 	netWorth = MAY_NET_WORTH,
+	comparison,
 }: {
 	mode?: BudgetMode;
 	role?: BudgetRole;
@@ -314,6 +319,11 @@ export function stubReports({
 	) => Pick<SpendingTrendsReport, "months" | "groups">;
 	positiveInflowCategories?: SpendingBreakdownReport["positiveInflowCategories"];
 	netWorth?: NetWorthPoint[];
+	/** Each report's headline comparison, by the kind the request asks for. */
+	comparison?: (
+		report: string,
+		kind: ReportComparisonKind,
+	) => ReportComparison | undefined;
 } = {}) {
 	const requests = vi.fn(async (url: string) => {
 		const [path, query] = url.split("?");
@@ -336,8 +346,16 @@ export function stubReports({
 				},
 			]);
 		if (path.endsWith("/drill-down")) return Response.json(drillDown(params));
+		const compared = comparison?.(
+			path.split("/").at(-1) ?? "",
+			params.get("comparison") as ReportComparisonKind,
+		);
 		if (path.endsWith("/spending-trends"))
-			return Response.json({ ...range, ...trends(params) });
+			return Response.json({
+				...range,
+				...trends(params),
+				comparison: compared,
+			});
 		if (path.endsWith("/spending-breakdown"))
 			return Response.json({
 				...range,
@@ -346,11 +364,20 @@ export function stubReports({
 					{ categoryId: "dining", categoryName: "Dining Out", amount: 12050 },
 				],
 				positiveInflowCategories,
+				comparison: compared,
 			});
 		if (path.endsWith("/income-expense"))
-			return Response.json({ ...incomeExpense, ...range });
+			return Response.json({
+				...incomeExpense,
+				...range,
+				comparison: compared,
+			});
 		if (path.endsWith("/net-worth"))
-			return Response.json({ ...range, points: netWorth });
+			return Response.json({
+				...range,
+				points: netWorth,
+				comparison: compared,
+			});
 		if (path.endsWith("/accounts")) return Response.json(ACCOUNTS);
 		if (path.endsWith("/grid")) return Response.json({ groups: GROUPS });
 		if (path.endsWith("/payees")) return Response.json(PAYEES);

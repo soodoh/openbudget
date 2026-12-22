@@ -21,8 +21,14 @@ export function SpendingBreakdown({
 	period,
 	filters,
 	filtered,
+	comparison,
 }: ReportProps) {
-	const { data, error } = useSpendingBreakdown(budgetId, period, filters);
+	const { data, error } = useSpendingBreakdown(
+		budgetId,
+		period,
+		filters,
+		comparison,
+	);
 	const formatAmount = useReportAmount(currency);
 	if (error) return <ReportError error={error} />;
 	if (!data) return <ReportLoading />;
@@ -72,9 +78,12 @@ export function SpendingBreakdown({
 	return (
 		<ReportBody range={data}>
 			<ReportStats
+				comparison={data.comparison}
+				currency={currency}
 				stats={[
 					{
 						label: "Total Spending",
+						measure: { figure: ({ total }) => total, better: "lower" },
 						value: (
 							<ReportFigure
 								id="spending-total"
