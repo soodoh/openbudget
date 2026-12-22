@@ -24,6 +24,7 @@ import {
 } from "@/components/ui/select";
 import type { GridGroup, MemberAvatarDto } from "@/lib/contracts/budget";
 import {
+	accountClassificationLabel,
 	autofillCategoryId,
 	type BudgetMode,
 	isCrossBoundaryTransfer,
@@ -858,7 +859,9 @@ export function TransactionFormRow({
 									{transferTargets.map((acc) => (
 										<SelectItem key={acc.id} value={acc.id}>
 											Transfer : {acc.name}
-											{acc.onBudget ? "" : " (Tracking)"}
+											{acc.onBudget
+												? ""
+												: ` (${accountClassificationLabel(acc)})`}
 										</SelectItem>
 									))}
 								</SelectContent>
@@ -912,7 +915,7 @@ export function TransactionFormRow({
 														<span>Transfer : {acc.name}</span>
 														{!acc.onBudget && (
 															<span className="ml-auto text-xs text-muted-foreground">
-																Tracking
+																{accountClassificationLabel(acc)}
 															</span>
 														)}
 													</button>

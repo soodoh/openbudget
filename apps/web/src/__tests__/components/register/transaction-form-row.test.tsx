@@ -763,6 +763,51 @@ describe("TransactionFormRow hidden payees", () => {
 	});
 });
 
+describe("TransactionFormRow transfer target labels", () => {
+	async function renderWithTarget(target: AccountSummary) {
+		await render(
+			<TransactionFormRow
+				budgetId="budget-1"
+				accounts={[accounts[0], target]}
+				groups={groups}
+				currency="USD"
+				defaultAccountId="acc-checking"
+				mode="create"
+				onCancel={vi.fn()}
+			/>,
+		);
+	}
+
+	it.each([
+		{ type: "inv_brokerage", onBudget: false, suffix: " (Investment)" },
+		{ type: "loan_mortgage", onBudget: false, suffix: " (Loan)" },
+		{ type: "other_asset", onBudget: false, suffix: " (Tracking)" },
+		{ type: "savings", onBudget: true, suffix: "" },
+	] as const)(
+		"labels a $type transfer target '$suffix' in the suggestions and account select",
+		async ({ type, onBudget, suffix }) => {
+			await renderWithTarget(
+				makeAccount({ id: "acc-target", name: "Target", type, onBudget }),
+			);
+			const tag = suffix.replace(/[ ()]/g, "");
+
+			await page.getByLabelText("Payee").click();
+			const suggestion = page.getByRole("option", {
+				name: /Transfer : Target/,
+			});
+			await expect
+				.element(suggestion)
+				.toHaveTextContent(`Transfer : Target${tag}`);
+			await suggestion.click();
+
+			await page.getByLabelText("Transfer account").click();
+			await expect
+				.element(page.getByRole("option", { name: /Transfer : Target/ }))
+				.toHaveTextContent(`Transfer : Target${suffix}`);
+		},
+	);
+});
+
 describe("TransactionFormRow uncategorized label", () => {
 	it.each([
 		{ mode: "zero_based", label: "Ready to Assign" },
