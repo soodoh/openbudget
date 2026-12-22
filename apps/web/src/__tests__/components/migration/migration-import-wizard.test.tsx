@@ -6,6 +6,7 @@ import { MigrationImportWizard } from "@/components/migration/migration-import-w
 import type {
 	MigrationCommitResult,
 	MigrationPreview,
+	MigrationPreviewCounts,
 	YnabImportOptions,
 	YnabPlanSummary,
 } from "@/lib/contracts/migration";
@@ -52,6 +53,8 @@ const preview: MigrationPreview = {
 		splits: 2,
 		transfers: 1,
 		assignedMonths: 2,
+		plannedMonths: 0,
+		plannedEntries: 0,
 		targets: 1,
 		targetSnoozes: 0,
 		investmentHoldings: 0,
@@ -142,6 +145,8 @@ const monarchPreview: MigrationPreview = {
 		splits: 0,
 		transfers: 1,
 		assignedMonths: 0,
+		plannedMonths: 0,
+		plannedEntries: 0,
 		targets: 0,
 		targetSnoozes: 0,
 		investmentHoldings: 0,
@@ -275,6 +280,8 @@ const ynabPreview: MigrationPreview = {
 		splits: 2,
 		transfers: 1,
 		assignedMonths: 3,
+		plannedMonths: 0,
+		plannedEntries: 0,
 		targets: 0,
 		targetSnoozes: 0,
 		investmentHoldings: 0,
@@ -724,6 +731,216 @@ it("preserves and individually removes multiple Monarch CSV files sharing the sa
 	);
 });
 
+const BUDGET_CSV = "Category Group,Category,2026-02\nIncome,Paycheck,$4000";
+
+/** Previews a Monarch bundle, with Planned data only when it has a Budget CSV. */
+function stubMonarchBudgetPreview(
+	respond?: (body: {
+		bundle: { budgetFile?: { contents: string } };
+	}) => Response | undefined,
+) {
+	const previewBodies: unknown[] = [];
+	const commitBodies: unknown[] = [];
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async (url: string, init: RequestInit) => {
+			const body = JSON.parse(String(init.body));
+			if (url !== "/api/budgets/import/preview") {
+				commitBodies.push(body);
+				return Response.json(
+					{ id: "new-monarch-budget", name: body.name, mode: "forecast" },
+					{ status: 201 },
+				);
+			}
+			previewBodies.push(body);
+			const custom = respond?.(body);
+			if (custom) return custom;
+			if (!body.bundle.budgetFile) return Response.json(monarchPreview);
+			return Response.json({
+				...monarchPreview,
+				counts: {
+					...(monarchPreview.counts as MigrationPreviewCounts),
+					plannedMonths: 2,
+					plannedEntries: 4,
+				},
+				categoryGroups: [
+					{
+						name: "Income",
+						kind: "income",
+						categories: [{ name: "Paycheck", flexBucket: "flex" }],
+					},
+					{
+						name: "Food & Dining",
+						kind: "expense",
+						categories: [{ name: "Groceries", flexBucket: "non_monthly" }],
+					},
+				],
+			} satisfies MigrationPreview);
+		}),
+	);
+	return { previewBodies, commitBodies };
+}
+
+const TX_FILE = { fileName: "tx.csv", contents: "Date,Account,Amount\n" };
+const BUDGET_FILE = { fileName: "budget.csv", contents: BUDGET_CSV };
+
+async function uploadMonarchTransactions() {
+	await page.getByRole("radio", { name: "Monarch Money" }).click();
+	await page
+		.getByLabelText("Choose Monarch Transactions CSV files")
+		.upload(
+			new File([TX_FILE.contents], TX_FILE.fileName, { type: "text/csv" }),
+		);
+}
+
+async function uploadMonarchBudget(contents = BUDGET_CSV) {
+	await page
+		.getByLabelText("Choose Monarch Budget CSV file")
+		.upload(new File([contents], "budget.csv", { type: "text/csv" }));
+}
+
+it("previews and commits a Monarch bundle with the optional Budget CSV", async () => {
+	const { previewBodies, commitBodies } = stubMonarchBudgetPreview();
+	const { onCommitted } = await renderWizard();
+
+	await uploadMonarchTransactions();
+	const remove = page.getByRole("button", {
+		name: "Remove Budget CSV budget.csv",
+	});
+	await uploadMonarchBudget();
+	await expect.element(page.getByText("budget.csv")).toBeVisible();
+	await remove.click();
+	await expect.element(page.getByText("budget.csv")).not.toBeInTheDocument();
+	await uploadMonarchBudget();
+	await expect.element(remove).toBeVisible();
+	expect(previewBodies).toEqual([]);
+	await page.getByRole("button", { name: "Preview Import" }).click();
+
+	const counts = page.getByRole("table", { name: "Import counts" });
+	await expect
+		.element(counts.getByRole("row", { name: "Months with Planned 2" }))
+		.toBeVisible();
+	await expect
+		.element(counts.getByRole("row", { name: "Planned entries 4" }))
+		.toBeVisible();
+	const hierarchy = page.getByRole("list", {
+		name: "Category Groups & Categories",
+	});
+	await expect
+		.element(hierarchy.getByRole("listitem").nth(0))
+		.toHaveTextContent("IncomeIncomePaycheck");
+	await expect
+		.element(hierarchy.getByRole("listitem").nth(1))
+		.toHaveTextContent("Food & DiningExpenseGroceries · Non-Monthly");
+
+	await page.getByRole("button", { name: "Import Budget" }).click();
+	await vi.waitFor(() =>
+		expect(onCommitted).toHaveBeenCalledWith("new-monarch-budget"),
+	);
+	const bundle = { transactionsFiles: [TX_FILE], budgetFile: BUDGET_FILE };
+	expect(previewBodies).toEqual([{ source: "monarch", bundle }]);
+	expect(commitBodies).toEqual([
+		{ source: "monarch", bundle, name: "Monarch Money" },
+	]);
+});
+
+it("re-stages the Monarch preview when the Budget CSV is added or removed there, keeping the Budget name", async () => {
+	const { previewBodies } = stubMonarchBudgetPreview();
+	await renderWizard();
+	await uploadMonarchTransactions();
+	await page.getByRole("button", { name: "Preview Import" }).click();
+	await page.getByLabelText("Budget Name").fill("Household");
+
+	const counts = page.getByRole("table", { name: "Import counts" });
+	await uploadMonarchBudget();
+	await expect
+		.element(counts.getByRole("row", { name: "Planned entries 4" }))
+		.toBeVisible();
+	await page
+		.getByRole("button", { name: "Remove Budget CSV budget.csv" })
+		.click();
+	await expect
+		.element(counts.getByRole("row", { name: "Planned entries 0" }))
+		.toBeVisible();
+
+	await expect
+		.element(page.getByLabelText("Budget Name"))
+		.toHaveValue("Household");
+	expect(previewBodies).toEqual([
+		{ source: "monarch", bundle: { transactionsFiles: [TX_FILE] } },
+		{
+			source: "monarch",
+			bundle: { transactionsFiles: [TX_FILE], budgetFile: BUDGET_FILE },
+		},
+		{ source: "monarch", bundle: { transactionsFiles: [TX_FILE] } },
+	]);
+});
+
+it("lets the user remove a malformed Budget CSV from the blocked Monarch preview", async () => {
+	stubMonarchBudgetPreview(({ bundle }) =>
+		bundle.budgetFile
+			? Response.json({
+					...monarchPreview,
+					canCommit: false,
+					errors: ["budget.csv: CSV file is empty."],
+					warnings: [],
+					budget: null,
+					modeSummary: null,
+					counts: null,
+					accounts: [],
+					categoryGroups: [],
+					tags: [],
+					memberAttribution: [],
+					transferPairing: null,
+				} satisfies MigrationPreview)
+			: undefined,
+	);
+	await renderWizard();
+	await uploadMonarchTransactions();
+	await uploadMonarchBudget("\n");
+	await page.getByRole("button", { name: "Preview Import" }).click();
+
+	await expect
+		.element(page.getByText("budget.csv: CSV file is empty."))
+		.toBeVisible();
+	const importButton = page.getByRole("button", { name: "Import Budget" });
+	await expect.element(importButton).toBeDisabled();
+
+	await page
+		.getByRole("button", { name: "Remove Budget CSV budget.csv" })
+		.click();
+	await expect
+		.element(page.getByLabelText("Budget Name"))
+		.toHaveValue("Monarch Money");
+	await expect.element(importButton).toBeEnabled();
+});
+
+it("blocks the Monarch commit when re-staging with a Budget CSV fails", async () => {
+	stubMonarchBudgetPreview(({ bundle }) =>
+		bundle.budgetFile
+			? Response.json({ error: "The upload is too large" }, { status: 413 })
+			: undefined,
+	);
+	await renderWizard();
+	await uploadMonarchTransactions();
+	await page.getByRole("button", { name: "Preview Import" }).click();
+	const importButton = page.getByRole("button", { name: "Import Budget" });
+	await expect.element(importButton).toBeEnabled();
+
+	await uploadMonarchBudget();
+	await expect.element(page.getByRole("alert").last()).toBeVisible();
+	await expect.element(page.getByText("The upload is too large")).toBeVisible();
+	await expect.element(importButton).toBeDisabled();
+
+	await page.getByRole("button", { name: "Back to files" }).click();
+	await expect
+		.element(page.getByRole("button", { name: "Preview Import" }))
+		.toBeVisible();
+	await expect
+		.element(page.getByRole("button", { name: "Remove Budget CSV budget.csv" }))
+		.toBeVisible();
+});
+
 it("renders OpenBudget backup previews with duplicate Category Group, Category, and Tag names without key collisions", async () => {
 	stubApi({
 		...preview,
@@ -1057,6 +1274,8 @@ it("switches between Connect YNAB API (PAT) and Upload YNAB Export ZIP tabs, pre
 			splits: 2,
 			transfers: 1,
 			assignedMonths: 1,
+			plannedMonths: 0,
+			plannedEntries: 0,
 			targets: 0,
 			targetSnoozes: 0,
 			investmentHoldings: 0,
