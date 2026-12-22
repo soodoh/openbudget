@@ -201,6 +201,29 @@ describe("in-app report routes", () => {
 		},
 	);
 
+	it.each(ENDPOINTS)(
+		"%s takes a Flex Bucket filter in Forecast Mode, and answers 422 in Zero-Based Mode",
+		async (report) => {
+			const zeroBasedId = new BudgetService(db).create(userId, {
+				name: "Envelopes",
+			}).id;
+			const handler = await loadHandler(report);
+			const query = `${new URLSearchParams({
+				preset: "last_year",
+				filters: '{"include":{"flexBuckets":["fixed"]}}',
+				// Only the drill-down reads it.
+				target: "{}",
+			})}`;
+
+			expect((await get(handler, query)).status).toBe(200);
+			const refused = await get(handler, query, zeroBasedId);
+			expect(refused.status).toBe(422);
+			expect(await refused.json()).toEqual({
+				error: "The Flex Bucket filter is only available in Forecast Mode",
+			});
+		},
+	);
+
 	it("drill-down reads its target, search and cursor, and refuses malformed ones", async () => {
 		db.insert(schema.financialAccount)
 			.values({ id: "checking", budgetId, name: "Checking", type: "checking" })
