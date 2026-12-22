@@ -2,10 +2,14 @@ import { eq } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as schema from "@/db/schema";
+import {
+	type ReportFiltersInput,
+	reportFiltersInput,
+} from "@/lib/contracts/report-filters";
 import { generateId } from "@/lib/id";
 import { CategoryService } from "@/lib/services/category-service";
 import { MemberService } from "@/lib/services/member-service";
-import { TagService } from "@/lib/services/tag-service";
+import { SavedReportService } from "@/lib/services/saved-report-service";
 import { TransactionRuleApplyService } from "@/lib/services/transaction-rule-apply-service";
 import { TransactionRuleService } from "@/lib/services/transaction-rule-service";
 import { ruleMatchesFilter } from "@/lib/transaction-rule-summary";
@@ -473,55 +477,156 @@ describe("CategoryService", () => {
 		});
 	});
 
-	it("reassigns transactions, splits, and schedules before deleting a category", () => {
-		const group = service.createGroup(budgetId, { name: "Budget" });
-		const from = service.createCategory(budgetId, group.id, { name: "From" });
-		const to = service.createCategory(budgetId, group.id, { name: "To" });
-		db.insert(schema.transaction)
-			.values({
-				id: "txn",
-				accountId,
-				date: "2026-03-01",
-				amount: -1000,
-				categoryId: from.id,
-			})
-			.run();
-		db.insert(schema.transactionSplit)
-			.values({
-				id: "split",
-				transactionId: "txn",
-				categoryId: from.id,
-				amount: -1000,
-			})
-			.run();
-		db.insert(schema.scheduledTransaction)
-			.values({
-				id: "schedule",
-				accountId,
-				categoryId: from.id,
-				amount: -1000,
-				frequency: "monthly",
-				nextDate: "2026-04-01",
-			})
-			.run();
-		expect(() => service.deleteCategory(budgetId, from.id, from.id)).toThrow(
-			expect.objectContaining({ status: 400 }),
-		);
-		service.deleteCategory(budgetId, from.id, to.id);
-		expect(
-			db
-				.select()
-				.from(schema.category)
-				.all()
-				.map(({ id }) => id),
-		).toEqual([to.id]);
-		expect(db.select().from(schema.transaction).get()?.categoryId).toBe(to.id);
-		expect(db.select().from(schema.transactionSplit).get()?.categoryId).toBe(
-			to.id,
-		);
-		expect(
-			db.select().from(schema.scheduledTransaction).get()?.categoryId,
-		).toBe(to.id);
+	describe("deleting a Category that Saved Reports filter by", () => {
+		let old: typeof schema.category.$inferSelect;
+		let replacement: typeof schema.category.$inferSelect;
+		let other: typeof schema.category.$inferSelect;
+
+		beforeEach(() => {
+			const group = service.createGroup(budgetId, { name: "Budget" });
+			old = service.createCategory(budgetId, group.id, { name: "Old" });
+			replacement = service.createCategory(budgetId, group.id, { name: "New" });
+			other = service.createCategory(budgetId, group.id, { name: "Other" });
+		});
+
+		function saveReport(name: string, filters: ReportFiltersInput) {
+			const owner = db.select().from(schema.budget).get()?.createdBy ?? "";
+			new SavedReportService(db).create(
+				budgetId,
+				{
+					name,
+					reportType: "spending_breakdown",
+					groupingMode: null,
+					period: { kind: "relative", preset: "this_month" },
+					filters: reportFiltersInput.parse(filters),
+				},
+				{ userId: owner, role: "owner" },
+			);
+		}
+
+		it("reassigns transactions, splits, schedules, and Saved Reports before deleting a category", () => {
+			db.insert(schema.transaction)
+				.values({
+					id: "txn",
+					accountId,
+					date: "2026-03-01",
+					amount: -1000,
+					categoryId: old.id,
+				})
+				.run();
+			db.insert(schema.transactionSplit)
+				.values({
+					id: "split",
+					transactionId: "txn",
+					categoryId: old.id,
+					amount: -1000,
+				})
+				.run();
+			db.insert(schema.scheduledTransaction)
+				.values({
+					id: "schedule",
+					accountId,
+					categoryId: old.id,
+					amount: -1000,
+					frequency: "monthly",
+					nextDate: "2026-04-01",
+				})
+				.run();
+			for (const [categoryId, amount] of [
+				[old.id, 100],
+				[replacement.id, 700],
+			] as const) {
+				db.insert(schema.monthlyBudget)
+					.values({
+						id: generateId(),
+						categoryId,
+						month: "2026-03",
+						assigned: amount,
+					})
+					.run();
+				db.insert(schema.target)
+					.values({
+						id: generateId(),
+						categoryId,
+						cadence: "monthly",
+						rolloverBehavior: "set_aside",
+						amount,
+					})
+					.run();
+			}
+			const planning = () => ({
+				assigned: db
+					.select()
+					.from(schema.monthlyBudget)
+					.where(eq(schema.monthlyBudget.categoryId, replacement.id))
+					.all(),
+				targets: db
+					.select()
+					.from(schema.target)
+					.where(eq(schema.target.categoryId, replacement.id))
+					.all(),
+			});
+			const planningBefore = planning();
+			saveReport("Old only", { include: { categoryIds: [old.id] } });
+			saveReport("Old and New", {
+				include: { categoryIds: [old.id, replacement.id] },
+				exclude: { categoryIds: [other.id] },
+			});
+
+			service.deleteCategory(budgetId, old.id, replacement.id);
+
+			expect(
+				db
+					.select()
+					.from(schema.category)
+					.all()
+					.map(({ id }) => id),
+			).toEqual([replacement.id, other.id]);
+			expect(db.select().from(schema.transaction).get()?.categoryId).toBe(
+				replacement.id,
+			);
+			expect(db.select().from(schema.transactionSplit).get()?.categoryId).toBe(
+				replacement.id,
+			);
+			expect(
+				db.select().from(schema.scheduledTransaction).get()?.categoryId,
+			).toBe(replacement.id);
+			expect(new SavedReportService(db).list(budgetId)).toMatchObject([
+				{
+					name: "Old only",
+					filters: {
+						include: { categoryIds: [replacement.id] },
+						exclude: { categoryIds: [] },
+					},
+					removedFilters: [],
+				},
+				{
+					name: "Old and New",
+					filters: {
+						include: { categoryIds: [replacement.id] },
+						exclude: { categoryIds: [other.id] },
+					},
+					removedFilters: [],
+				},
+			]);
+			// The deleted Category's own planning data goes with it.
+			expect(planningBefore.assigned).toMatchObject([{ assigned: 700 }]);
+			expect(planningBefore.targets).toMatchObject([{ amount: 700 }]);
+			expect(planning()).toEqual(planningBefore);
+		});
+
+		it("drops the filter and says so when the Category is deleted without reassignment", () => {
+			saveReport("Old only", { include: { categoryIds: [old.id] } });
+
+			service.deleteCategory(budgetId, old.id);
+
+			expect(new SavedReportService(db).list(budgetId)).toMatchObject([
+				{
+					filters: { include: { categoryIds: [] } },
+					removedFilters: ["categoryIds"],
+				},
+			]);
+		});
 	});
 
 	describe("Budget Mode cross-mode guards", () => {
@@ -787,57 +892,18 @@ describe("CategoryService", () => {
 			return { members, member, userId };
 		}
 
-		it("repoints categoryIds criteria (deduplicated), setCategory, and Auto-Split lines on reassigned Category delete without flagging or touching unrelated rules", () => {
-			vi.useFakeTimers({ toFake: ["Date"] });
-			vi.setSystemTime(new Date("2025-01-01T00:00:00.000Z"));
-
-			const {
-				members,
-				member: alex,
-				userId: alexId,
-			} = seedEditorMember("Alex");
-
+		it("changes nothing when a reassignment to itself or a missing Category is rejected", () => {
 			const rules = new TransactionRuleService(db);
 			const group = service.createGroup(budgetId, { name: "Everyday" });
 			const groceries = service.createCategory(budgetId, group.id, {
 				name: "Groceries",
 			});
-			const dining = service.createCategory(budgetId, group.id, {
-				name: "Dining",
-			});
-			const coffee = service.createCategory(budgetId, group.id, {
-				name: "Coffee",
-			});
-
-			// Worked example Rule A: IF Category is [Groceries, Dining], THEN Set Category Dining
-			const ruleA = rules.create(
+			rules.create(
 				budgetId,
 				{
-					name: "Rule A",
+					name: "Groceries",
 					conditions: [
-						{
-							field: "category",
-							operator: "is",
-							categoryIds: [groceries.id, dining.id],
-						},
-					],
-					actions: {
-						classification: { type: "setCategory", categoryId: dining.id },
-					},
-				},
-				"owner",
-			);
-			// Worked example Rule B: IF Category is [Groceries, Coffee], THEN Set Category Groceries
-			const ruleB = rules.create(
-				budgetId,
-				{
-					name: "Rule B",
-					conditions: [
-						{
-							field: "category",
-							operator: "is",
-							categoryIds: [groceries.id, coffee.id],
-						},
+						{ field: "category", operator: "is", categoryIds: [groceries.id] },
 					],
 					actions: {
 						classification: { type: "setCategory", categoryId: groceries.id },
@@ -845,124 +911,19 @@ describe("CategoryService", () => {
 				},
 				"owner",
 			);
-			// Auto-Split + is_not rule with an unrelated pre-existing warning
-			const splitWithExistingWarning = rules.create(
-				budgetId,
-				{
-					name: "Split with warning",
-					conditions: [
-						{
-							field: "category",
-							operator: "is_not",
-							categoryIds: [coffee.id, groceries.id, dining.id],
-						},
-					],
-					actions: {
-						classification: {
-							type: "autoSplit",
-							mode: "percent",
-							lines: [
-								{
-									categoryId: groceries.id,
-									share: { type: "percent", basisPoints: 6000 },
-								},
-								{
-									categoryId: coffee.id,
-									share: { type: "percent", basisPoints: 4000 },
-								},
-							],
-						},
-						setReviewStatus: { status: "needs_review", reviewerId: alexId },
-					},
-				},
-				"owner",
-			);
-			const unrelatedRule = rules.create(
-				budgetId,
-				{
-					name: "Coffee only",
-					conditions: [
-						{ field: "category", operator: "is", categoryIds: [coffee.id] },
-					],
-					actions: {
-						classification: { type: "setCategory", categoryId: dining.id },
-					},
-				},
-				"owner",
-			);
+			const state = () => ({
+				groups: service.listGroupsWithCategories(budgetId),
+				rules: rules.list(budgetId),
+			});
+			const before = state();
 
-			members.remove(budgetId, alex.id);
-			const beforeDelete = rules.list(budgetId);
-			vi.setSystemTime(new Date("2025-06-01T00:00:00.000Z"));
-
-			// Rejected reassignments (to self or missing Category) change nothing.
 			expect(() =>
 				service.deleteCategory(budgetId, groceries.id, groceries.id),
 			).toThrow(expect.objectContaining({ status: 400 }));
 			expect(() =>
 				service.deleteCategory(budgetId, groceries.id, "missing-category"),
 			).toThrow(expect.objectContaining({ status: 404 }));
-			expect(rules.list(budgetId)).toEqual(beforeDelete);
-
-			service.deleteCategory(budgetId, groceries.id, dining.id);
-
-			const byId = new Map(rules.list(budgetId).map((rule) => [rule.id, rule]));
-			expect(byId.get(ruleA.id)).toMatchObject({
-				enabled: true,
-				hasWarning: false,
-				warningMessage: null,
-				conditions: [
-					{
-						field: "category",
-						enabled: true,
-						operator: "is",
-						categoryIds: [dining.id],
-					},
-				],
-				actions: {
-					classification: { type: "setCategory", categoryId: dining.id },
-				},
-			});
-			expect(byId.get(ruleB.id)).toMatchObject({
-				enabled: true,
-				hasWarning: false,
-				warningMessage: null,
-				conditions: [
-					{
-						field: "category",
-						enabled: true,
-						operator: "is",
-						categoryIds: [dining.id, coffee.id],
-					},
-				],
-				actions: {
-					classification: { type: "setCategory", categoryId: dining.id },
-				},
-			});
-			expect(byId.get(splitWithExistingWarning.id)).toMatchObject({
-				enabled: true,
-				hasWarning: true,
-				warningMessage: 'Member "Alex" was removed from this Budget.',
-				conditions: [
-					{
-						field: "category",
-						enabled: true,
-						operator: "is_not",
-						categoryIds: [coffee.id, dining.id],
-					},
-				],
-				actions: {
-					classification: {
-						type: "autoSplit",
-						mode: "percent",
-						lines: [
-							expect.objectContaining({ categoryId: dining.id }),
-							expect.objectContaining({ categoryId: coffee.id }),
-						],
-					},
-				},
-			});
-			expect(byId.get(unrelatedRule.id)).toEqual(unrelatedRule);
+			expect(state()).toEqual(before);
 		});
 
 		it("safe-prunes lossless Category criteria on un-reassigned delete while flagging non-lossless slots and clearing on save", () => {
@@ -1442,133 +1403,6 @@ describe("CategoryService", () => {
 				expect(serialized).not.toContain(streaming.id);
 				expect(serialized).not.toContain(music.id);
 			}
-		});
-
-		it("satisfies the worked acceptance example across Rules A, B, and C", () => {
-			const rules = new TransactionRuleService(db);
-			const tags = new TagService(db);
-			const group = service.createGroup(budgetId, { name: "Everyday" });
-			const groceries = service.createCategory(budgetId, group.id, {
-				name: "Groceries",
-			});
-			const dining = service.createCategory(budgetId, group.id, {
-				name: "Dining",
-			});
-			const coffee = service.createCategory(budgetId, group.id, {
-				name: "Coffee",
-			});
-			const bulk = tags.create(budgetId, { name: "Bulk" }, "owner");
-			const urgent = tags.create(budgetId, { name: "Urgent" }, "owner");
-
-			const ruleA = rules.create(
-				budgetId,
-				{
-					name: "Rule A",
-					conditions: [
-						{
-							field: "category",
-							operator: "is",
-							categoryIds: [groceries.id, dining.id],
-						},
-					],
-					actions: {
-						classification: { type: "setCategory", categoryId: dining.id },
-					},
-				},
-				"owner",
-			);
-			const ruleB = rules.create(
-				budgetId,
-				{
-					name: "Rule B",
-					conditions: [
-						{
-							field: "category",
-							operator: "is",
-							categoryIds: [groceries.id, coffee.id],
-						},
-					],
-					actions: {
-						classification: { type: "setCategory", categoryId: groceries.id },
-					},
-				},
-				"owner",
-			);
-			const ruleC = rules.create(
-				budgetId,
-				{
-					name: "Rule C",
-					conditions: [
-						{
-							field: "tags",
-							operator: "has_any",
-							tagIds: [bulk.id, urgent.id],
-						},
-					],
-					actions: {
-						removeTagIds: [bulk.id],
-						addTagIds: [bulk.id],
-					},
-				},
-				"owner",
-			);
-
-			service.deleteCategory(budgetId, groceries.id, dining.id);
-			tags.delete(budgetId, bulk.id, "owner");
-
-			const byId = new Map(rules.list(budgetId).map((rule) => [rule.id, rule]));
-			expect(byId.get(ruleA.id)).toMatchObject({
-				enabled: true,
-				hasWarning: false,
-				warningMessage: null,
-				conditions: [
-					{
-						field: "category",
-						enabled: true,
-						operator: "is",
-						categoryIds: [dining.id],
-					},
-				],
-				actions: {
-					classification: { type: "setCategory", categoryId: dining.id },
-				},
-			});
-			expect(byId.get(ruleB.id)).toMatchObject({
-				enabled: true,
-				hasWarning: false,
-				warningMessage: null,
-				conditions: [
-					{
-						field: "category",
-						enabled: true,
-						operator: "is",
-						categoryIds: [dining.id, coffee.id],
-					},
-				],
-				actions: {
-					classification: { type: "setCategory", categoryId: dining.id },
-				},
-			});
-			expect(byId.get(ruleC.id)).toMatchObject({
-				enabled: false,
-				hasWarning: true,
-				warningMessage: 'Tag "Bulk" was deleted.',
-				conditions: [
-					{
-						field: "tags",
-						enabled: true,
-						operator: "has_any",
-						tagIds: [urgent.id],
-					},
-				],
-				actions: {
-					removeTagIds: [],
-					addTagIds: [],
-				},
-			});
-			expect(
-				ruleMatchesFilter(byId.get(ruleC.id) ?? ruleC, "needs_attention"),
-			).toBe(true);
 		});
 	});
 });

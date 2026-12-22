@@ -56,6 +56,7 @@ import {
 	type ScheduleStatus,
 	scheduleAutoPostLabel,
 	scheduledTransactionName,
+	scheduledTransferCategoryRule,
 	scheduleFrequencyLabel,
 	scheduleSplitLabel,
 	UNCATEGORIZED_TRANSACTION_LABELS,
@@ -70,6 +71,7 @@ import type {
 	ScheduledTransactionDto,
 	UpdateScheduledInput,
 } from "@/lib/contracts/planning";
+import { SCHEDULE_NEEDS_CATEGORY_REASON } from "@/lib/contracts/recurring";
 import { formatMinorForInput } from "@/lib/currency";
 import { useFormatAmount } from "@/lib/hide-amounts";
 import { usePayees } from "@/lib/hooks/use-payees";
@@ -319,6 +321,23 @@ export function ScheduledSection({
 										itemAccountClosed ||
 										destinationClosed ||
 										splitDestinationUnavailable;
+									const source = accountById.get(item.accountId);
+									const needsCategory = [item, ...item.splits].some(
+										({ transferAccountId, categoryId }) =>
+											categoryId === null &&
+											transferAccountId !== null &&
+											source !== undefined &&
+											scheduledTransferCategoryRule(
+												source,
+												accountById.get(transferAccountId),
+												budgetMode,
+											) === "required",
+									);
+									const enterNowProblem = cannotPost
+										? "Cannot enter occurrence for a closed or unavailable account"
+										: needsCategory
+											? SCHEDULE_NEEDS_CATEGORY_REASON
+											: undefined;
 									const transferName = item.transferAccountId
 										? (item.transferAccountName ?? "Transfer account")
 										: null;
@@ -407,12 +426,12 @@ export function ScheduledSection({
 																	type="button"
 																	variant="outline"
 																	size="xs"
-																	disabled={isBusy || cannotPost}
-																	title={
-																		cannotPost
-																			? "Cannot enter occurrence for a closed or unavailable account"
-																			: undefined
+																	disabled={
+																		isBusy || enterNowProblem !== undefined
 																	}
+																	title={enterNowProblem}
+																	// A disabled button must still show its title.
+																	className="disabled:pointer-events-auto"
 																	onClick={() => handleEnterNow(item)}
 																>
 																	<Play className="size-3" />

@@ -5,12 +5,9 @@ import {
 	goalFundAllocation,
 	goalLiabilityLink,
 } from "@/db/schema";
-import {
-	isTrackedByGoal,
-	liabilityAccountRefusal,
-} from "@/lib/contracts/goals";
+import { liabilityAccountRefusal } from "@/lib/contracts/goals";
 import { generateId } from "@/lib/id";
-import { isActiveGoal } from "./pay-down-goals";
+import { goalMonthlyPlanned } from "./pay-down-goals";
 import type { DbExecutor } from "./payee-service";
 
 /** The old→new id maps a Fresh Start built before it copies Goals. */
@@ -59,24 +56,23 @@ export function cloneGoals(
 			.from(goalLiabilityLink)
 			.where(eq(goalLiabilityLink.goalId, row.id))
 			.all();
-		const tracksALiability = links.some((link) => {
+		const carried = links.flatMap((link) => {
 			const account = accountsById.get(link.accountId);
-			return (
-				account !== undefined &&
-				isTrackedByGoal({
-					trackingPath: link.trackingPath,
-					ineligibleReason: liabilityAccountRefusal(account),
-				})
-			);
+			return account
+				? [
+						{
+							trackingPath: link.trackingPath,
+							ineligibleReason: liabilityAccountRefusal(account),
+						},
+					]
+				: [];
 		});
-		const plansNothing =
-			row.kind === "pay_down" && isActiveGoal(row) && !tracksALiability;
 		db.insert(goal)
 			.values({
 				...row,
 				id,
 				budgetId: targetBudgetId,
-				monthlyPlanned: plansNothing ? 0 : row.monthlyPlanned,
+				monthlyPlanned: goalMonthlyPlanned(row, carried),
 				createdAt: undefined,
 				updatedAt: undefined,
 			})

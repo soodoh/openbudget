@@ -658,13 +658,17 @@ describe("DashboardService", () => {
 		rec3.restore();
 
 		expect(noneVisible.payloads).toEqual({});
+		// The one account query counts open Investment Accounts, which decides
+		// whether the Widget Dock lists Investments Summary.
 		expect(
-			rec3.queries.some((sql) =>
+			rec3.queries.filter((sql) =>
 				/\b(financial_account|transaction|category|monthly_budget|scheduled_transaction|forecast_plan_entry|target)\b/i.test(
 					sql,
 				),
 			),
-		).toBe(false);
+		).toEqual([
+			expect.stringMatching(/^select count\(\*\) from "financial_account"/),
+		]);
 	});
 
 	it("isolates layout and visibility per member and allows Owner, Editor, and Viewer while rejecting non-members", async () => {

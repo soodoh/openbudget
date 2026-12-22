@@ -11,6 +11,7 @@ import {
 import { alias } from "drizzle-orm/sqlite-core";
 import {
 	category,
+	financialAccount,
 	goal,
 	goalLiabilityLink,
 	transaction,
@@ -37,7 +38,7 @@ import {
 import type { AccountSummary } from "@/lib/contracts/ledger";
 import { generateId } from "@/lib/id";
 import { buildForecastRows } from "@/lib/planning/forecast-month-engine";
-import { combinedMinimumPayment } from "@/lib/planning/pay-down-projection";
+import { combinedMinimumPayment } from "@/lib/planning/loan-planner";
 import { requireAccount } from "./account-service";
 import {
 	requireForecastCategory,
@@ -77,6 +78,71 @@ export function isActiveGoal(
 	row: Pick<GoalRow, "isArchived" | "isCompleted">,
 ): boolean {
 	return !row.isArchived && !row.isCompleted;
+}
+
+/**
+ * What a Goal plans each month. An active Pay Down Goal that tracks none of
+ * `liabilities` plans nothing, whatever it stores: an account can close or
+ * change type without the Goal being written.
+ */
+export function goalMonthlyPlanned(
+	row: Pick<GoalRow, "kind" | "isArchived" | "isCompleted" | "monthlyPlanned">,
+	liabilities: readonly Pick<
+		GoalLiabilityDto,
+		"trackingPath" | "ineligibleReason"
+	>[],
+): Minor {
+	const plansNothing =
+		row.kind === "pay_down" &&
+		isActiveGoal(row) &&
+		!liabilities.some(isTrackedByGoal);
+	return plansNothing ? 0 : row.monthlyPlanned;
+}
+
+/**
+ * Sum of what the Budget's active Goals plan each month, without the balances
+ * and loan terms a `LiabilityContext` loads.
+ */
+export function sumActiveGoalMonthlyPlanned(
+	db: DbExecutor,
+	budgetId: string,
+): Minor {
+	const links = db
+		.select({
+			goalId: goalLiabilityLink.goalId,
+			trackingPath: goalLiabilityLink.trackingPath,
+			type: financialAccount.type,
+			onBudget: financialAccount.onBudget,
+			closed: financialAccount.closed,
+		})
+		.from(goalLiabilityLink)
+		.innerJoin(goal, eq(goal.id, goalLiabilityLink.goalId))
+		.innerJoin(
+			financialAccount,
+			eq(financialAccount.id, goalLiabilityLink.accountId),
+		)
+		.where(eq(goal.budgetId, budgetId))
+		.all();
+	return db
+		.select()
+		.from(goal)
+		.where(eq(goal.budgetId, budgetId))
+		.all()
+		.filter(isActiveGoal)
+		.reduce(
+			(sum, row) =>
+				sum +
+				goalMonthlyPlanned(
+					row,
+					links
+						.filter(({ goalId }) => goalId === row.id)
+						.map((link) => ({
+							trackingPath: link.trackingPath,
+							ineligibleReason: liabilityAccountRefusal(link),
+						})),
+				),
+			0,
+		);
 }
 
 /** What is owed on a liability, whose balance is negative while in debt. */
@@ -433,9 +499,8 @@ export function setLiabilityTrackingPath(
 	}
 	const liabilities = () =>
 		loadGoalLiabilities(tx, context).get(goalRow.id) ?? [];
-	const current = liabilities().find(
-		(liability) => liability.accountId === accountId,
-	);
+	const before = liabilities();
+	const current = before.find((liability) => liability.accountId === accountId);
 	if (!current) {
 		throw new ServiceError(404, "This liability isn't linked to the Goal");
 	}
@@ -482,7 +547,7 @@ export function setLiabilityTrackingPath(
 	// doesn't stop a conflict from being resolved.
 	if (trackingPath === current.trackingPath) return;
 	const tracked = liabilities().filter(isTrackedByGoal);
-	let monthlyPlanned = goalRow.monthlyPlanned;
+	let monthlyPlanned = goalMonthlyPlanned(goalRow, before);
 	if (trackingPath === "pay_down_goal") {
 		monthlyPlanned += current.minimumPayment;
 	} else if (current.trackingPath === "pay_down_goal") {
