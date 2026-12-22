@@ -1,5 +1,11 @@
 # web
 
+## 0.63.1
+
+### Patch Changes
+
+- e2390d6: Enter Now is no longer offered for a Scheduled Transaction that transfers between a Budget Account and a Tracking Account without a Category, such as after its Category was deleted. Recurring, the Dashboard and the register say the schedule needs one.
+
 ## 0.63.0
 
 ### Minor Changes
