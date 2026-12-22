@@ -1,5 +1,17 @@
 # web
 
+## 0.55.0
+
+### Minor Changes
+
+- 4df369c: Fresh Start now carries open Investment Accounts over in their valuation mode: an account valued from Holdings keeps its Holdings and cash settlement balance with no opening balance, and a Balance Only account starts from its current balance. A new review step summarizes them first. Budget Backups now include Investment Transactions (backup format 11), and restoring one brings them back. Older backups still restore.
+
+## 0.54.0
+
+### Minor Changes
+
+- 8794af5: Fresh Start now copies your Dashboard layout and default landing tab into the new budget. Converting to the other Budget Mode removes or adds Goals Progress and keeps your order and hidden widgets.
+
 ## 0.53.0
 
 ### Minor Changes

@@ -43,6 +43,7 @@ import {
 import { occurrenceLinkProblem } from "@/lib/contracts/recurring";
 import { storedTransactionRuleSchema } from "@/lib/contracts/transaction-rules";
 import { isSupportedCurrency } from "@/lib/currency";
+import { investmentTransactionRecordRefusal } from "@/lib/investments/transaction-engine";
 import { isAcceptedTargetDefinition } from "@/lib/planning/target-definition";
 import {
 	isRowReference,
@@ -69,8 +70,8 @@ interface CategoryKindRule {
  * nothing would break a unique index, sections only the other Budget Mode uses
  * are empty, Budget settings the Budget Mode can't hold are unset, and
  * Assigned, Planned, Move/Reset Rollover, Target, Target Snooze, Scheduled
- * Transaction, Account Balance Snapshot, Transaction Rule, Focused View and
- * import mapping rows pass the owning service's rules.
+ * Transaction, Investment Transaction, Account Balance Snapshot, Transaction
+ * Rule, Focused View and import mapping rows pass the owning service's rules.
  * Returns the problems found (empty when the IR can be committed).
  * Source-independent: adapters only map fields. The README lists the checks.
  */
@@ -347,6 +348,7 @@ export function validateNormalizedImport(
 		}
 	}
 
+	const holdings = refs(data.investmentHoldings, "Holdings");
 	for (const holding of data.investmentHoldings) {
 		const owner = `Investment Holding "${holding.name}"`;
 		requireRef(accounts, holding.accountRef, owner, "account");
@@ -359,6 +361,27 @@ export function validateNormalizedImport(
 		failRefusals(owner, [
 			manualPriceRefusal(holding.pricingSource, holding.manualPrice),
 		]);
+	}
+
+	for (const {
+		accountRef,
+		holdingRef,
+		...entry
+	} of data.investmentTransactions) {
+		const owner = `An Investment Transaction on ${entry.date}`;
+		requireRef(accounts, accountRef, owner, "account");
+		requireRef(holdings, holdingRef, owner, "Holding");
+		const account = accounts.get(accountRef);
+		if (account && !isInvestmentAccountType(account.type))
+			fail(`${owner} belongs to an account that isn't an Investment Account.`);
+		const holding = holdingRef === null ? undefined : holdings.get(holdingRef);
+		if (holding && holding.accountRef !== accountRef)
+			fail(`${owner} is on a Holding of another account.`);
+		const refusal = investmentTransactionRecordRefusal({
+			...entry,
+			holdingId: holdingRef,
+		});
+		if (refusal) fail(`${owner} is invalid: ${refusal}.`);
 	}
 
 	const snapshotKeys = new Set<string>();

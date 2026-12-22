@@ -954,6 +954,16 @@ describe("ExportService", () => {
 						manualPrice: 100,
 					})
 					.run();
+				db.insert(schema.investmentTransaction)
+					.values({
+						id: generateId(),
+						accountId: investmentAccountId,
+						date: "2026-03-01",
+						kind: "contribution",
+						totalAmount: 100,
+						currency: "USD",
+					})
+					.run();
 				db.insert(schema.scheduledTransactionTag)
 					.values({ scheduledTransactionId: scheduleId, tagId })
 					.run();
@@ -1102,7 +1112,7 @@ describe("ExportService", () => {
 				const tables = Object.entries(backup).filter(([, value]) =>
 					Array.isArray(value),
 				);
-				expect(tables).toHaveLength(27);
+				expect(tables).toHaveLength(28);
 				for (const [key, rows] of tables) {
 					expect(rows, key).not.toHaveLength(0);
 					for (const row of rows as object[]) check(key, row);
@@ -1110,6 +1120,56 @@ describe("ExportService", () => {
 				check("budget", backup.budget);
 				expect(leaks).toEqual([]);
 			});
+		});
+
+		it("leaves out Market Data keys and settings, and the price and FX caches", () => {
+			db.insert(schema.marketDataProviderConfig)
+				.values({
+					id: generateId(),
+					budgetId,
+					provider: "tiingo",
+					encryptedApiKey: "sealed-tiingo-key",
+				})
+				.run();
+			db.insert(schema.budgetMarketDataSetting)
+				.values({
+					budgetId,
+					frankfurterBaseUrl: "https://fx.private.example",
+				})
+				.run();
+			db.insert(schema.marketPriceCache)
+				.values({
+					id: generateId(),
+					symbol: "CACHED",
+					assetKind: "equity",
+					provider: "tiingo",
+					priceDate: "2026-03-02",
+					closePrice: "123.987654",
+					currency: "USD",
+				})
+				.run();
+			db.insert(schema.fxRateCache)
+				.values({
+					id: generateId(),
+					baseCurrency: "EUR",
+					quoteCurrency: "USD",
+					rateDate: "2026-03-02",
+					rate: "1.0987654",
+					source: "frankfurter",
+				})
+				.run();
+
+			const text = JSON.stringify(service.exportBackup(budgetId, userId));
+
+			for (const secret of [
+				"sealed-tiingo-key",
+				"tiingo",
+				"fx.private.example",
+				"CACHED",
+				"123.987654",
+				"1.0987654",
+			])
+				expect(text).not.toContain(secret);
 		});
 
 		it("exports large multi-chunk transaction and split tables without spread stack overflow", () => {

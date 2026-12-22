@@ -95,6 +95,14 @@ source.
 - Account Balance Snapshots: a valid date, and one per account and day.
 - Investment Holdings: belong to an Investment Account, pass the Holding
   input rules, and a manually priced Holding has a manual price.
+- Investment Transactions: belong to an Investment Account, any Holding they
+  name is in that account, and `investmentTransactionRecordRefusal`
+  (`lib/investments/transaction-engine.ts`): the recording rules
+  (`createInvestmentTransactionInputSchema`), a total equal to the one the
+  service would store (`recordedTotalAmount`, which it shares), and an ISO
+  currency. A buy, sell or split may name no Holding, since deleting a Holding
+  keeps its entries, and the currency may differ from the Holding's, which can
+  change later.
 - Transaction Rules: the stored schema (`storedTransactionRuleSchema`, which
   allows empty criterion ID arrays and Auto-Split line `categoryId: ""` only
   when `enabled === false && hasWarning === true`), Auto-Split line totals and
@@ -215,7 +223,7 @@ checklist in #61).
 
 ## OpenBudget JSON backups
 
-`sources/openbudget-json.ts` reads `formatVersion` 2 to 10 files written by
+`sources/openbudget-json.ts` reads `formatVersion` 2 to 11 files written by
 `ExportService.exportBackup`, and older unversioned exports (see
 [Legacy unversioned exports](#legacy-unversioned-exports)). A `formatVersion` above `BACKUP_FORMAT_VERSION`, or a top-level section
 it doesn't know, blocks the import with the "newer version of OpenBudget"
@@ -264,6 +272,7 @@ new version and adds the next one.
 | 8               | The release that includes this change       | Off-budget Investment Account subtypes, per-account `valuationMode` and `cashSettlementBalance` fields, and `investmentHoldings` |
 | 9               | The release that includes this change       | Member Attribution rule support: optional per-split `attributedUserId` on Auto-Split `transactionRules` (`lines[]`)              |
 | 10              | The release that includes this change       | How a rule's Link to Goal action links rows: optional `goalLinkKind` in `transactionRules` actions                               |
+| 11              | The release that includes this change       | Off-budget Investment Transactions: `investmentTransactions`                                                                     |
 
 Never name the release for a `formatVersion` that hasn't shipped yet. Write "the
 release that includes this change" in the table, and a docs follow-up fills in
@@ -313,6 +322,16 @@ the optional `goalLinkKind` that goes with a rule's `linkGoalId`. No version 9
 rule could be saved with a Link to Goal action, so there is nothing to convert.
 Backups leave Goals out, so a rule that links to one restores without the
 action, disabled in Needs Attention.
+
+`upgradeFromVersion10` then reads a version 10 file as version 11 with no
+Investment Transactions. A file older than version 11 that already has the
+section is reported as damaged. Holdings and cash settlement balances are
+backed up as they stand, so restore never replays Investment Transactions: they
+come back as records only, on the restored Holding they name, with their
+`createdAt`, which orders the entries of one day.
+
+A backup never holds Market Data API keys, the Budget's Market Data settings, or
+the price and FX rate caches.
 
 Tests build an older backup with `backupAtVersion(backup, version)`
 (`__tests__/lib/backup-format-contract.ts`), which keeps the envelope and only
