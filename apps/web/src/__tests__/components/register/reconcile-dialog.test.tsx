@@ -254,6 +254,24 @@ describe("ReconcileDialog", () => {
 			.toHaveTextContent("$234.56");
 	});
 
+	it("keeps the dialog within a phone screen when the bank balance chip shows", async () => {
+		await page.viewport(390, 844);
+		bankLinks.current = [linkedChecking()];
+		await render(
+			<ReconcileDialog
+				budgetId="budget-1"
+				account={account}
+				currency="USD"
+				open
+				onOpenChange={vi.fn()}
+			/>,
+		);
+
+		await expect.element(syncedBalanceChip()).toBeVisible();
+		const dialog = page.getByRole("dialog").element();
+		expect(dialog.scrollWidth).toBeLessThanOrEqual(dialog.clientWidth);
+	});
+
 	it.each([
 		["unlinked accounts", [linkedChecking({ accountId: "acc-other" })]],
 		[
