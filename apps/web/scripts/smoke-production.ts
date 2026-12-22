@@ -549,6 +549,7 @@ async function checkStandardBudget(
 				},
 				{ categoryId: null, categoryName: null, amount: 475 },
 			],
+			positiveInflowCategories: [],
 		},
 		"Reports spending counts the card purchase once, not its payment",
 	);

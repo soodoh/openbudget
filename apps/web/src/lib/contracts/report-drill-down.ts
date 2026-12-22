@@ -20,6 +20,8 @@ const filters = reportFiltersInput.prefault({});
  * - `expense` nets refunds against spending.
  * - `net_spending` is `expense` for only the Categories that Total Spending
  *   counts: those that spent more than they were refunded.
+ * - `net_inflow` is `expense` signed the other way, for a Positive Inflow
+ *   Category.
  * - `net_worth` is one Net Worth point: every ledger entry of the accounts it
  *   includes, dated in its month and no later than today, even if the period
  *   starts later in that month.
@@ -30,7 +32,9 @@ const filters = reportFiltersInput.prefault({});
 export const reportDrillDownTargetInput = z.union([
 	z.strictObject({ role: z.literal("net_worth"), month, filters }),
 	z.strictObject({
-		role: z.enum(["income", "expense", "net_spending"]).optional(),
+		role: z
+			.enum(["income", "expense", "net_spending", "net_inflow"])
+			.optional(),
 		month: month.optional(),
 		filters,
 	}),

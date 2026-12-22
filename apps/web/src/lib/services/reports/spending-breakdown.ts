@@ -1,9 +1,11 @@
 import type { BudgetMode } from "@/lib/contracts/common";
 import type {
+	PositiveInflowCategory,
 	SpendingBreakdownItem,
 	SpendingBreakdownReport,
 } from "@/lib/contracts/planning";
 import type { ReportDateRange } from "@/lib/contracts/report-period";
+import { negateMinor } from "@/lib/currency";
 import {
 	type EffectiveLedgerLineItem,
 	type LedgerCategoryMeta,
@@ -14,11 +16,8 @@ import {
 import { classifyReportLine } from "./classify-report-line";
 import type { ReportFilter } from "./report-filter";
 
-/**
- * Each expense Category's spending less its refunds, for the Categories where
- * that is positive. `null` is Uncategorized.
- */
-export function netSpendingByCategory(
+/** Each expense Category's spending less its refunds. `null` is Uncategorized. */
+function netExpenseByCategory(
 	lines: EffectiveLedgerLineItem[],
 	mode: BudgetMode,
 	categoryById: Map<string, LedgerCategoryMeta>,
@@ -31,10 +30,49 @@ export function netSpendingByCategory(
 			(spending.get(line.categoryId) ?? 0) - line.amount,
 		);
 	}
-	return new Map([...spending].filter(([, amount]) => amount > 0));
+	return spending;
 }
 
-/** Net spending by Category over an already-resolved range, after the filters. */
+/** The Categories that Total Spending counts: those with net spending. */
+export function netSpendingByCategory(
+	lines: EffectiveLedgerLineItem[],
+	mode: BudgetMode,
+	categoryById: Map<string, LedgerCategoryMeta>,
+): Map<string | null, number> {
+	return onlySpending(netExpenseByCategory(lines, mode, categoryById));
+}
+
+function onlySpending(netExpense: Map<string | null, number>) {
+	return new Map([...netExpense].filter(([, amount]) => amount > 0));
+}
+
+/**
+ * The expense Categories whose refunds exceed their spending, largest first.
+ * Uncategorized is never one: an uncategorized inflow is income.
+ */
+function positiveInflows(
+	netExpense: Map<string | null, number>,
+	categoryById: Map<string, LedgerCategoryMeta>,
+): PositiveInflowCategory[] {
+	return [...netExpense]
+		.flatMap(([categoryId, net]) => {
+			const category =
+				categoryId === null ? undefined : categoryById.get(categoryId);
+			if (!category || net >= 0) return [];
+			return {
+				categoryId: category.id,
+				categoryName: category.name,
+				groupName: category.groupName,
+				amount: negateMinor(net),
+			};
+		})
+		.sort(
+			(a, b) =>
+				b.amount - a.amount || a.categoryName.localeCompare(b.categoryName),
+		);
+}
+
+/** Net spending and Positive Inflow Categories over an already-resolved range, after the filters. */
 export function computeSpendingBreakdown(
 	db: LedgerReadDb,
 	budgetId: string,
@@ -49,14 +87,17 @@ export function computeSpendingBreakdown(
 		endDate,
 	).filter(filter.matchesLine);
 
-	const items: SpendingBreakdownItem[] = [
-		...netSpendingByCategory(lines, mode, categoryById),
-	].map(([categoryId, amount]) => ({
-		categoryId,
-		categoryName:
-			categoryId !== null ? (categoryById.get(categoryId)?.name ?? null) : null,
-		amount,
-	}));
+	const netExpense = netExpenseByCategory(lines, mode, categoryById);
+	const items: SpendingBreakdownItem[] = [...onlySpending(netExpense)].map(
+		([categoryId, amount]) => ({
+			categoryId,
+			categoryName:
+				categoryId !== null
+					? (categoryById.get(categoryId)?.name ?? null)
+					: null,
+			amount,
+		}),
+	);
 
 	items.sort((a, b) => {
 		if (b.amount !== a.amount) return b.amount - a.amount;
@@ -70,5 +111,6 @@ export function computeSpendingBreakdown(
 		endDate,
 		total,
 		items,
+		positiveInflowCategories: positiveInflows(netExpense, categoryById),
 	};
 }

@@ -18,6 +18,7 @@ import type { BudgetMode, BudgetRole } from "@/lib/contracts/common";
 import type {
 	IncomeExpenseReport,
 	NetWorthPoint,
+	SpendingBreakdownReport,
 } from "@/lib/contracts/planning";
 import type { ReportDrillDown } from "@/lib/contracts/report-drill-down";
 import { ThemeProvider } from "@/lib/theme";
@@ -284,6 +285,7 @@ export function stubReports({
 	mode = "zero_based",
 	drillDown = () => DRILL_DOWN,
 	incomeExpense = mayIncomeExpense(25000, 12050),
+	positiveInflowCategories = [],
 	netWorth = MAY_NET_WORTH,
 }: {
 	mode?: BudgetMode;
@@ -292,6 +294,7 @@ export function stubReports({
 	showAttributionOnSolo?: boolean;
 	drillDown?: (params: URLSearchParams) => ReportDrillDown;
 	incomeExpense?: IncomeExpenseReport;
+	positiveInflowCategories?: SpendingBreakdownReport["positiveInflowCategories"];
 	netWorth?: NetWorthPoint[];
 } = {}) {
 	const requests = vi.fn(async (url: string) => {
@@ -322,6 +325,7 @@ export function stubReports({
 				items: [
 					{ categoryId: "dining", categoryName: "Dining Out", amount: 12050 },
 				],
+				positiveInflowCategories,
 			});
 		if (path.endsWith("/income-expense"))
 			return Response.json({ ...incomeExpense, ...range });

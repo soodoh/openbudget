@@ -386,9 +386,20 @@ export interface SpendingBreakdownItem {
 	amount: Minor;
 }
 
+/** An expense Category that was refunded more than it spent. */
+export interface PositiveInflowCategory {
+	categoryId: string;
+	categoryName: string;
+	groupName: string;
+	/** Refunds less spending; always positive. */
+	amount: Minor;
+}
+
 export interface SpendingBreakdownReport extends ReportDateRange {
 	total: Minor;
 	items: SpendingBreakdownItem[];
+	/** Largest first. None of them counts towards `items` or `total`. */
+	positiveInflowCategories: PositiveInflowCategory[];
 }
 
 export interface IncomeExpenseMonthRow {
