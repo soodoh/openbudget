@@ -6,7 +6,6 @@ import {
 	category,
 	categoryGroup,
 	transaction,
-	transactionSplit,
 	user,
 } from "@/db/schema";
 import { AccountService } from "@/lib/services/account-service";
@@ -147,10 +146,11 @@ describe("Member Attribution", () => {
 			],
 		});
 		expect(row.attributedUserId).toBe("bo");
-		expect(row.splits.map((line) => line.attributedUserId)).toEqual(
-			expect.arrayContaining(["bo", "ana", null]),
-		);
-		expect(row.splits).toHaveLength(3);
+		expect(row.splits.map((line) => line.attributedUserId)).toEqual([
+			"bo",
+			"ana",
+			null,
+		]);
 	});
 
 	it("keeps a split's override when the parent is re-saved without it", () => {
@@ -170,9 +170,10 @@ describe("Member Attribution", () => {
 				categoryId: line.categoryId,
 			})),
 		});
-		expect(resaved.splits.map((l) => l.attributedUserId).sort()).toEqual(
-			[null, "ana"].sort(),
-		);
+		expect(resaved.splits.map((line) => line.attributedUserId)).toEqual([
+			"ana",
+			null,
+		]);
 	});
 
 	it("moves inherited split lines with the parent but not overridden ones", () => {
@@ -189,7 +190,7 @@ describe("Member Attribution", () => {
 			attributedUserId: "ana",
 		});
 		expect(edited.attributedUserId).toBe("ana");
-		expect(edited.splits.map((line) => line.attributedUserId).sort()).toEqual([
+		expect(edited.splits.map((line) => line.attributedUserId)).toEqual([
 			"ana",
 			"bo",
 		]);
@@ -238,13 +239,9 @@ describe("Member Attribution", () => {
 		expect(attribution(plain.id)).toBe("ana");
 		expect(attribution(split.id)).toBe("ana");
 		expect(
-			db
-				.select({ a: transactionSplit.attributedUserId })
-				.from(transactionSplit)
-				.where(eq(transactionSplit.transactionId, split.id))
-				.all()
-				.map((row) => row.a)
-				.sort(),
+			transactions
+				.getById("b", split.id)
+				.splits.map((line) => line.attributedUserId),
 		).toEqual(["ana", "bo"]);
 		// Another account's rows are never touched.
 		expect(attribution(other.id)).toBe("bo");
@@ -307,9 +304,10 @@ describe("Member Attribution", () => {
 				},
 			],
 		});
-		expect(
-			reattributed.splits.map((line) => line.attributedUserId).sort(),
-		).toEqual([null, "ana"].sort());
+		expect(reattributed.splits.map((line) => line.attributedUserId)).toEqual([
+			null,
+			"ana",
+		]);
 
 		transactions.bulkAction("b", {
 			action: "duplicate",
@@ -318,9 +316,10 @@ describe("Member Attribution", () => {
 		const all = transactions.list("b", { accountId: sam }).transactions;
 		const copy = all.find((entry) => entry.id !== split.id);
 		expect(copy?.attributedUserId).toBe("bo");
-		expect(copy?.splits.map((line) => line.attributedUserId).sort()).toEqual(
-			[null, "ana"].sort(),
-		);
+		expect(copy?.splits.map((line) => line.attributedUserId)).toEqual([
+			null,
+			"ana",
+		]);
 	});
 
 	it("inherits the destination account's Member Attribution on newly created split and rule transfer counterparts", () => {

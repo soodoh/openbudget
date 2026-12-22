@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { asc, eq, inArray } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import {
 	transaction,
 	transactionSplit,
@@ -15,6 +15,7 @@ import type {
 import { clearNonMemberAttribution } from "@/lib/services/member-attribution";
 import type { DbExecutor } from "@/lib/services/payee-service";
 import { clearIneligibleReviewers } from "@/lib/services/review-policy";
+import { replaceSplitLines, splitLineOrder } from "@/lib/services/split-lines";
 
 /** Keeps `inArray` lists well under SQLite's bound-parameter limit. */
 const ID_CHUNK = 500;
@@ -62,7 +63,7 @@ export function captureRuleApplyRows(
 			.select()
 			.from(transactionSplit)
 			.where(inArray(transactionSplit.transactionId, ids))
-			.orderBy(asc(transactionSplit.id))
+			.orderBy(splitLineOrder())
 			.all();
 		const tagsBySplit = groupTags(
 			chunks(splitRows.map((line) => line.id)).flatMap((splitIds) =>
@@ -128,6 +129,24 @@ export function fingerprint(value: unknown): string {
 }
 
 /**
+ * The fingerprint a batch stores for a row's post-apply state (null when the
+ * row is gone). It covers split lines in ID order, whatever order they display
+ * in, because batches saved before lines were read in display order used that.
+ */
+function rowVersion(state: RuleApplyRowState | undefined): string {
+	return fingerprint(
+		state
+			? {
+					...state,
+					splits: [...state.splits].sort((a, b) =>
+						a.id < b.id ? -1 : a.id > b.id ? 1 : 0,
+					),
+				}
+			: null,
+	);
+}
+
+/**
  * Records a retroactive apply as it writes, for Undo. Call `touch` before the
  * batch first changes a row (including a linked transfer counterpart) and
  * `created` after it inserts one; `finish` fingerprints the post-apply state.
@@ -161,7 +180,7 @@ export class RuleApplyRecorder {
 			...this.before.keys(),
 			...this.created,
 		]);
-		const versionOf = (id: string) => fingerprint(after.get(id) ?? null);
+		const versionOf = (id: string) => rowVersion(after.get(id));
 		return {
 			rows: [...this.before.values()].map((before) => ({
 				before,
@@ -193,8 +212,7 @@ export function changedSinceApply(
 	);
 	return entries
 		.filter(
-			({ id, afterVersion }) =>
-				fingerprint(current.get(id) ?? null) !== afterVersion,
+			({ id, afterVersion }) => rowVersion(current.get(id)) !== afterVersion,
 		)
 		.map(({ id }) => id);
 }
@@ -222,19 +240,22 @@ export function restoreRuleApplyBatch(
 				.values(tagIds.map((tagId) => ({ transactionId: id, tagId })))
 				.run();
 		}
-		db.delete(transactionSplit)
-			.where(eq(transactionSplit.transactionId, id))
-			.run();
-		for (const { tagIds: lineTagIds, ...line } of splits) {
-			db.insert(transactionSplit)
-				.values({ ...line, transactionId: id })
-				.run();
-			if (lineTagIds.length > 0) {
-				db.insert(transactionSplitTag)
-					.values(lineTagIds.map((tagId) => ({ splitId: line.id, tagId })))
-					.run();
-			}
-		}
+		replaceSplitLines(
+			db,
+			id,
+			splits.map((line) => ({
+				id: line.id,
+				categoryId: line.categoryId,
+				payeeId: line.payeeId,
+				transferTransactionId: line.transferTransactionId,
+				amount: line.amount,
+				memo: line.memo,
+				// Older snapshots omit it; nothing is inherited on a restore.
+				attributedUserId: line.attributedUserId ?? null,
+				goalLink: goalLinkOf(line),
+				tagIds: line.tagIds,
+			})),
+		);
 	}
 	for (const ids of chunks(snapshot.rows.map(({ before }) => before.id))) {
 		clearIneligibleReviewers(db, budgetId, ids);

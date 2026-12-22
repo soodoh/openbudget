@@ -23,6 +23,10 @@ function countLedgerInserts(source: string): number {
 	return source.match(LEDGER_INSERT)?.length ?? 0;
 }
 
+// The same, for `transactionSplit`; `transactionSplitTag` is kept out.
+const SPLIT_LINE_INSERT =
+	/\binsert\w*\(\s*(?:\w+\s*,\s*)?transactionSplit\s*[,)]/;
+
 // Display-label maps whose values must not be retyped as whole string literals.
 const LITERAL_BANNED_LABEL_MAPS = {
 	BUDGET_MODE_LABELS,
@@ -344,6 +348,24 @@ console.log(z);`,
 		).toBe(1);
 		expect(countLedgerInserts("insertAll(tx, transactionTag, rows)")).toBe(0);
 		expect(countLedgerInserts("tx.insert(transactionSplit)")).toBe(0);
+	});
+
+	it("inserts split lines only through split-lines and Migration Import", () => {
+		const inserting = (source: string) => SPLIT_LINE_INSERT.test(source);
+		expect(inserting("db.insert(transactionSplit)")).toBe(true);
+		expect(inserting("insertAll(\n\ttx,\n\ttransactionSplit,\n\trows)")).toBe(
+			true,
+		);
+		expect(inserting("db.insert(transactionSplitTag)")).toBe(false);
+
+		const writers = readdirSync(srcRoot, { recursive: true })
+			.map((file) => String(file).replaceAll("\\", "/"))
+			.filter((path) => /\.tsx?$/.test(path) && !path.startsWith("__tests__/"))
+			.filter((path) => inserting(readFileSync(join(srcRoot, path), "utf8")));
+		expect(
+			writers.sort(),
+			"Write split lines with replaceSplitLines, which keeps their order",
+		).toEqual(["lib/migration/commit.ts", "lib/services/split-lines.ts"]);
 	});
 
 	it("uses canonical contract constants instead of inline enum literals in schema.ts", () => {

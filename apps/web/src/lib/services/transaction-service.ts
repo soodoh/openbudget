@@ -91,8 +91,8 @@ import {
 	eligibleReviewerId,
 	loadReviewPolicy,
 } from "./review-policy";
+import { replaceSplitLines, splitLineOrder } from "./split-lines";
 import { loadTagsByOwnerId, requireTags } from "./tag-service";
-import { insertSplitTags } from "./transaction-split-persistence";
 import {
 	requireCrossBoundaryCategory,
 	transferCategoryAccountId,
@@ -584,7 +584,7 @@ function splitRows(
 			eq(splitCounterpart.id, transactionSplit.transferTransactionId),
 		)
 		.where(inArray(transactionSplit.transactionId, ids))
-		.orderBy(transactionSplit.createdAt, transactionSplit.id)
+		.orderBy(splitLineOrder())
 		.all();
 	const tagsBySplit = loadTagsByOwnerId(
 		db,
@@ -902,15 +902,11 @@ function duplicateEntries(
 				.run();
 		}
 	}
-	// Split lines are displayed by creation time then ID. Allocate IDs in order
-	// so copies retain line positions even though they share a creation time.
-	const splitIds = splits.map(() => generateId()).sort();
-	for (const [index, line] of splits.entries()) {
-		const id = splitIds[index];
-		db.insert(transactionSplit)
-			.values({
-				id,
-				transactionId: copyId(line.transactionId),
+	for (const [parentId, lines] of groupSplitRows(splits)) {
+		replaceSplitLines(
+			db,
+			copyId(parentId),
+			lines.map((line) => ({
 				categoryId: line.categoryId,
 				payeeId: line.payeeId,
 				transferTransactionId: line.transferTransactionId
@@ -918,13 +914,11 @@ function duplicateEntries(
 					: null,
 				amount: line.amount,
 				memo: line.memo,
-				attributedUserId: line.attributedUserId,
-				...goalLinkColumns(linkUnlessArchived(db, line)),
-				createdAt: now,
-				updatedAt: now,
-			})
-			.run();
-		insertSplitTags(db, [{ id, tagIds: line.tags.map((tag) => tag.id) }]);
+				attributedUserId: line.attributedUserId ?? null,
+				goalLink: linkUnlessArchived(db, line),
+				tagIds: line.tags.map((tag) => tag.id),
+			})),
+		);
 	}
 }
 
@@ -965,10 +959,10 @@ function toDtos(
 					date: transaction.date,
 					splitId: linkedSplit.id,
 					splitMemo: linkedSplit.memo,
-					// Match the createdAt/id order of splitRows in the parent Register.
+					// Match the order of splitRows in the parent Register.
 					splitPosition: sql<number>`(select count(*) from ${transactionSplit}
 						where ${transactionSplit.transactionId} = ${transaction.id}
-						and (${transactionSplit.createdAt}, ${transactionSplit.id}) <= (${linkedSplit.createdAt}, ${linkedSplit.id}))`,
+						and ${splitLineOrder()} <= ${splitLineOrder(linkedSplit)})`,
 					splitCount: sql<number>`(select count(*) from ${transactionSplit} where ${transactionSplit.transactionId} = ${transaction.id})`,
 				})
 				.from(linkedSplit)
@@ -1091,8 +1085,7 @@ function saveSplits(
 	> & {
 		/** Before this save; absent for a new row. */
 		previous?: { accountId: string; date: string };
-		/** The parent's Member Attribution now, and before this save. */
-		attributedUserId: string | null;
+		/** The parent's Member Attribution before this save. */
 		previousAttributedUserId: string | null;
 		/** The link an unsplit transaction leaves to the lines it is split into. */
 		goalLink: GoalLink | null;
@@ -1115,15 +1108,13 @@ function saveSplits(
 		}
 		const old = line.id ? before.get(line.id) : undefined;
 		// An explicit value (null is Shared) is an override; otherwise a line
-		// keeps its own, or follows the parent when it still inherited it.
+		// keeps its own, or inherits (undefined) when it still followed the parent.
 		const lineAttribution =
 			"attributedUserId" in line && line.attributedUserId !== undefined
 				? line.attributedUserId
-				: old
-					? old.attributedUserId === parent.previousAttributedUserId
-						? parent.attributedUserId
-						: old.attributedUserId
-					: parent.attributedUserId;
+				: old && old.attributedUserId !== parent.previousAttributedUserId
+					? old.attributedUserId
+					: undefined;
 		requireAttributionMember(db, budgetId, lineAttribution);
 		return {
 			...line,
@@ -1132,7 +1123,6 @@ function saveSplits(
 				line,
 				old ?? goalLinkColumns(carriedGoalLink(parent.goalLink, line.amount)),
 			),
-			id: line.id ?? generateId(),
 			categoryId: line.categoryId ?? null,
 			payeeId:
 				line.payeeId === undefined ? (old?.payeeId ?? null) : line.payeeId,
@@ -1149,7 +1139,7 @@ function saveSplits(
 		lines.map(({ id, amount, goalLink }) => ({
 			amount,
 			link: goalLink,
-			current: before.get(id) ?? goalLinkColumns(parent.goalLink),
+			current: before.get(id ?? "") ?? goalLinkColumns(parent.goalLink),
 		})),
 	);
 	const previousCounterpartIds = previous.flatMap((line) =>
@@ -1208,28 +1198,17 @@ function saveSplits(
 		}
 		return {
 			id: line.id,
-			transactionId: parent.id,
 			categoryId: line.categoryId,
 			payeeId: payees.resolveTransactionPayee(budgetId, line),
 			transferTransactionId: counterpartId,
 			amount: line.amount,
 			memo: line.memo,
 			attributedUserId: line.attributedUserId,
-			...goalLinkColumns(line.goalLink),
+			goalLink: line.goalLink,
 			tagIds: "tagIds" in line ? (line.tagIds ?? []) : [],
 		};
 	});
-	if (drafts !== undefined) {
-		db.delete(transactionSplit)
-			.where(eq(transactionSplit.transactionId, parent.id))
-			.run();
-		if (replacements.length) {
-			db.insert(transactionSplit)
-				.values(replacements.map(({ tagIds: _tagIds, ...line }) => line))
-				.run();
-			insertSplitTags(db, replacements);
-		}
-	}
+	if (drafts !== undefined) replaceSplitLines(db, parent.id, replacements);
 	removeCounterparts(db, parent.id, [...remaining.values()], {
 		allowReconciled,
 	});
@@ -1578,7 +1557,6 @@ function saveEntry(
 				previous: current,
 				date,
 				scheduledTransactionId: current?.scheduledTransactionId ?? null,
-				attributedUserId: nextAttributedUserId,
 				previousAttributedUserId: current?.attributedUserId ?? null,
 				goalLink: requestedGoalLink,
 			},

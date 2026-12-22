@@ -27,6 +27,7 @@ import type {
 	TransactionRuleDefinition,
 } from "@/lib/contracts/transaction-rules";
 import type { DbExecutor } from "@/lib/services/payee-service";
+import type { SplitLine } from "@/lib/services/split-lines";
 
 /**
  * A ledger row as Transaction Rules see it. The cascade reads and rewrites this
@@ -69,6 +70,19 @@ export interface RuleSplitLine {
 	amount: Minor;
 	/** Rounding leftover added to this line (the preview's `+1¢`), else 0. */
 	residual: Minor;
+}
+
+/** The split line that writing `line` leaves on the row. */
+export function ruleSplitLineToWrite(line: RuleSplitLine): SplitLine {
+	return {
+		categoryId: line.categoryId,
+		payeeId: line.payee?.id ?? null,
+		amount: line.amount,
+		memo: line.memo,
+		attributedUserId: line.attributedUserId,
+		goalLink: null,
+		tagIds: line.tagIds,
+	};
 }
 
 interface CatalogPayee {
