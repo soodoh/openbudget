@@ -9,7 +9,7 @@ import type { LiabilityTerms } from "@/lib/contracts/goals";
 import { monthlyInterest } from "./loan-interest";
 
 /** Payoffs further out than this (50 years) have no projected date. */
-const MAX_PAYOFF_MONTHS = 600;
+export const MAX_PAYOFF_MONTHS = 600;
 
 /** One debt (0 or more is owed) and the terms it is repaid on. */
 export interface PayoffDebt extends LiabilityTerms {

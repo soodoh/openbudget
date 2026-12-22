@@ -46,9 +46,6 @@ export function LoanBalanceChart({
 	const month = Math.min(picked ?? FIRST_SHOWN_MONTH, end);
 	const monthLabel = (offset: number) =>
 		formatGoalMonth(addMonths(currentMonth, offset));
-	// A plan that is paid off stays at nothing owed.
-	const at = (series: Minor[]) => series[month] ?? 0;
-
 	const x = (offset: number) => (offset / end) * 100;
 	const y = (balance: Minor) => 100 - (balance / top) * 100;
 	const path = (series: Minor[]) =>
@@ -62,6 +59,7 @@ export function LoanBalanceChart({
 	const series = [
 		{
 			name: "Current",
+			plan: baseline,
 			values: current,
 			key: "border-t-2 border-dashed border-muted-foreground",
 			line: "stroke-muted-foreground [stroke-dasharray:5_4]",
@@ -69,12 +67,27 @@ export function LoanBalanceChart({
 		},
 		{
 			name: "Simulated",
+			plan: simulated,
 			values: planned,
 			key: "border-t-2 border-emerald-600 dark:border-emerald-500",
 			line: "stroke-emerald-600 dark:stroke-emerald-500",
 			dot: "bg-emerald-600 dark:bg-emerald-500",
 		},
 	];
+
+	// Past its last row a paid-off plan owes nothing. One that is never paid off
+	// is unknown there, because the engine stopped projecting it.
+	const shown = series.map((line) => ({
+		...line,
+		balance: line.values[month] ?? (line.plan.payoffMonths === null ? null : 0),
+	}));
+	const valueText = shown
+		.map(({ name, balance }) => {
+			const amount =
+				balance === null ? "not projected" : formatAmount(balance, currency);
+			return `${name.toLowerCase()} ${amount}`;
+		})
+		.join(", ");
 
 	return (
 		<figure className="space-y-2">
@@ -86,11 +99,13 @@ export function LoanBalanceChart({
 				className="flex flex-wrap items-center gap-x-4 gap-y-1 tabular-nums"
 			>
 				<span className="font-medium">{monthLabel(month)}</span>
-				{series.map(({ name, values, key }) => (
+				{shown.map(({ name, balance, key }) => (
 					<span key={name} className="inline-flex items-center gap-1.5">
 						<span aria-hidden="true" className={`w-4 ${key}`} />
 						<span className="text-muted-foreground">{name} </span>
-						<strong>{formatAmount(at(values), currency)}</strong>
+						<strong>
+							{balance === null ? "—" : formatAmount(balance, currency)}
+						</strong>
 					</span>
 				))}
 			</div>
@@ -145,14 +160,17 @@ export function LoanBalanceChart({
 						className="pointer-events-none absolute inset-y-0 w-px bg-foreground/30"
 						style={{ left: `${x(month)}%` }}
 					/>
-					{series.map(({ name, values, dot }) => (
-						<div
-							key={name}
-							aria-hidden="true"
-							className={`pointer-events-none absolute size-2 -translate-1/2 rounded-full ring-2 ring-card ${dot}`}
-							style={{ left: `${x(month)}%`, top: `${y(at(values))}%` }}
-						/>
-					))}
+					{shown.map(
+						({ name, balance, dot }) =>
+							balance !== null && (
+								<div
+									key={name}
+									aria-hidden="true"
+									className={`pointer-events-none absolute size-2 -translate-1/2 rounded-full ring-2 ring-card ${dot}`}
+									style={{ left: `${x(month)}%`, top: `${y(balance)}%` }}
+								/>
+							),
+					)}
 				</div>
 				<div className="col-start-2 flex justify-between pt-1 text-[10px] text-muted-foreground">
 					<span>{monthLabel(0)}</span>
@@ -163,7 +181,7 @@ export function LoanBalanceChart({
 			<input
 				type="range"
 				aria-label="Chart month"
-				aria-valuetext={`${monthLabel(month)}: current ${formatAmount(at(current), currency)}, simulated ${formatAmount(at(planned), currency)}`}
+				aria-valuetext={`${monthLabel(month)}: ${valueText}`}
 				min={0}
 				max={end}
 				value={month}

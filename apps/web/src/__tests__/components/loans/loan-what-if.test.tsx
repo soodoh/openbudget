@@ -130,6 +130,38 @@ describe("Loan Planner What-If", () => {
 		await expect.element(note()).toMatchTextContent("no extra payments yet");
 	});
 
+	it("says a lump sum is too late once the loan is already paid off", async () => {
+		await renderPlanner({ accounts: [workedLoan()] });
+		await openTab("One-Time Lump Sum");
+		await lumpAmount().fill("2000");
+
+		await lumpMonth().fill("2030-01");
+
+		await expect
+			.element(detail())
+			.toMatchTextContent(
+				"The minimum payments already pay this loan off in Mar 2029, so a lump sum in Jan 2030 changes nothing.",
+			);
+		await expectFigures("Mar 2029", "0 months", "$0.00");
+		await expect.element(note()).toMatchTextContent("no extra payments yet");
+	});
+
+	it("keeps a typed amount's slider track while it is dragged down", async () => {
+		await renderPlanner({ accounts: [workedLoan()] });
+		await openTab("One-Time Lump Sum");
+		const slider = detail().getByRole("slider", { name: "Lump sum size" });
+		await expect.element(slider).toHaveAttribute("max", "1200000");
+		await lumpAmount().fill("50000");
+
+		await slider.fill("3000000");
+
+		await expect.element(lumpAmount()).toHaveValue("30000.00");
+		await expect.element(slider).toHaveAttribute("max", "5000000");
+
+		await lumpAmount().fill("100");
+		await expect.element(slider).toHaveAttribute("max", "1200000");
+	});
+
 	it("worked example: finds the extra payment for a target payoff month", async () => {
 		await renderPlanner({ accounts: [workedLoan()] });
 		await openTab("Target Payoff Date");
@@ -226,6 +258,39 @@ describe("Loan Planner What-If", () => {
 		await openTab("Target Payoff Date");
 		await targetMonth().fill("2028-01");
 		await expectFigures("Jan 2028", "—", "—");
+	});
+
+	it("leaves months the engine stopped short of blank, not paid off", async () => {
+		// At 100% APR the minimum-payment projection stops at about 25 years,
+		// when its interest outgrows exact integers. $833.33 a month only covers
+		// the interest, so that plan holds at $10,000.00 for all 50 years.
+		await renderPlanner({
+			accounts: [
+				makeLoan({
+					workingBalance: -1_000_000,
+					loanTerms: {
+						aprBasisPoints: 10_000,
+						minimumPayment: 50_000,
+						monthlyEscrowFees: 0,
+						paymentDueDay: 1,
+					},
+				}),
+			],
+		});
+		await extraAmount().fill("333.33");
+
+		await chartMonth().fill("1");
+		await userEvent.keyboard("{End}");
+
+		await expect
+			.element(readout())
+			.toMatchTextContent("Jan 2076Current —Simulated $10,000.00");
+		await expect
+			.element(chartMonth())
+			.toHaveAttribute(
+				"aria-valuetext",
+				"Jan 2076: current not projected, simulated $10,000.00",
+			);
 	});
 
 	it("starts over when another loan is picked", async () => {

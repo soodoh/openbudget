@@ -24,6 +24,7 @@ import {
 	comparePayoffs,
 	type ExtraPayments,
 	type LoanAmortization,
+	MAX_PAYOFF_MONTHS,
 	type PayoffDebt,
 	solveExtraMonthly,
 } from "@/lib/planning/loan-planner";
@@ -33,8 +34,6 @@ import { payoffDateLabel } from "./payoff-date-label";
 
 /** The extra monthly slider reaches at least this many stops. */
 const EXTRA_SLIDER_STOPS = 80;
-/** Plans are projected 50 years out, so no month past that can be picked. */
-const MONTHS_AHEAD = 600;
 
 /**
  * Tests payoff ideas on one loan: three tabs of inputs, what the active one
@@ -57,7 +56,8 @@ export function LoanWhatIf({
 }) {
 	const formatAmount = useFormatAmount();
 	const firstMonth = addMonths(currentMonth, 1);
-	const lastMonth = addMonths(currentMonth, MONTHS_AHEAD);
+	// Plans aren't projected further, so no later month can be picked.
+	const lastMonth = addMonths(currentMonth, MAX_PAYOFF_MONTHS);
 	const pickable = (month: string) =>
 		isValidMonth(month) && month >= firstMonth && month <= lastMonth;
 
@@ -74,11 +74,20 @@ export function LoanWhatIf({
 		tab === "target_date" && pickable(targetMonth)
 			? solveExtraMonthly(debt, currentMonth, targetMonth)
 			: null;
+	// The month the minimum payments already clear the loan, if a lump sum in
+	// `lumpMonth` would come too late to add anything.
+	const paidOffFirst =
+		pickable(lumpMonth) &&
+		baseline.payoffMonth !== null &&
+		lumpMonth >= baseline.payoffMonth
+			? baseline.payoffMonth
+			: null;
 	const extras: ExtraPayments = {
 		extra_monthly: { extraMonthly },
-		lump_sum: pickable(lumpMonth)
-			? { lumpSum: { month: lumpMonth, amount: lumpSum } }
-			: {},
+		lump_sum:
+			pickable(lumpMonth) && !paidOffFirst
+				? { lumpSum: { month: lumpMonth, amount: lumpSum } }
+				: {},
 		target_date: { extraMonthly: requiredExtra ?? 0 },
 	}[tab];
 	const simulated = amortizeLoan(debt, currentMonth, extras);
@@ -153,6 +162,13 @@ export function LoanWhatIf({
 								onChange={setLumpMonth}
 								{...monthProps}
 							/>
+							{paidOffFirst && (
+								<p className="text-muted-foreground">
+									The minimum payments already pay this loan off in{" "}
+									{formatGoalMonth(paidOffFirst)}, so a lump sum in{" "}
+									{formatGoalMonth(lumpMonth)} changes nothing.
+								</p>
+							)}
 						</TabsContent>
 
 						<TabsContent value="target_date" className="space-y-3">
@@ -248,6 +264,7 @@ function AmountField({
 	const formatAmount = useFormatAmount();
 	const hideAmounts = useHideAmounts();
 	const id = useId();
+	const [typed, setTyped] = useState(value);
 	return (
 		<div className="space-y-2">
 			<div className="flex flex-wrap items-center justify-between gap-2">
@@ -267,7 +284,10 @@ function AmountField({
 						label={label}
 						value={value}
 						currency={currency}
-						onChange={onChange}
+						onChange={(amount) => {
+							setTyped(amount);
+							onChange(amount);
+						}}
 					/>
 				)}
 			</div>
@@ -277,7 +297,7 @@ function AmountField({
 				aria-valuetext={formatAmount(value, currency)}
 				min={0}
 				// A typed amount past the usual end stretches the track to it.
-				max={Math.max(sliderMax, value)}
+				max={Math.max(sliderMax, typed)}
 				step={step}
 				value={value}
 				onChange={(event) => onChange(Number(event.target.value))}
