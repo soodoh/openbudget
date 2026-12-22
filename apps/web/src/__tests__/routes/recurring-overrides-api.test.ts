@@ -192,6 +192,52 @@ describe("Recurring Enter Now, Skip and Link API", () => {
 		).toHaveLength(1);
 	});
 
+	it("rejects Enter Now with 409 when automatic Payee or Transaction Match resolution already pays the occurrence", async () => {
+		// In beforeEach, 2026-03-08 resolves 2026-03-01 via Payee; add a Transaction Match row for 2026-03-29.
+		db.insert(schema.transaction)
+			.values({
+				id: "matched-row",
+				accountId: "checking",
+				date: "2026-03-28",
+				amount: -4_000,
+				payeeId: "gym",
+				cleared: true,
+				reviewStatus: "needs_review",
+				matchState: "matched",
+				externalTransactionId: "ext-gym-28",
+			})
+			.run();
+
+		for (const occurrenceDate of ["2026-03-01", "2026-03-29"]) {
+			const res = await call("post", {
+				method: "POST",
+				body: { occurrenceDate },
+			});
+			expect(res.status).toBe(409);
+			expect(await res.json()).toEqual({
+				error:
+					"Scheduled occurrence is already paid by a transaction. Refresh and try again.",
+			});
+		}
+
+		expect(
+			db.select().from(schema.scheduledTransactionOccurrence).all(),
+		).toEqual([]);
+		expect(
+			db
+				.select({ nextDate: schema.scheduledTransaction.nextDate })
+				.from(schema.scheduledTransaction)
+				.all(),
+		).toEqual([{ nextDate: "2026-03-01" }]);
+		expect(
+			db
+				.select()
+				.from(schema.transaction)
+				.all()
+				.filter(({ scheduledTransactionId }) => scheduledTransactionId),
+		).toEqual([]);
+	});
+
 	it("rejects every Enter Now, Skip and Link request from a Viewer and records nothing", async () => {
 		actorRole = "viewer";
 		const before = statuses();

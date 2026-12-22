@@ -38,6 +38,7 @@ export function requireForecastPlanning(
 	const row = db
 		.select({
 			id: budget.id,
+			currency: budget.currency,
 			timezone: budget.timezone,
 			forecastLayout: budget.forecastLayout,
 			flexLayoutInitialized: budget.flexLayoutInitialized,

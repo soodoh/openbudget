@@ -15,10 +15,16 @@ import {
 	AmountsWorkspace,
 	stubAmountsWorkspaceFetch,
 } from "@/__tests__/components/amounts-workspace";
+import { BudgetLandingRedirect } from "@/components/navigation/budget-landing-redirect";
 import { BudgetSettings } from "@/components/settings/budget-settings";
 import type { BankSyncOverview } from "@/lib/contracts/bank-sync";
 import type { BudgetSummary } from "@/lib/contracts/budget";
-import type { BudgetRole } from "@/lib/contracts/common";
+import type { BudgetMode, BudgetRole } from "@/lib/contracts/common";
+import {
+	type DashboardPreferences,
+	getDefaultDashboardPreferences,
+	normalizeDashboardPreferences,
+} from "@/lib/contracts/dashboard";
 import type {
 	FlexBucketSuggestion,
 	FreshStartRolloverBalance,
@@ -41,11 +47,29 @@ const owner: BudgetMemberDto = {
 	name: "Casey",
 	email: "casey@example.com",
 	role: "owner",
+	avatarMode: "initials_color",
+	avatarEmoji: null,
+	hasAvatarImage: false,
 };
 const memberUrl = "/api/budgets/original/members";
 const tagsUrl = "/api/budgets/original/tags";
+const dashboardPrefsUrl = "/api/budgets/original/dashboard/preferences";
+const defaultDashboardPrefs = (mode: BudgetMode = "zero_based") =>
+	Response.json(getDefaultDashboardPreferences(mode));
 
-async function renderSettings() {
+async function renderSettings(options?: {
+	useLandingResolver?: boolean;
+	initialPath?: string;
+	userId?: string;
+}) {
+	const userId = options?.userId ?? owner.userId;
+	// An Owner's Sharing card lists pending invite links; none exist unless a test says so.
+	const stubbedFetch = globalThis.fetch;
+	vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+		!init?.method && url === `${memberUrl.replace("/members", "")}/invites`
+			? Promise.resolve(Response.json([]))
+			: stubbedFetch(url, init),
+	);
 	const client = new QueryClient({
 		defaultOptions: { queries: { retry: false } },
 	});
@@ -66,6 +90,7 @@ async function renderSettings() {
 		component: () => (
 			<BudgetSettings
 				budgetId={useParams({ strict: false }).budgetId ?? ""}
+				userId={userId}
 				signedInEmail={owner.email}
 			/>
 		),
@@ -91,7 +116,30 @@ async function renderSettings() {
 				createRoute({
 					getParentRoute: () => budget,
 					path: "/",
-					component: () => <h1>Plan</h1>,
+					component: () => {
+						const { budgetId } = useParams({ strict: false });
+						if (options?.useLandingResolver && budgetId) {
+							return (
+								<BudgetLandingRedirect userId={userId} budgetId={budgetId} />
+							);
+						}
+						return <h1>Budget</h1>;
+					},
+				}),
+				createRoute({
+					getParentRoute: () => budget,
+					path: "dashboard",
+					component: () => <h1>Dashboard Workspace</h1>,
+				}),
+				createRoute({
+					getParentRoute: () => budget,
+					path: "budget",
+					component: () => <h1>Budget Workspace</h1>,
+				}),
+				createRoute({
+					getParentRoute: () => budget,
+					path: "reports",
+					component: () => <h1>Reports Workspace</h1>,
 				}),
 				settings,
 				createRoute({
@@ -109,18 +157,23 @@ async function renderSettings() {
 					path: "settings/bank-sync",
 					component: () => <h1>Bank Sync Workspace</h1>,
 				}),
+				createRoute({
+					getParentRoute: () => budget,
+					path: "settings/market-data",
+					component: () => <h1>Market Data Workspace</h1>,
+				}),
 			]),
 		]),
 		history: createMemoryHistory({
-			initialEntries: ["/budgets/original/settings"],
+			initialEntries: [options?.initialPath ?? "/budgets/original/settings"],
 		}),
 	});
-	await render(
+	const rendered = await render(
 		<AmountsWorkspace>
 			<RouterProvider router={router} />
 		</AmountsWorkspace>,
 	);
-	return { router, client };
+	return { router, client, unmount: rendered.unmount };
 }
 
 afterEach(() => vi.unstubAllGlobals());
@@ -144,6 +197,8 @@ it("requests a fresh copy without changing the original and opens the new budget
 			if (!init?.method && url === memberUrl) return Response.json([owner]);
 			if (url === tagsUrl && (!init?.method || init.method === "GET"))
 				return Response.json([]);
+			if (url === dashboardPrefsUrl && (!init?.method || init.method === "GET"))
+				return defaultDashboardPrefs();
 			mutations(url, init?.method, JSON.parse(String(init?.body)));
 			if (
 				url !== "/api/budgets/original/fresh-start" ||
@@ -164,7 +219,7 @@ it("requests a fresh copy without changing the original and opens the new budget
 	await dialog.getByLabelText("Start Month").fill("2026-06");
 	await dialog.getByRole("button", { name: "Create Fresh Budget" }).click();
 	await expect
-		.element(page.getByRole("heading", { name: "Plan" }))
+		.element(page.getByRole("heading", { name: "Budget" }))
 		.toBeVisible();
 	expect(mutations).toHaveBeenCalledExactlyOnceWith(
 		"/api/budgets/original/fresh-start",
@@ -207,6 +262,8 @@ it("moves Bank Connections to the new budget only when the Owner checks the box"
 				return Response.json([original]);
 			if (!init?.method && url === memberUrl) return Response.json([owner]);
 			if (url === tagsUrl && !init?.method) return Response.json([]);
+			if (url === dashboardPrefsUrl && (!init?.method || init.method === "GET"))
+				return defaultDashboardPrefs();
 			if (url === "/api/budgets/original/bank-sync" && init?.method === "GET")
 				return Response.json(overview);
 			if (
@@ -237,7 +294,7 @@ it("moves Bank Connections to the new budget only when the Owner checks the box"
 	await dialog.getByRole("button", { name: "Create Fresh Budget" }).click();
 
 	await expect
-		.element(page.getByRole("heading", { name: "Plan" }))
+		.element(page.getByRole("heading", { name: "Budget" }))
 		.toBeVisible();
 	expect(mutations).toHaveBeenCalledExactlyOnceWith({
 		name: "Household Fresh Start",
@@ -255,6 +312,8 @@ it("offers no Bank Connection move when the budget has none", async () => {
 				return Response.json([original]);
 			if (!init?.method && url === memberUrl) return Response.json([owner]);
 			if (url === tagsUrl && !init?.method) return Response.json([]);
+			if (url === dashboardPrefsUrl && (!init?.method || init.method === "GET"))
+				return defaultDashboardPrefs();
 			if (url === "/api/budgets/original/bank-sync" && init?.method === "GET")
 				return Response.json({
 					status: { enabled: true },
@@ -289,6 +348,8 @@ it("previews same-mode and cross-mode conversions when converting from Zero-Base
 			if (!init?.method && url === memberUrl) return Response.json([owner]);
 			if (url === tagsUrl && (!init?.method || init.method === "GET"))
 				return Response.json([]);
+			if (url === dashboardPrefsUrl && (!init?.method || init.method === "GET"))
+				return defaultDashboardPrefs();
 			if (
 				!init?.method &&
 				url === "/api/budgets/original/fresh-start/flex-bucket-suggestions"
@@ -394,6 +455,8 @@ it("reviews suggested Flex Buckets before a Zero-Based to Forecast Fresh Start a
 			if (!init?.method && url === memberUrl) return Response.json([owner]);
 			if (url === tagsUrl && (!init?.method || init.method === "GET"))
 				return Response.json([]);
+			if (url === dashboardPrefsUrl && (!init?.method || init.method === "GET"))
+				return defaultDashboardPrefs();
 			if (
 				!init?.method &&
 				url === "/api/budgets/original/fresh-start/flex-bucket-suggestions"
@@ -442,7 +505,7 @@ it("reviews suggested Flex Buckets before a Zero-Based to Forecast Fresh Start a
 
 	await dialog.getByRole("button", { name: "Create Fresh Budget" }).click();
 	await expect
-		.element(page.getByRole("heading", { name: "Plan" }))
+		.element(page.getByRole("heading", { name: "Budget" }))
 		.toBeVisible();
 	expect(mutations).toHaveBeenCalledExactlyOnceWith({
 		name: converted.name,
@@ -501,6 +564,8 @@ it("reviews starting Rollover balances before a Forecast to Forecast Fresh Start
 			if (!init?.method && url === memberUrl) return Response.json([owner]);
 			if (url === tagsUrl && (!init?.method || init.method === "GET"))
 				return Response.json([]);
+			if (url === dashboardPrefsUrl && (!init?.method || init.method === "GET"))
+				return defaultDashboardPrefs();
 			if (
 				!init?.method &&
 				url ===
@@ -544,7 +609,7 @@ it("reviews starting Rollover balances before a Forecast to Forecast Fresh Start
 
 	await dialog.getByRole("button", { name: "Create Fresh Budget" }).click();
 	await expect
-		.element(page.getByRole("heading", { name: "Plan" }))
+		.element(page.getByRole("heading", { name: "Budget" }))
 		.toBeVisible();
 	expect(mutations).toHaveBeenCalledExactlyOnceWith({
 		name: fresh.name,
@@ -583,6 +648,8 @@ it("defaults Fresh Start to Forecast Mode for Forecast budgets and previews conv
 			if (!init?.method && url === memberUrl) return Response.json([owner]);
 			if (url === tagsUrl && (!init?.method || init.method === "GET"))
 				return Response.json([]);
+			if (url === dashboardPrefsUrl && (!init?.method || init.method === "GET"))
+				return defaultDashboardPrefs();
 			if (
 				url === "/api/budgets/original/fresh-start" &&
 				init?.method === "POST"
@@ -647,7 +714,7 @@ it("defaults Fresh Start to Forecast Mode for Forecast budgets and previews conv
 	await dialog.getByRole("button", { name: "Create Fresh Budget" }).click();
 
 	await expect
-		.element(page.getByRole("heading", { name: "Plan" }))
+		.element(page.getByRole("heading", { name: "Budget" }))
 		.toBeVisible();
 	expect(mutations).toHaveBeenCalledExactlyOnceWith({
 		name: converted.name,
@@ -674,6 +741,8 @@ it("lets owners add, change and remove members and preserves server feedback", a
 		if (!init?.method && url === memberUrl) return Response.json(members);
 		if (url === tagsUrl && (!init?.method || init.method === "GET"))
 			return Response.json([]);
+		if (url === dashboardPrefsUrl && (!init?.method || init.method === "GET"))
+			return defaultDashboardPrefs();
 		const body = init?.body ? JSON.parse(String(init.body)) : undefined;
 		memberMutations(url, init?.method, body);
 		if (url === memberUrl && init?.method === "POST") {
@@ -774,6 +843,8 @@ it("returns to all budgets when one of two owners removes themselves", async () 
 			);
 		}
 		if (url === tagsUrl) return Promise.resolve(Response.json([]));
+		if (url === dashboardPrefsUrl)
+			return Promise.resolve(defaultDashboardPrefs());
 		if (url === `${memberUrl}/${owner.id}` && init?.method === "DELETE") {
 			removed = true;
 			return Promise.resolve(Response.json({ ok: true }));
@@ -807,6 +878,7 @@ it.each(["viewer", "editor"] as const)(
 				if (url === "/api/budgets") return Response.json([budget]);
 				if (url === memberUrl) return Response.json([owner]);
 				if (url === tagsUrl) return Response.json([]);
+				if (url === dashboardPrefsUrl) return defaultDashboardPrefs();
 				if (url === "/api/budgets/original" && init?.method === "PATCH") {
 					const input = JSON.parse(String(init.body));
 					changes(input);
@@ -824,10 +896,16 @@ it.each(["viewer", "editor"] as const)(
 		await expect
 			.element(
 				page.getByRole("button", {
-					name: /Fresh Start|Delete Budget|Add Member|Remove Casey/,
+					name: /Fresh Start|Delete Budget|Add Member|Remove Casey|Create invite link|Transfer Ownership/,
 				}),
 			)
 			.not.toBeInTheDocument();
+		await expect
+			.element(page.getByRole("heading", { name: "Invite link" }))
+			.not.toBeInTheDocument();
+		await expect
+			.element(page.getByRole("button", { name: "Leave Budget" }))
+			.toBeEnabled();
 		await expect
 			.element(page.getByRole("combobox", { name: /Role for Casey/ }))
 			.not.toBeInTheDocument();
@@ -878,6 +956,7 @@ it("requires the exact budget name before deleting and returns to the dashboard"
 			if (url === "/api/budgets") return Response.json(budgets);
 			if (url === memberUrl) return Response.json([owner]);
 			if (url === tagsUrl) return Response.json([]);
+			if (url === dashboardPrefsUrl) return defaultDashboardPrefs();
 			if (url === "/api/budgets/original" && init?.method === "DELETE") {
 				deleted();
 				budgets = [];
@@ -920,6 +999,7 @@ it("downloads each export format with its server-provided filename", async () =>
 			if (url === "/api/budgets") return Response.json([budget]);
 			if (url === memberUrl) return Response.json([owner]);
 			if (url === tagsUrl) return Response.json([]);
+			if (url === dashboardPrefsUrl) return defaultDashboardPrefs();
 			if (url.startsWith("/api/budgets/original/exports?format=")) {
 				const format = url.split("=")[1];
 				exports(format);
@@ -961,6 +1041,7 @@ it("describes the JSON backup as metadata-only and names what it leaves out", as
 		if (url === "/api/budgets") return Response.json([original]);
 		if (url === memberUrl) return Response.json([owner]);
 		if (url === tagsUrl) return Response.json([]);
+		if (url === dashboardPrefsUrl) return defaultDashboardPrefs();
 		throw new Error(`Unexpected request ${url}`);
 	});
 	await renderSettings();
@@ -976,6 +1057,7 @@ it("disables every download button while Hide Amounts is enabled", async () => {
 		if (url === "/api/budgets") return Response.json([original]);
 		if (url === memberUrl) return Response.json([owner]);
 		if (url === tagsUrl) return Response.json([]);
+		if (url === dashboardPrefsUrl) return defaultDashboardPrefs();
 		throw new Error(`Unexpected request ${url}`);
 	});
 	await renderSettings();
@@ -1011,6 +1093,7 @@ it.each([
 				if (url === "/api/budgets") return Response.json([budget]);
 				if (url === memberUrl) return Response.json([owner]);
 				if (url === tagsUrl) return Response.json([]);
+				if (url === dashboardPrefsUrl) return defaultDashboardPrefs();
 				throw new Error(`Unexpected request ${url}`);
 			}),
 		);
@@ -1040,6 +1123,8 @@ it("lets owners update the budget timezone and reflects the saved value", async 
 			if (!init?.method && url === memberUrl) return Response.json([owner]);
 			if (url === tagsUrl && (!init?.method || init.method === "GET"))
 				return Response.json([]);
+			if (url === dashboardPrefsUrl && (!init?.method || init.method === "GET"))
+				return defaultDashboardPrefs();
 			if (url === "/api/budgets/original" && init?.method === "PATCH") {
 				const input = JSON.parse(String(init.body));
 				changes(input);
@@ -1073,6 +1158,7 @@ it("opens the Payees workspace from Budget Settings", async () => {
 				return Response.json([{ ...original, role: "viewer" }]);
 			if (url === memberUrl) return Response.json([owner]);
 			if (url === tagsUrl) return Response.json([]);
+			if (url === dashboardPrefsUrl) return defaultDashboardPrefs();
 			throw new Error(`Unexpected request ${url}`);
 		}),
 	);
@@ -1096,6 +1182,7 @@ it("opens Transaction Rules from Budget Settings", async () => {
 				return Response.json([{ ...original, role: "viewer" }]);
 			if (url === memberUrl) return Response.json([owner]);
 			if (url === tagsUrl) return Response.json([]);
+			if (url === dashboardPrefsUrl) return defaultDashboardPrefs();
 			throw new Error(`Unexpected request ${url}`);
 		}),
 	);
@@ -1121,6 +1208,7 @@ it.each(["owner", "editor", "viewer"] as const)(
 					return Response.json([{ ...original, role }]);
 				if (url === memberUrl) return Response.json([owner]);
 				if (url === tagsUrl) return Response.json([]);
+				if (url === dashboardPrefsUrl) return defaultDashboardPrefs();
 				throw new Error(`Unexpected request ${url}`);
 			}),
 		);
@@ -1136,3 +1224,243 @@ it.each(["owner", "editor", "viewer"] as const)(
 		);
 	},
 );
+
+it.each(["owner", "editor", "viewer"] as const)(
+	"lets %s open Market Data from Budget Settings",
+	async (role) => {
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async (url: string) => {
+				if (url === "/api/budgets")
+					return Response.json([{ ...original, role }]);
+				if (url === memberUrl) return Response.json([owner]);
+				if (url === tagsUrl) return Response.json([]);
+				if (url === dashboardPrefsUrl) return defaultDashboardPrefs();
+				throw new Error(`Unexpected request ${url}`);
+			}),
+		);
+		const { router } = await renderSettings();
+
+		await page.getByRole("link", { name: "Manage Market Data" }).click();
+
+		await expect
+			.element(page.getByRole("heading", { name: "Market Data Workspace" }))
+			.toBeVisible();
+		expect(router.state.location.pathname).toBe(
+			"/budgets/original/settings/market-data",
+		);
+	},
+);
+
+it("offers Reset account Member Attribution to Shared on a solo Budget when showAttributionOnSolo is enabled", async () => {
+	const soloWithAttribution: BudgetSummary = {
+		...original,
+		showAttributionOnSolo: true,
+	};
+	const fresh: BudgetSummary = {
+		...soloWithAttribution,
+		id: "fresh-solo",
+		name: "Solo Reset",
+	};
+	const budgets = [soloWithAttribution];
+	const mutations = vi.fn();
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async (url: string, init?: RequestInit) => {
+			if (!init?.method && url === "/api/budgets")
+				return Response.json(budgets);
+			if (!init?.method && url === memberUrl) return Response.json([owner]);
+			if (url === tagsUrl && (!init?.method || init.method === "GET"))
+				return Response.json([]);
+			if (url === dashboardPrefsUrl && (!init?.method || init.method === "GET"))
+				return defaultDashboardPrefs();
+			if (
+				url === "/api/budgets/original/fresh-start" &&
+				init?.method === "POST"
+			) {
+				mutations(JSON.parse(String(init.body)));
+				budgets.push(fresh);
+				return Response.json(fresh, { status: 201 });
+			}
+			throw new Error(`Unexpected request ${url}`);
+		}),
+	);
+
+	await renderSettings();
+	await page.getByRole("button", { name: "Fresh Start" }).click();
+	const dialog = page.getByRole("dialog");
+	const reset = dialog.getByRole("checkbox", {
+		name: "Reset account Member Attribution to Shared",
+	});
+	await expect.element(reset).toBeVisible();
+	await expect
+		.element(
+			dialog.getByText("Each open account keeps its Member Attribution."),
+		)
+		.toBeVisible();
+	await reset.click();
+	await dialog.getByLabelText("New Budget Name").fill(fresh.name);
+	await dialog.getByLabelText("Start Month").fill("2026-09");
+	await dialog.getByRole("button", { name: "Create Fresh Budget" }).click();
+
+	await expect
+		.element(page.getByRole("heading", { name: "Budget" }))
+		.toBeVisible();
+	expect(mutations).toHaveBeenCalledExactlyOnceWith({
+		name: fresh.name,
+		month: "2026-09",
+		mode: "zero_based",
+		resetMemberAttribution: true,
+	});
+});
+
+it("persists an Owner's landing tab override across reloads, applies it on /budgets/$budgetId, and resets to mode defaults", async () => {
+	let stored: DashboardPreferences =
+		getDefaultDashboardPreferences("zero_based");
+	const writes = vi.fn();
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async (url: string, init?: RequestInit) => {
+			if (url === "/api/budgets") return Response.json([original]);
+			if (url === memberUrl) return Response.json([owner]);
+			if (url === tagsUrl) return Response.json([]);
+			if (url === dashboardPrefsUrl && (!init?.method || init.method === "GET"))
+				return Response.json(stored);
+			if (url === dashboardPrefsUrl && init?.method === "PUT") {
+				const body = JSON.parse(String(init.body));
+				writes("PUT", body);
+				stored = normalizeDashboardPreferences(
+					{ ...stored, ...body },
+					"zero_based",
+				);
+				return Response.json(stored);
+			}
+			if (url === `${dashboardPrefsUrl}/reset` && init?.method === "POST") {
+				writes("POST", "reset");
+				stored = getDefaultDashboardPreferences("zero_based");
+				return Response.json(stored);
+			}
+			throw new Error(`Unexpected request ${url}`);
+		}),
+	);
+
+	const firstRender = await renderSettings({ useLandingResolver: true });
+	const landingTab = page.getByRole("combobox", {
+		name: "Default Landing Tab",
+	});
+	await expect.element(landingTab).toMatchTextContent(/Auto \(Budget\)/);
+
+	await landingTab.click();
+	await page.getByRole("option", { name: "Reports", exact: true }).click();
+	await expect.element(page.getByText("Landing tab saved.")).toBeVisible();
+	await expect.element(landingTab).toMatchTextContent(/Reports/);
+	expect(writes).toHaveBeenCalledWith("PUT", { defaultLandingTab: "reports" });
+
+	// Simulate a fresh reload on Settings and confirm Reports persisted.
+	await firstRender.unmount();
+	firstRender.router.history.destroy();
+	const reloaded = await renderSettings({ useLandingResolver: true });
+	await expect
+		.element(page.getByRole("combobox", { name: "Default Landing Tab" }))
+		.toMatchTextContent(/Reports/);
+
+	// Opening /budgets/original now lands on Reports instead of Zero-Based's Budget default.
+	await reloaded.router.navigate({
+		to: "/budgets/$budgetId",
+		params: { budgetId: "original" },
+	});
+	await expect
+		.element(page.getByRole("heading", { name: "Reports Workspace" }))
+		.toBeVisible();
+	expect(reloaded.router.state.location.pathname).toBe(
+		"/budgets/original/reports",
+	);
+
+	// Navigate back to Settings and reset to mode defaults.
+	await reloaded.router.navigate({
+		to: "/budgets/$budgetId/settings",
+		params: { budgetId: "original" },
+	});
+	await page.getByRole("button", { name: "Reset to Mode Defaults" }).click();
+	await expect
+		.element(page.getByText("Dashboard preferences reset to mode defaults."))
+		.toBeVisible();
+	await expect
+		.element(page.getByRole("combobox", { name: "Default Landing Tab" }))
+		.toMatchTextContent(/Auto \(Budget\)/);
+	expect(writes).toHaveBeenCalledWith("POST", "reset");
+
+	await reloaded.router.navigate({
+		to: "/budgets/$budgetId",
+		params: { budgetId: "original" },
+	});
+	await expect
+		.element(page.getByRole("heading", { name: "Budget Workspace" }))
+		.toBeVisible();
+	expect(reloaded.router.state.location.pathname).toBe(
+		"/budgets/original/budget",
+	);
+});
+
+it("lets a Viewer edit and persist their personal landing tab while keeping General Settings read-only", async () => {
+	const viewerBudget: BudgetSummary = { ...original, role: "viewer" };
+	let stored: DashboardPreferences =
+		getDefaultDashboardPreferences("zero_based");
+	const writes = vi.fn();
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async (url: string, init?: RequestInit) => {
+			if (url === "/api/budgets") return Response.json([viewerBudget]);
+			if (url === memberUrl) return Response.json([owner]);
+			if (url === tagsUrl) return Response.json([]);
+			if (url === dashboardPrefsUrl && (!init?.method || init.method === "GET"))
+				return Response.json(stored);
+			if (url === dashboardPrefsUrl && init?.method === "PUT") {
+				const body = JSON.parse(String(init.body));
+				writes(body);
+				stored = normalizeDashboardPreferences(
+					{ ...stored, ...body },
+					"zero_based",
+				);
+				return Response.json(stored);
+			}
+			throw new Error(`Unexpected request ${url}`);
+		}),
+	);
+
+	const { router } = await renderSettings({ useLandingResolver: true });
+
+	// General budget settings stay read-only for Viewer.
+	await expect.element(page.getByLabelText("Budget Name")).toBeDisabled();
+	await expect
+		.element(page.getByRole("combobox", { name: "Currency" }))
+		.toBeDisabled();
+	await expect
+		.element(page.getByRole("combobox", { name: "Timezone" }))
+		.toBeDisabled();
+	await expect
+		.element(page.getByRole("button", { name: "Save Changes" }))
+		.toBeDisabled();
+
+	// Personal Dashboard & Landing Tab card stays editable for Viewer.
+	const landingTab = page.getByRole("combobox", {
+		name: "Default Landing Tab",
+	});
+	await expect.element(landingTab).toBeEnabled();
+	await landingTab.click();
+	await page.getByRole("option", { name: "Dashboard", exact: true }).click();
+	await expect.element(page.getByText("Landing tab saved.")).toBeVisible();
+	await expect.element(landingTab).toMatchTextContent(/Dashboard/);
+	expect(writes).toHaveBeenCalledExactlyOnceWith({
+		defaultLandingTab: "dashboard",
+	});
+
+	await router.navigate({
+		to: "/budgets/$budgetId",
+		params: { budgetId: "original" },
+	});
+	await expect
+		.element(page.getByRole("heading", { name: "Dashboard Workspace" }))
+		.toBeVisible();
+	expect(router.state.location.pathname).toBe("/budgets/original/dashboard");
+});

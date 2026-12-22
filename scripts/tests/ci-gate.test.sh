@@ -38,6 +38,16 @@ git add deploy/compose.yaml
 git commit -qm 'change the reference deployment'
 [[ $(bash "$gate" pr-scope main deploy) == true ]]
 
+# A change to either half of the dependency cooldown runs the check that compares them.
+for config in bunfig.toml renovate.json; do
+	git switch -q main
+	git switch -qc "cooldown-$config"
+	printf 'changed\n' > "$config"
+	git add "$config"
+	git commit -qm "change $config"
+	[[ $(bash "$gate" pr-scope main "cooldown-$config") == true ]]
+done
+
 expect_failure() {
 	local diagnostic=$1
 	shift

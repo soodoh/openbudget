@@ -5,6 +5,8 @@ import type {
 	BulkPayeeAction,
 	Day,
 	EntryKind,
+	GoalLinkKind,
+	InvestmentValuationMode,
 	Minor,
 	PayeeAutoCategoryMode,
 	ReviewStatus,
@@ -20,8 +22,14 @@ export interface AccountSummary {
 	type: AccountType;
 	onBudget: boolean;
 	closed: boolean;
+	/** The day a closed account closed; `null` while open. */
+	closedDate: string | null;
 	notes: string | null;
 	sortOrder: number;
+	/** Member Attribution: the member's user ID, or null for Shared. */
+	attributedUserId?: string | null;
+	valuationMode?: InvestmentValuationMode;
+	cashSettlementBalance?: Minor;
 	workingBalance: Minor;
 	clearedBalance: Minor;
 	unclearedBalance: Minor;
@@ -33,6 +41,9 @@ export interface CreateAccountInput {
 	type: AccountType;
 	onBudget?: boolean;
 	notes?: string | null;
+	attributedUserId?: string | null;
+	valuationMode?: InvestmentValuationMode;
+	cashSettlementBalance?: Minor;
 	openingBalance?: Minor;
 	openingDate?: Day;
 }
@@ -44,6 +55,9 @@ export interface UpdateAccountInput {
 	closed?: boolean;
 	notes?: string | null;
 	sortOrder?: number;
+	attributedUserId?: string | null;
+	/** With a changed `attributedUserId`, also re-attribute existing transactions. */
+	applyAttributionToExisting?: boolean;
 }
 
 export interface AccountBalanceSnapshotDto {
@@ -85,7 +99,7 @@ export interface PayeeSummary {
 
 /**
  * Every kind of row that can point at a Payee, with its display labels. Adding
- * a kind here makes the server's reference columns and the counts require it.
+ * a kind here makes the server's reference counting and the counts require it.
  */
 export const PAYEE_REFERENCE_KIND_LABELS = {
 	transactions: { one: "transaction", other: "transactions" },
@@ -95,6 +109,10 @@ export const PAYEE_REFERENCE_KIND_LABELS = {
 		other: "scheduled transactions",
 	},
 	scheduledSplits: { one: "scheduled split", other: "scheduled splits" },
+	transactionRules: {
+		one: "Transaction Rule",
+		other: "Transaction Rules",
+	},
 } as const satisfies Record<string, { one: string; other: string }>;
 export type PayeeReferenceKind = keyof typeof PAYEE_REFERENCE_KIND_LABELS;
 export const PAYEE_REFERENCE_KIND_KEYS = Object.keys(
@@ -199,6 +217,14 @@ export interface SplitDraft {
 	amount: Minor;
 	memo?: string | null;
 	tagIds?: string[];
+	/** Member Attribution override; omitted keeps the line's, or inherits the parent's. */
+	attributedUserId?: string | null;
+	/**
+	 * With `goalLinkKind`: the line's Goal link; both null unlink. Omitted keeps
+	 * it, or takes the link of the transaction being split if the line can hold it.
+	 */
+	goalId?: string | null;
+	goalLinkKind?: GoalLinkKind | null;
 }
 
 export interface TransactionSplitDto {
@@ -211,6 +237,11 @@ export interface TransactionSplitDto {
 	categoryName: string | null;
 	amount: Minor;
 	memo: string | null;
+	/** Member Attribution: the member's user ID, or null for Shared (always sent). */
+	attributedUserId?: string | null;
+	/** The linked Goal, or null (always sent). A split's links are on its lines. */
+	goalId?: string | null;
+	goalLinkKind?: GoalLinkKind | null;
 	tags: TagReference[];
 }
 
@@ -233,6 +264,11 @@ export interface TransactionDto {
 	reviewStatus: ReviewStatus;
 	reviewerId: string | null;
 	reviewNote: string | null;
+	/** Member Attribution: the member's user ID, or null for Shared (always sent). */
+	attributedUserId?: string | null;
+	/** The linked Goal, or null (always sent). A split's links are on its lines. */
+	goalId?: string | null;
+	goalLinkKind?: GoalLinkKind | null;
 	isHidden: boolean;
 	transferTransactionId: string | null;
 	splitTransferParent?: {
@@ -275,6 +311,10 @@ export interface CreateTransactionInput {
 	reviewStatus?: ReviewStatus;
 	reviewerId?: string | null;
 	reviewNote?: string | null;
+	attributedUserId?: string | null;
+	/** With `goalLinkKind`, Forecast Mode only: omitted keeps the link; both null unlink. */
+	goalId?: string | null;
+	goalLinkKind?: GoalLinkKind | null;
 	isHidden?: boolean;
 	transferAccountId?: string | null;
 	tagIds?: string[];
@@ -287,14 +327,24 @@ export type UpdateTransactionInput = Partial<
 
 export interface TransactionListFilter {
 	accountId?: string;
+	onBudget?: boolean;
+	entryKind?: EntryKind;
 	transactionId?: string;
 	categoryId?: string;
+	categoryIds?: string[];
+	uncategorized?: boolean;
 	payeeId?: string;
 	startDate?: Day;
 	endDate?: Day;
 	cleared?: boolean;
 	reconciled?: boolean;
 	reviewStatus?: ReviewStatus;
+	/** A member's user ID, or `none` for Anyone (unassigned). */
+	reviewerId?: string;
+	/** A member's user ID, or `shared` for Shared. */
+	attributedUserId?: string;
+	/** Matches rows linked to this Goal, or with a split line that is. */
+	goalId?: string;
 	isHidden?: boolean;
 	tagIds?: string[];
 	tagFilterMode?: TagFilterMode;
@@ -346,6 +396,19 @@ export type BulkTransactionInput = { transactionIds: string[] } & (
 			reviewNote?: string | null;
 	  }
 	| { action: "set_review_note"; reviewNote: string | null }
+	/** Reassigns the Reviewer of rows in the Review Queue; `null` is Anyone. */
+	| { action: "set_reviewer"; reviewerId: string | null }
+	| { action: "set_attribution"; attributedUserId: string | null }
+	/**
+	 * Links rows to a Goal, or unlinks them (both null). A split transaction's
+	 * lines all get the link; `splitIds` changes only those lines instead.
+	 */
+	| {
+			action: "set_goal_link";
+			goalId?: string | null;
+			goalLinkKind?: GoalLinkKind | null;
+			splitIds?: string[];
+	  }
 	| { action: "set_memo"; memo: string | null }
 	| { action: "set_hidden"; isHidden: boolean }
 	| { action: "set_category"; categoryId: string | null }

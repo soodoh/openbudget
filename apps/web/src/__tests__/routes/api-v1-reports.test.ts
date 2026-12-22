@@ -1,6 +1,7 @@
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as schema from "@/db/schema";
+import { monthsReportPeriod } from "@/lib/contracts/report-period";
 import { generateId } from "@/lib/id";
 import { BudgetService } from "@/lib/services/budget-service";
 import { MemberService } from "@/lib/services/member-service";
@@ -285,7 +286,10 @@ describe("/api/v1 reports", () => {
 		const [start, end] = ["2026-02", "2026-04"];
 		const query = `start_month=${start}&end_month=${end}`;
 
-		const spending = service.getSpendingBreakdown(budgetId, start, end);
+		const spending = service.getSpendingBreakdown(
+			budgetId,
+			monthsReportPeriod(start, end),
+		);
 		const { data: apiSpending } = (await (
 			await call(token, `/budgets/${budgetId}/reports/spending?${query}`)
 		).json()) as { data: { total: number; items: Array<{ amount: number }> } };
@@ -294,13 +298,19 @@ describe("/api/v1 reports", () => {
 			spending.items.map(({ amount }) => amount),
 		);
 
-		const incomeExpense = service.getIncomeExpense(budgetId, start, end);
+		const incomeExpense = service.getIncomeExpense(
+			budgetId,
+			monthsReportPeriod(start, end),
+		);
 		const { data: apiRows } = (await (
 			await call(token, `/budgets/${budgetId}/reports/income-expense?${query}`)
 		).json()) as { data: { rows: unknown[] } };
 		expect(apiRows.rows).toEqual(incomeExpense.rows);
 
-		const netWorth = service.getNetWorth(budgetId, start, end);
+		const netWorth = await service.getNetWorth(
+			budgetId,
+			monthsReportPeriod(start, end),
+		);
 		const { data: apiPoints } = (await (
 			await call(token, `/budgets/${budgetId}/reports/net-worth?${query}`)
 		).json()) as {
@@ -309,6 +319,46 @@ describe("/api/v1 reports", () => {
 		expect(apiPoints.points.map((p) => [p.month, p.net_worth])).toEqual(
 			netWorth.points.map((p) => [p.month, p.netWorth]),
 		);
+	});
+
+	it("counts Account Balance Snapshots in net worth, with a month-end point for every month asked for", async () => {
+		const call = await loadApi();
+		const budgetId = seedBudget();
+		const tracking = db
+			.select()
+			.from(schema.financialAccount)
+			.all()
+			.find(({ name }) => name === "401k");
+		db.insert(schema.accountBalanceSnapshot)
+			.values({
+				id: generateId(),
+				accountId: tracking?.id ?? "",
+				date: "2026-03-31",
+				balance: 150_000,
+			})
+			.run();
+
+		const response = await call(
+			createToken(),
+			`/budgets/${budgetId}/reports/net-worth?start_month=2026-03&end_month=2030-12`,
+		);
+		const { data } = (await response.json()) as {
+			data: { points: Array<{ month: string }> };
+		};
+		// The current month and later ones have month-ends too, not a Today point.
+		expect(data.points).toHaveLength(58);
+		expect(data.points[0]).toEqual({
+			month: "2026-03",
+			assets: 1_485_000,
+			liabilities: 30_000,
+			net_worth: 1_455_000,
+		});
+		expect(data.points.at(-1)).toEqual({
+			month: "2030-12",
+			assets: 1_835_000,
+			liabilities: 30_000,
+			net_worth: 1_805_000,
+		});
 	});
 
 	it("labels amounts with the Budget's currency and minor-unit exponent without rescaling them", async () => {

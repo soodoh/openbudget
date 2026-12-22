@@ -1,7 +1,7 @@
 {
 	"name": "openbudget-monorepo",
 	"private": true,
-	"packageManager": "bun@1.4.5",
+	"packageManager": "bun@1.5.0",
 	"workspaces": [
 		"apps/*"
 	],
@@ -11,17 +11,18 @@
 		"dev:docs": "turbo dev --filter=docs",
 		"dev:mobile": "turbo dev --filter=mobile",
 		"build": "turbo build",
-		"lint": "turbo lint",
-		"lint:fix": "turbo lint:fix",
+		"lint": "biome check --error-on-warnings .",
+		"lint:fix": "biome check --fix .",
 		"db:check": "turbo db:check",
 		"test": "turbo test",
-		"test:run": "turbo test:run",
+		"test:run": "bash scripts/test-run.sh",
 		"test:smoke": "turbo test:smoke",
 		"smoke:container": "bun test --timeout=900000 ./apps/web/scripts/container-smoke/container-contract.smoke.ts",
-		"test:workflow": "bash scripts/tests/ci-gate.test.sh && bash scripts/tests/release-tags.test.sh && bash scripts/tests/resequence-drizzle-migration.test.sh && bash scripts/tests/merge-into-integration.test.sh && bash scripts/tests/check-skills-lock.test.sh && bash scripts/tests/check-changesets.test.sh && bash scripts/tests/visual-test.test.sh && bun run check:skills",
+		"test:workflow": "bash scripts/tests/ci-gate.test.sh && bash scripts/tests/release-tags.test.sh && bash scripts/tests/resequence-drizzle-migration.test.sh && bash scripts/tests/merge-into-integration.test.sh && bash scripts/tests/check-skills-lock.test.sh && bash scripts/tests/check-changesets.test.sh && bash scripts/tests/require-changeset.test.sh && bash scripts/tests/review-diff.test.sh && bash scripts/tests/test-run.test.sh && bash scripts/tests/pre-commit-typecheck.test.sh && bash scripts/tests/check-release-age.test.sh && bash scripts/tests/visual-test.test.sh && bun run check:release-age && bun run check:skills",
 		"typecheck": "turbo typecheck",
 		"check:skills": "bash scripts/check-skills-lock.sh",
 		"check:changesets": "bash scripts/check-changesets.sh",
+		"check:release-age": "bash scripts/check-release-age.sh",
 		"check:agent": "bun install --frozen-lockfile && bun run check:skills && bun run check:changesets && bun run lint:fix && bun run lint && bun run db:check && bun run typecheck && bun run test:run && bun run test:smoke",
 		"prepare": "test ! -e .git || lefthook install",
 		"changeset": "changeset",
@@ -33,7 +34,7 @@
 		"@commitlint/cli": "^21.3.0",
 		"@commitlint/config-conventional": "^21.3.0",
 		"@commitlint/types": "^21.3.0",
-		"lefthook": "^2.3.2",
-		"turbo": "^2.11.14"
+		"lefthook": "^2.3.3",
+		"turbo": "^2.11.17"
 	}
 }

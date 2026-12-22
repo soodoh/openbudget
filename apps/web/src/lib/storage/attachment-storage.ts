@@ -5,8 +5,11 @@ import { LocalAttachmentStorage } from "./local-attachment-storage";
 import { S3AttachmentStorage } from "./s3-attachment-storage";
 
 export {
+	AVATAR_STORAGE_PREFIX,
 	attachmentStorageKey,
+	avatarStorageKey,
 	InvalidStorageKeyError,
+	isAvatarStorageKey,
 } from "./storage-key";
 
 export type StorageBody = Uint8Array | ReadableStream<Uint8Array>;

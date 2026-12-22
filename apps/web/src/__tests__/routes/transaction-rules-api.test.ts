@@ -367,19 +367,19 @@ describe("/api/budgets/$budgetId/rules routes", () => {
 		expect(foreignLineRefs.status).toBe(404);
 	});
 
-	it.each([["Link to Goal", { linkGoalId: "goal" }]])(
-		"rejects a %s action with a validation error",
-		async (_name, actions) => {
-			const api = await loadHandlers("owner");
-			const created = await api.create(ruleInput({ actions } as never));
-			expect(created.status).toBe(422);
-			expect((await created.json()).error).toMatch(/not available yet/i);
+	it("answers 422 to a Link to Goal action in a Zero-Based Mode Budget", async () => {
+		const actions = { linkGoalId: "goal", goalLinkKind: "contribution" };
+		const api = await loadHandlers("owner");
+		const created = await api.create(ruleInput({ actions } as never));
+		expect(created.status).toBe(422);
+		expect((await created.json()).error).toMatch(
+			/only available in Forecast Mode/,
+		);
 
-			const existing = await (await api.create(ruleInput())).json();
-			const updated = await api.update(existing.id, { actions });
-			expect(updated.status).toBe(422);
-		},
-	);
+		const existing = await (await api.create(ruleInput())).json();
+		const updated = await api.update(existing.id, { actions });
+		expect(updated.status).toBe(422);
+	});
 
 	describe("Convert to Transfer", () => {
 		beforeEach(() => {
@@ -551,5 +551,187 @@ describe("/api/budgets/$budgetId/rules routes", () => {
 		db.update(schema.transactionRule).set({ budgetId: otherBudgetId }).run();
 		expect((await api.update(otherRule.id, { name: "X" })).status).toBe(404);
 		expect((await api.remove(otherRule.id)).status).toBe(404);
+	});
+
+	describe("unresolved disabled+warned rules", () => {
+		function seedUnresolvedRule() {
+			const id = generateId();
+			db.insert(schema.transactionRule)
+				.values({
+					id,
+					budgetId,
+					name: "Broken rule",
+					priority: 0,
+					enabled: false,
+					stopProcessing: false,
+					hasWarning: true,
+					warningMessage: 'Category "Dining" was deleted.',
+					conditions: [
+						{
+							field: "category",
+							enabled: true,
+							operator: "is_not",
+							categoryIds: [],
+						},
+					],
+					actions: {
+						classification: {
+							type: "autoSplit",
+							mode: "percent",
+							lines: [
+								{
+									categoryId: "",
+									payeeId: null,
+									memo: null,
+									tagIds: [],
+									share: { type: "percent", basisPoints: 5000 },
+								},
+								{
+									categoryId: groceriesId,
+									payeeId: null,
+									memo: null,
+									tagIds: [],
+									share: { type: "percent", basisPoints: 5000 },
+								},
+							],
+						},
+						addTagIds: [],
+						removeTagIds: [],
+					},
+				})
+				.run();
+			return id;
+		}
+
+		it("rejects empty criterion lists and blank Auto-Split categoryId on create and preview", async () => {
+			const api = await loadHandlers("owner");
+			const emptyCriterion = {
+				conditions: [
+					{ field: "category", operator: "is_not", categoryIds: [] },
+				],
+			};
+			const blankSplit = {
+				actions: {
+					classification: {
+						type: "autoSplit",
+						mode: "percent",
+						lines: [
+							{ categoryId: "", share: { type: "percent", basisPoints: 5000 } },
+							{
+								categoryId: groceriesId,
+								share: { type: "percent", basisPoints: 5000 },
+							},
+						],
+					},
+				},
+			};
+
+			expect(
+				(await api.create(ruleInput(emptyCriterion as never))).status,
+			).toBe(400);
+			expect((await api.create(ruleInput(blankSplit as never))).status).toBe(
+				400,
+			);
+			expect(
+				(
+					await api.preview({
+						rule: ruleInput(emptyCriterion as never),
+						position: 0,
+					})
+				).status,
+			).toBe(400);
+			expect(
+				(
+					await api.preview({
+						rule: ruleInput(blankSplit as never),
+						position: 0,
+					})
+				).status,
+			).toBe(400);
+		});
+
+		it("allows metadata-only updates without clearing hasWarning, rejects enabling with 422, and rejects partial fixes leaving unresolved slots", async () => {
+			const api = await loadHandlers("editor");
+			const ruleId = seedUnresolvedRule();
+
+			// Metadata-only updates succeed and preserve enabled: false, hasWarning: true.
+			const renamed = await api.update(ruleId, {
+				name: "Renamed",
+				stopProcessing: true,
+			});
+			expect(renamed.status).toBe(200);
+			expect(await renamed.json()).toMatchObject({
+				name: "Renamed",
+				stopProcessing: true,
+				enabled: false,
+				hasWarning: true,
+				warningMessage: 'Category "Dining" was deleted.',
+			});
+
+			const keepDisabled = await api.update(ruleId, { enabled: false });
+			expect(keepDisabled.status).toBe(200);
+			expect(await keepDisabled.json()).toMatchObject({
+				enabled: false,
+				hasWarning: true,
+			});
+
+			// Direct enable fails with 422.
+			const enableRes = await api.update(ruleId, { enabled: true });
+			expect(enableRes.status).toBe(422);
+
+			// Partial update fixing only conditions fails because actions still holds categoryId: "".
+			const partialConditions = await api.update(ruleId, {
+				conditions: [
+					{ field: "category", operator: "is_not", categoryIds: [groceriesId] },
+				],
+			});
+			expect(partialConditions.status).toBe(400);
+
+			// Partial update fixing only actions fails because conditions still holds categoryIds: [].
+			const partialActions = await api.update(ruleId, {
+				actions: {
+					classification: { type: "setCategory", categoryId: groceriesId },
+				},
+			});
+			expect(partialActions.status).toBe(400);
+
+			// Rule still has its warning intact.
+			const [stillBroken] = await (await api.list()).json();
+			expect(stillBroken).toMatchObject({
+				name: "Renamed",
+				enabled: false,
+				hasWarning: true,
+			});
+
+			// Fixing both halves succeeds and clears hasWarning.
+			const fixed = await api.update(ruleId, {
+				enabled: true,
+				conditions: [
+					{ field: "category", operator: "is_not", categoryIds: [groceriesId] },
+				],
+				actions: {
+					classification: {
+						type: "autoSplit",
+						mode: "percent",
+						lines: [
+							{
+								categoryId: groceriesId,
+								share: { type: "percent", basisPoints: 5000 },
+							},
+							{
+								categoryId: groceriesId,
+								share: { type: "percent", basisPoints: 5000 },
+							},
+						],
+					},
+				},
+			});
+			expect(fixed.status).toBe(200);
+			expect(await fixed.json()).toMatchObject({
+				enabled: true,
+				hasWarning: false,
+				warningMessage: null,
+			});
+		});
 	});
 });

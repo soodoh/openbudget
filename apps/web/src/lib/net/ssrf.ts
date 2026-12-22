@@ -228,17 +228,32 @@ async function fetchPinned(
 	throw lastError;
 }
 
+function stripClientTlsCredentials(
+	tls: BunFetchRequestInit["tls"],
+): BunFetchRequestInit["tls"] {
+	if (!tls) return undefined;
+	const { cert: _cert, key: _key, passphrase: _passphrase, ...rest } = tls;
+	return Object.keys(rest).length > 0 ? rest : undefined;
+}
+
 /**
  * `fetch` for user-supplied servers. Moves `user:pass@` into a Basic
  * `Authorization` header (so the URL with credentials never reaches `fetch`),
  * connects only to addresses it checked, follows at most a few redirects
- * itself, re-validating and re-pinning each hop and dropping credentials once
+ * itself, re-validating and re-pinning each hop and dropping credentials
+ * (`Authorization`, the caller's `secretHeaders` and mTLS client cert/key) once
  * the origin changes, and times out after 30 seconds.
  */
 export async function safeFetch(
 	url: string,
-	init: RequestInit,
+	init: BunFetchRequestInit,
 	deps: SafeFetchDeps = {},
+	{
+		secretHeaders = [],
+	}: {
+		/** Other headers of `init` that carry a credential, such as an API key. */
+		secretHeaders?: readonly string[];
+	} = {},
 ): Promise<Response> {
 	const doFetch = deps.fetch ?? fetch;
 	const lookup = deps.lookup ?? defaultLookup;
@@ -254,6 +269,7 @@ export async function safeFetch(
 	}
 	let method = init.method ?? "GET";
 	let body = init.body;
+	let tls = init.tls;
 	for (let hop = 0; ; hop++) {
 		target.username = "";
 		target.password = "";
@@ -262,6 +278,7 @@ export async function safeFetch(
 			method,
 			body,
 			headers,
+			tls,
 			redirect: "manual",
 			signal: withTimeout(init.signal),
 		});
@@ -276,14 +293,25 @@ export async function safeFetch(
 			new URL(location, target),
 			lookup,
 		));
-		if (target.origin !== origin) headers.delete("authorization");
 		if (
 			response.status === 303 ||
 			((response.status === 301 || response.status === 302) &&
-				method === "POST")
+				method.toUpperCase() === "POST")
 		) {
 			method = "GET";
 			body = undefined;
+			headers.delete("content-type");
+			headers.delete("content-length");
+		}
+		if (target.origin !== origin) {
+			if (body !== undefined && body !== null) {
+				throw new UnsafeUrlError(
+					"Refusing to forward a request body across a cross-origin redirect",
+				);
+			}
+			headers.delete("authorization");
+			for (const name of secretHeaders) headers.delete(name);
+			tls = stripClientTlsCredentials(tls);
 		}
 	}
 }

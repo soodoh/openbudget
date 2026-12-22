@@ -36,10 +36,12 @@ import type {
 } from "@/lib/contracts/planning";
 import {
 	type BuiltInCsvPreset,
+	buildEffectiveCsvColumnMap,
 	type CsvAmountMode,
 	detectCsvColumns,
 	extractCsvHeaders,
 	inferCsvAmountMode,
+	isCsvColumnMappingCustomized,
 } from "@/lib/csv-import";
 import { formatCurrency } from "@/lib/currency";
 import {
@@ -173,12 +175,41 @@ export function ImportDialog({
 		return extractCsvHeaders(contents);
 	}, [fileType, preview, contents]);
 
+	const headerDetection = useMemo(
+		() =>
+			detectedColumns.length > 0 ? detectCsvColumns(detectedColumns) : null,
+		[detectedColumns],
+	);
+
+	function resetCsvColumnMapping() {
+		setSelectedPresetId("");
+		setDetectedPreset(null);
+		setAmountMode("single");
+		setColumnMap({ date: "" });
+	}
+
 	function applyDetectedCsvHeaders(headers: readonly string[]) {
 		const detected = detectCsvColumns(headers);
 		setColumnMap(detected.columnMap);
 		setAmountMode(detected.amountMode);
 		setDetectedPreset(detected.preset);
 		setSelectedPresetId("");
+	}
+
+	function syncCsvMappingFromContents(
+		targetFileType: ImportFileType,
+		text: string,
+	) {
+		if (targetFileType !== "csv" || !text.trim()) {
+			resetCsvColumnMapping();
+			return;
+		}
+		const headers = extractCsvHeaders(text);
+		if (headers.length > 0) {
+			applyDetectedCsvHeaders(headers);
+		} else {
+			resetCsvColumnMapping();
+		}
 	}
 
 	function applyContents(nextContents: string, nextFileName?: string) {
@@ -200,18 +231,7 @@ export function ImportDialog({
 		}
 
 		setFileType(detectedType);
-
-		if (detectedType === "csv" && nextContents.trim()) {
-			const headers = extractCsvHeaders(nextContents);
-			if (headers.length > 0) {
-				applyDetectedCsvHeaders(headers);
-			} else {
-				setColumnMap({ date: "" });
-				setDetectedPreset(null);
-			}
-		} else {
-			setDetectedPreset(null);
-		}
+		syncCsvMappingFromContents(detectedType, nextContents);
 	}
 
 	async function handleFileSelected(file: File | undefined) {
@@ -248,28 +268,14 @@ export function ImportDialog({
 		invalidatePreview();
 	}
 
-	function buildEffectiveColumnMap(): ImportColumnMap | undefined {
+	const effectiveColumnMap = useMemo((): ImportColumnMap | undefined => {
 		if (fileType !== "csv") return undefined;
-		const map: ImportColumnMap = { date: columnMap.date };
-		if (amountMode === "single") {
-			if (columnMap.amount) map.amount = columnMap.amount;
-		} else {
-			if (columnMap.inflow) map.inflow = columnMap.inflow;
-			if (columnMap.outflow) map.outflow = columnMap.outflow;
-		}
-		if (columnMap.payee) map.payee = columnMap.payee;
-		if (columnMap.originalStatement) {
-			map.originalStatement = columnMap.originalStatement;
-		}
-		if (columnMap.memo) map.memo = columnMap.memo;
-		if (columnMap.importId) map.importId = columnMap.importId;
-		return map;
-	}
+		return buildEffectiveCsvColumnMap(columnMap, amountMode);
+	}, [fileType, amountMode, columnMap]);
 
 	function handleSavePreset() {
 		const trimmed = presetName.trim();
-		const effectiveMap = buildEffectiveColumnMap();
-		if (!trimmed || !effectiveMap?.date) {
+		if (!trimmed || !effectiveColumnMap?.date) {
 			setError("Enter a preset name and map at least the Date column.");
 			return;
 		}
@@ -278,7 +284,7 @@ export function ImportDialog({
 			{
 				name: trimmed,
 				fileType: "csv",
-				columnMap: effectiveMap,
+				columnMap: effectiveColumnMap,
 			},
 			{
 				onSuccess: (created) => {
@@ -305,12 +311,11 @@ export function ImportDialog({
 			return;
 		}
 
-		const effectiveMap = buildEffectiveColumnMap();
 		const payload: ImportCommitInput = {
 			accountId,
 			fileType,
 			contents,
-			...(effectiveMap?.date ? { columnMap: effectiveMap } : {}),
+			...(effectiveColumnMap?.date ? { columnMap: effectiveColumnMap } : {}),
 		};
 
 		const requestId = ++previewRequestIdRef.current;
@@ -377,6 +382,13 @@ export function ImportDialog({
 		? (csvMappings.find((m) => m.id === selectedPresetId)?.name ??
 			"Load saved preset...")
 		: "Load saved preset...";
+
+	const isDetectedPresetCustomized = useMemo(
+		() =>
+			fileType === "csv" &&
+			isCsvColumnMappingCustomized(headerDetection, columnMap, amountMode),
+		[fileType, headerDetection, columnMap, amountMode],
+	);
 
 	return (
 		<Dialog open={open} onOpenChange={onOpenChange}>
@@ -455,20 +467,10 @@ export function ImportDialog({
 								<Select
 									value={fileType}
 									onValueChange={(val) => {
-										if (val === "csv" || val === "ofx") {
+										if ((val === "csv" || val === "ofx") && val !== fileType) {
 											setFileType(val);
 											invalidatePreview();
-											if (val === "ofx") {
-												setDetectedPreset(null);
-											} else if (
-												contents.trim() &&
-												!hasAnyMappedCsvColumn(columnMap)
-											) {
-												const headers = extractCsvHeaders(contents);
-												if (headers.length > 0) {
-													applyDetectedCsvHeaders(headers);
-												}
-											}
+											syncCsvMappingFromContents(val, contents);
 										}
 									}}
 								>
@@ -582,12 +584,13 @@ export function ImportDialog({
 											<p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
 												CSV Column Mapping
 											</p>
-											{detectedPreset && (
+											{detectedPreset && !selectedPresetId && (
 												<Badge
 													variant="secondary"
 													data-testid="csv-detected-preset"
 												>
 													Detected: {detectedPreset}
+													{isDetectedPresetCustomized ? " (customized)" : ""}
 												</Badge>
 											)}
 										</div>

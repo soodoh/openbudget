@@ -1,4 +1,3 @@
-import { useInfiniteQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
 	AlertCircle,
@@ -10,7 +9,6 @@ import {
 	Circle,
 	Eye,
 	EyeOff,
-	Flag,
 	Lock,
 	MessageSquare,
 	Paperclip,
@@ -23,7 +21,14 @@ import {
 	Upload,
 } from "lucide-react";
 import { Fragment, useMemo, useState } from "react";
+import { GoalLinkBadge } from "@/components/goals/goal-link-controls";
+import {
+	groupByMemberAttribution,
+	MemberAttributionBadge,
+	MemberAttributionGroupHeading,
+} from "@/components/member-attribution-controls";
 import { BankSyncBadges } from "@/components/register/bank-sync-badges";
+import { NeedsReviewBadge } from "@/components/review/needs-review-badge";
 import {
 	MakeRuleButton,
 	QuickRuleComposer,
@@ -45,10 +50,13 @@ import {
 	TooltipProvider,
 	TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { showsAttribution } from "@/lib/budget-groups";
 import {
 	ACCOUNT_TYPE_LABELS,
+	accountClassificationLabel,
 	type BudgetMode,
 	formatHiddenTransactionsChipLabel,
+	isInvestmentAccountType,
 	isTrackingAccountType,
 	type Minor,
 	REVIEW_STATUS_LABELS,
@@ -58,27 +66,27 @@ import {
 	TRANSACTION_UNHIDE_ACTION_LABELS,
 	UNCATEGORIZED_TRANSACTION_LABELS,
 } from "@/lib/contracts/common";
+import { isHoldingsValuedAccount } from "@/lib/contracts/investments";
 import type {
 	ConfirmedSplitRemoval,
 	TransactionDto,
 	TransactionListFilter,
-	TransactionListResponse,
 } from "@/lib/contracts/ledger";
-import { queryKeys } from "@/lib/contracts/query-keys";
-import { useDifferentiateWithoutColor } from "@/lib/differentiate-without-color";
 import {
 	AMOUNT_MASK,
 	useAmountEditsLocked,
 	useFormatAmount,
 	useHideAmounts,
 } from "@/lib/hide-amounts";
-import { ledgerRequest, useAccounts } from "@/lib/hooks/use-accounts";
+import { useAccounts } from "@/lib/hooks/use-accounts";
 import { useBudgetGrid } from "@/lib/hooks/use-budget-grid";
 import { useBudgets } from "@/lib/hooks/use-budgets";
+import { useGoals } from "@/lib/hooks/use-goals";
 import { useTags } from "@/lib/hooks/use-tags";
 import {
-	buildTransactionFilterParams,
+	mergeTransactionPages,
 	useDeleteTransaction,
+	useTransactionPages,
 	useUpdateTransaction,
 } from "@/lib/hooks/use-transactions";
 import { cn } from "@/lib/utils";
@@ -116,6 +124,8 @@ const INITIAL_FILTERS: RegisterFilterState = {
 	tagIds: [],
 	tagFilterMode: "any",
 	hasAttachments: false,
+	attributedUserId: "",
+	groupByAttribution: false,
 };
 
 export function TransactionRegister(props: TransactionRegisterProps) {
@@ -124,20 +134,6 @@ export function TransactionRegister(props: TransactionRegisterProps) {
 			key={`${props.budgetId}:${props.accountId ?? "all"}:${props.focusedTransactionId ?? ""}:${props.payeeId ?? ""}`}
 			{...props}
 		/>
-	);
-}
-
-function NeedsReviewBadge({ transactionId }: { transactionId: string }) {
-	const differentiateWithoutColor = useDifferentiateWithoutColor();
-	return (
-		<Badge
-			variant="secondary"
-			data-testid={`review-status-badge-${transactionId}`}
-			className="h-5 border-amber-500/30 bg-amber-500/15 px-1.5 text-[11px] font-medium text-amber-800 dark:text-amber-300"
-		>
-			{differentiateWithoutColor && <Flag aria-hidden="true" />}
-			{REVIEW_STATUS_LABELS.needs_review}
-		</Badge>
 	);
 }
 
@@ -220,6 +216,15 @@ function TransactionRegisterInner({
 		[budgets, budgetId],
 	);
 	const budgetMode: BudgetMode = currentBudget?.mode ?? "zero_based";
+	// Member Attribution chrome: Shared Budgets, or a solo Budget that opted in.
+	const attributionMembers =
+		currentBudget && showsAttribution(currentBudget)
+			? currentBudget.members
+			: undefined;
+	const hasGoals = budgetMode === "forecast";
+	const { data: goalsData } = useGoals(budgetId, hasGoals);
+	/** Undefined in Zero-Based Mode, which hides every Goal link control. */
+	const goals = hasGoals ? (goalsData?.goals ?? []) : undefined;
 	const canEdit =
 		currentBudget?.role === "owner" || currentBudget?.role === "editor";
 	const formatAmount = useFormatAmount();
@@ -277,6 +282,7 @@ function TransactionRegisterInner({
 			f.tagFilterMode = filters.tagFilterMode;
 		}
 		if (filters.hasAttachments) f.hasAttachments = true;
+		if (filters.attributedUserId) f.attributedUserId = filters.attributedUserId;
 		if (!effectiveShowHidden) f.isHidden = false;
 
 		return f;
@@ -290,39 +296,15 @@ function TransactionRegisterInner({
 		hasNextPage,
 		isFetchingNextPage,
 		fetchNextPage,
-	} = useInfiniteQuery({
-		queryKey: [...queryKeys.transactionList(budgetId, txFilter), "infinite"],
-		initialPageParam: undefined as string | undefined,
-		queryFn: ({ pageParam }) => {
-			const query = buildTransactionFilterParams({
-				...txFilter,
-				...(pageParam ? { cursor: pageParam } : {}),
-			});
-			return ledgerRequest<TransactionListResponse>(
-				`/api/budgets/${encodeURIComponent(budgetId)}/transactions?${query}`,
-			);
-		},
-		getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
-		enabled: Boolean(budgetId),
-	});
+	} = useTransactionPages(budgetId, txFilter);
 
 	const updateTransaction = useUpdateTransaction(budgetId);
 	const deleteTransaction = useDeleteTransaction(budgetId);
 
-	const visibleTransactions = useMemo(() => {
-		if (!txPages) return [];
-		const seen = new Set<string>();
-		const merged: TransactionDto[] = [];
-		for (const page of txPages.pages) {
-			for (const tx of page.transactions) {
-				if (!seen.has(tx.id)) {
-					seen.add(tx.id);
-					merged.push(tx);
-				}
-			}
-		}
-		return merged;
-	}, [txPages]);
+	const visibleTransactions = useMemo(
+		() => mergeTransactionPages(txPages?.pages),
+		[txPages],
+	);
 
 	const hiddenCount = txPages?.pages[0]?.hiddenCount ?? 0;
 
@@ -551,6 +533,14 @@ function TransactionRegisterInner({
 	}
 
 	const isClosedAccount = Boolean(currentAccount?.closed);
+	const isInvestmentAccount = Boolean(
+		currentAccount && isInvestmentAccountType(currentAccount.type),
+	);
+	// A Holdings-mode Investment Account's balance is a live valuation, so there
+	// is no ledger statement to reconcile.
+	const isHoldingsValued = Boolean(
+		currentAccount && isHoldingsValuedAccount(currentAccount),
+	);
 	const isTrackingAccount = Boolean(
 		currentAccount && isTrackingAccountType(currentAccount.type),
 	);
@@ -585,7 +575,11 @@ function TransactionRegisterInner({
 
 			{focusedTransactionId && accountId ? (
 				<div className="flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2 text-sm">
-					<span>Showing parent split</span>
+					<span>
+						{visibleTransactions.some(({ splits }) => splits.length > 0)
+							? "Showing parent split"
+							: "Showing one transaction"}
+					</span>
 					<Link
 						to="/budgets/$budgetId/accounts/$accountId"
 						params={{ budgetId, accountId }}
@@ -613,6 +607,8 @@ function TransactionRegisterInner({
 						accounts={accounts}
 						groups={groups}
 						tags={tags}
+						attributionMembers={attributionMembers}
+						goals={goals}
 						showAccountFilter={isAllAccounts}
 						selectedTransactions={selectedTransactions}
 						onClearSelection={() => setSelectedIds(new Set())}
@@ -735,6 +731,8 @@ function TransactionRegisterInner({
 					accounts={accounts}
 					groups={groups}
 					tags={tags}
+					attributionMembers={attributionMembers}
+					goals={goals}
 					currency={currency}
 					defaultAccountId={accountId}
 					mode="create"
@@ -805,479 +803,573 @@ function TransactionRegisterInner({
 								</td>
 							</tr>
 						) : (
-							visibleTransactions.map((tx) => {
-								const isEditing = canEditAmounts && editingId === tx.id;
-								const isSelected = selectedIds.has(tx.id);
-								const isSplitRow = tx.splits.length > 0;
-								const isSplitsExpanded = expandedSplits.has(tx.id);
-								const txAccountClosed =
-									accountById.get(tx.accountId)?.closed !== false;
-								const rowReadOnly = txAccountClosed || !canEdit;
-								const canHideRow = tx.entryKind === "normal";
-								const attachmentCount = tx.attachmentCount ?? 0;
-								const hideActionLabel = tx.isHidden
-									? TRANSACTION_UNHIDE_ACTION_LABELS[budgetMode]
-									: TRANSACTION_HIDE_ACTION_LABELS[budgetMode];
-
-								if (isEditing) {
-									const counterpartAccountId =
-										tx.splitTransferParent?.accountId ??
-										visibleTransactions.find(
-											(other) => other.id === tx.transferTransactionId,
-										)?.accountId;
-									return (
-										<tr key={tx.id} className="bg-muted/20">
-											<td colSpan={tableColCount} className="p-2">
-												<TransactionFormRow
-													key={`${tx.id}:${currency}`}
-													budgetId={budgetId}
-													budgetMode={budgetMode}
-													accounts={accounts}
-													groups={groups}
-													tags={tags}
-													currency={currency}
-													defaultAccountId={accountId}
-													initialTransferAccountId={counterpartAccountId}
-													mode="edit"
-													transaction={tx}
-													onCancel={() => setEditingId(null)}
-													onSaved={(saved) => {
-														setEditingId(null);
-														setQuickRule(
-															canEdit ? quickRuleSource(tx, saved) : null,
-														);
-													}}
-												/>
+							(filters.groupByAttribution && attributionMembers
+								? groupByMemberAttribution(
+										visibleTransactions,
+										attributionMembers,
+										(tx) => tx.attributedUserId,
+									)
+								: [
+										{
+											key: "all",
+											label: "",
+											userId: null,
+											items: visibleTransactions,
+										},
+									]
+							).map((section) => (
+								<Fragment key={section.key}>
+									{filters.groupByAttribution && attributionMembers && (
+										<tr
+											data-testid={`attribution-group-${section.key}`}
+											className="bg-muted/35 text-xs font-semibold text-muted-foreground"
+										>
+											<td colSpan={tableColCount} className="px-3 py-1.5">
+												<div className="flex items-center gap-2">
+													<MemberAttributionGroupHeading
+														members={attributionMembers}
+														userId={section.userId}
+														label={section.label}
+													/>
+													<Badge
+														variant="secondary"
+														className="h-4 px-1.5 text-[10px]"
+													>
+														{section.items.length}
+													</Badge>
+												</div>
 											</td>
 										</tr>
-									);
-								}
+									)}
+									{section.items.map((tx) => {
+										const isEditing = canEditAmounts && editingId === tx.id;
+										const isSelected = selectedIds.has(tx.id);
+										const isSplitRow = tx.splits.length > 0;
+										const isSplitsExpanded = expandedSplits.has(tx.id);
+										const txAccountClosed =
+											accountById.get(tx.accountId)?.closed !== false;
+										const rowReadOnly = txAccountClosed || !canEdit;
+										const canHideRow = tx.entryKind === "normal";
+										const attachmentCount = tx.attachmentCount ?? 0;
+										const hideActionLabel = tx.isHidden
+											? TRANSACTION_UNHIDE_ACTION_LABELS[budgetMode]
+											: TRANSACTION_HIDE_ACTION_LABELS[budgetMode];
 
-								return (
-									<Fragment key={tx.id}>
-										<tr
-											data-testid={`transaction-row-${tx.id}`}
-											className={cn(
-												"transition-colors hover:bg-muted/30",
-												!rowReadOnly && isSelected && "bg-primary/5",
-												tx.reconciled && "bg-muted/15",
-												tx.isHidden && "bg-muted/25 opacity-80",
-											)}
-										>
-											<td className="px-3 py-2">
-												<input
-													type="checkbox"
-													aria-label={`Select transaction ${tx.payeeName ?? tx.date}`}
-													checked={!rowReadOnly && isSelected}
-													disabled={rowReadOnly}
-													onChange={() => {
-														if (!rowReadOnly) toggleSelectOne(tx.id);
-													}}
-													className="size-4 rounded border-input accent-primary disabled:cursor-not-allowed disabled:opacity-50"
-												/>
-											</td>
+										if (isEditing) {
+											const counterpartAccountId =
+												tx.splitTransferParent?.accountId ??
+												visibleTransactions.find(
+													(other) => other.id === tx.transferTransactionId,
+												)?.accountId;
+											return (
+												<tr key={tx.id} className="bg-muted/20">
+													<td colSpan={tableColCount} className="p-2">
+														<TransactionFormRow
+															key={`${tx.id}:${currency}`}
+															budgetId={budgetId}
+															budgetMode={budgetMode}
+															accounts={accounts}
+															groups={groups}
+															tags={tags}
+															attributionMembers={attributionMembers}
+															goals={goals}
+															currency={currency}
+															defaultAccountId={accountId}
+															initialTransferAccountId={counterpartAccountId}
+															mode="edit"
+															transaction={tx}
+															onCancel={() => setEditingId(null)}
+															onSaved={(saved) => {
+																setEditingId(null);
+																setQuickRule(
+																	canEdit ? quickRuleSource(tx, saved) : null,
+																);
+															}}
+														/>
+													</td>
+												</tr>
+											);
+										}
 
-											{isAllAccounts && (
-												<td className="px-3 py-2 text-xs font-medium whitespace-nowrap">
-													<Link
-														to="/budgets/$budgetId/accounts/$accountId"
-														params={{ budgetId, accountId: tx.accountId }}
-														className="hover:underline"
-													>
-														{tx.accountName}
-													</Link>
-												</td>
-											)}
+										return (
+											<Fragment key={tx.id}>
+												<tr
+													data-testid={`transaction-row-${tx.id}`}
+													className={cn(
+														"transition-colors hover:bg-muted/30",
+														!rowReadOnly && isSelected && "bg-primary/5",
+														tx.reconciled && "bg-muted/15",
+														tx.isHidden && "bg-muted/25 opacity-80",
+													)}
+												>
+													<td className="px-3 py-2">
+														<input
+															type="checkbox"
+															aria-label={`Select transaction ${tx.payeeName ?? tx.date}`}
+															checked={!rowReadOnly && isSelected}
+															disabled={rowReadOnly}
+															onChange={() => {
+																if (!rowReadOnly) toggleSelectOne(tx.id);
+															}}
+															className="size-4 rounded border-input accent-primary disabled:cursor-not-allowed disabled:opacity-50"
+														/>
+													</td>
 
-											<td className="px-3 py-2 font-mono text-xs whitespace-nowrap">
-												{tx.date}
-											</td>
+													{isAllAccounts && (
+														<td className="px-3 py-2 text-xs font-medium whitespace-nowrap">
+															<Link
+																to="/budgets/$budgetId/accounts/$accountId"
+																params={{ budgetId, accountId: tx.accountId }}
+																className="hover:underline"
+															>
+																{tx.accountName}
+															</Link>
+														</td>
+													)}
 
-											<td className="px-3 py-2">
-												<div className="flex flex-col gap-1">
-													<div className="flex flex-wrap items-center gap-1.5">
-														{tx.transferTransactionId && (
-															<ArrowLeftRight
-																className="size-3.5 shrink-0 text-muted-foreground"
-																aria-label="Transfer"
+													<td className="px-3 py-2 font-mono text-xs whitespace-nowrap">
+														{tx.date}
+													</td>
+
+													<td className="px-3 py-2">
+														<div className="flex flex-col gap-1">
+															<div className="flex flex-wrap items-center gap-1.5">
+																{tx.transferTransactionId && (
+																	<ArrowLeftRight
+																		className="size-3.5 shrink-0 text-muted-foreground"
+																		aria-label="Transfer"
+																	/>
+																)}
+																{tx.splitTransferParent && (
+																	<SplitTransferParentLink
+																		budgetId={budgetId}
+																		parent={tx.splitTransferParent}
+																	/>
+																)}
+																{tx.originalStatement ? (
+																	<Tooltip>
+																		<TooltipTrigger
+																			render={
+																				<button
+																					type="button"
+																					data-testid={`original-statement-trigger-${tx.id}`}
+																					className="cursor-help text-left font-medium underline decoration-muted-foreground/40 decoration-dotted underline-offset-2"
+																				/>
+																			}
+																		>
+																			{tx.payeeName ??
+																				(tx.transferTransactionId
+																					? "Transfer"
+																					: "No Payee")}
+																		</TooltipTrigger>
+																		<TooltipContent
+																			data-testid={`original-statement-tooltip-${tx.id}`}
+																		>
+																			<div className="space-y-0.5">
+																				<div className="text-[10px] font-semibold uppercase tracking-wide opacity-80">
+																					Original Statement
+																				</div>
+																				<div className="break-all">
+																					{tx.originalStatement}
+																				</div>
+																			</div>
+																		</TooltipContent>
+																	</Tooltip>
+																) : (
+																	<span className="font-medium">
+																		{tx.payeeName ??
+																			(tx.transferTransactionId
+																				? "Transfer"
+																				: "No Payee")}
+																	</span>
+																)}
+																<BankSyncBadges
+																	budgetId={budgetId}
+																	transaction={tx}
+																	readOnly={rowReadOnly}
+																	onError={setRowError}
+																/>
+																{attributionMembers && (
+																	<MemberAttributionBadge
+																		testId={`attribution-badge-${tx.id}`}
+																		userId={tx.attributedUserId ?? null}
+																		members={attributionMembers}
+																		showSrLabel
+																	/>
+																)}
+																{goals && (
+																	<GoalLinkBadge
+																		testId={`goal-link-badge-${tx.id}`}
+																		fields={tx}
+																		goals={goals}
+																	/>
+																)}
+																{tx.reviewStatus === "needs_review" && (
+																	<NeedsReviewBadge transactionId={tx.id} />
+																)}
+																{tx.entryKind === "normal" &&
+																	(tx.reviewStatus === "needs_review" ? (
+																		<Button
+																			type="button"
+																			variant="secondary"
+																			size="xs"
+																			data-testid={`review-toggle-${tx.id}`}
+																			disabled={
+																				rowReadOnly ||
+																				updateTransaction.isPending
+																			}
+																			aria-label={`Mark transaction ${tx.payeeName ?? tx.id} as reviewed`}
+																			onClick={() =>
+																				handleSetReviewStatus(tx, "reviewed")
+																			}
+																			className="h-5 px-1.5 text-[11px]"
+																		>
+																			<Check className="size-2.5" />
+																			Mark Reviewed
+																		</Button>
+																	) : (
+																		<Button
+																			type="button"
+																			variant="ghost"
+																			size="xs"
+																			data-testid={`review-toggle-${tx.id}`}
+																			disabled={
+																				rowReadOnly ||
+																				updateTransaction.isPending
+																			}
+																			aria-label={`Flag transaction ${tx.payeeName ?? tx.id} as needs review`}
+																			onClick={() =>
+																				handleSetReviewStatus(
+																					tx,
+																					"needs_review",
+																				)
+																			}
+																			className="h-5 px-1.5 text-[11px] text-muted-foreground hover:text-foreground"
+																		>
+																			<Eye className="size-2.5" />
+																			{REVIEW_STATUS_LABELS.needs_review}
+																		</Button>
+																	))}
+																{attachmentCount > 0 && (
+																	<Button
+																		type="button"
+																		variant="ghost"
+																		size="xs"
+																		data-testid={`attachments-badge-${tx.id}`}
+																		aria-label={`${attachmentCount} ${attachmentCount === 1 ? "attachment" : "attachments"} for ${tx.payeeName ?? tx.id}`}
+																		onClick={() => setAttachmentsRow(tx)}
+																		className="h-5 gap-1 px-1.5 text-[11px] text-muted-foreground hover:text-foreground"
+																	>
+																		<Paperclip className="size-2.5" />
+																		{attachmentCount > 1 && (
+																			<span>{attachmentCount}</span>
+																		)}
+																	</Button>
+																)}
+																{tx.isHidden && (
+																	<Badge
+																		variant="outline"
+																		data-testid={`hidden-badge-${tx.id}`}
+																		className="gap-1 border-amber-500/40 bg-amber-500/10 text-[11px] font-medium text-amber-700 dark:text-amber-300"
+																	>
+																		<EyeOff className="size-2.5" />
+																		{
+																			TRANSACTION_HIDDEN_BADGE_LABELS[
+																				budgetMode
+																			]
+																		}
+																	</Badge>
+																)}
+															</div>
+															{tx.reviewNote && (
+																<p
+																	data-testid={`review-note-${tx.id}`}
+																	className="inline-flex w-fit items-center gap-1 rounded bg-amber-500/10 px-1.5 py-0.5 text-[11px] text-amber-900 dark:text-amber-200"
+																>
+																	<MessageSquare className="size-3 shrink-0" />
+																	<span>{tx.reviewNote}</span>
+																</p>
+															)}
+														</div>
+													</td>
+
+													<td className="px-3 py-2 text-xs">
+														{isSplitRow ? (
+															<button
+																type="button"
+																onClick={() => toggleExpandSplits(tx.id)}
+																className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
+															>
+																{isSplitsExpanded ? (
+																	<ChevronDown className="size-3.5" />
+																) : (
+																	<ChevronRight className="size-3.5" />
+																)}
+																<Split className="size-3" />
+																Split ({tx.splits.length})
+															</button>
+														) : tx.categoryName ? (
+															<span>{tx.categoryName}</span>
+														) : tx.transferTransactionId ? (
+															<span className="text-muted-foreground">
+																Category not needed
+															</span>
+														) : (
+															<span className="text-muted-foreground">
+																{UNCATEGORIZED_TRANSACTION_LABELS[budgetMode]}
+															</span>
+														)}
+													</td>
+
+													<td className="max-w-48 truncate px-3 py-2 text-xs text-muted-foreground">
+														{tx.memo ?? ""}
+													</td>
+
+													<td className="px-3 py-2">
+														{rowReadOnly ? (
+															<TagPillList tags={tx.tags} size="xs" />
+														) : (
+															<TagPicker
+																tags={tags}
+																selectedIds={tx.tags.map((t) => t.id)}
+																selectedTags={tx.tags}
+																onChange={(nextTagIds) =>
+																	handleUpdateRowTags(tx, nextTagIds)
+																}
+																disabled={updateTransaction.isPending}
+																ariaLabel={`Edit tags for ${tx.payeeName ?? tx.id}`}
+																compact
 															/>
 														)}
-														{tx.splitTransferParent && (
-															<SplitTransferParentLink
-																budgetId={budgetId}
-																parent={tx.splitTransferParent}
-															/>
-														)}
-														{tx.originalStatement ? (
+													</td>
+
+													<RegisterAmountCells
+														amount={tx.amount}
+														currency={currency}
+														showZero={Boolean(tx.splitTransferParent)}
+													/>
+
+													<td className="px-2 py-2 text-center">
+														{tx.reconciled ? (
 															<Tooltip>
 																<TooltipTrigger
 																	render={
 																		<button
 																			type="button"
-																			data-testid={`original-statement-trigger-${tx.id}`}
-																			className="cursor-help text-left font-medium underline decoration-muted-foreground/40 decoration-dotted underline-offset-2"
+																			disabled
+																			aria-label="Reconciled (locked)"
+																			data-testid={`reconciled-lock-${tx.id}`}
+																			className="inline-flex size-7 items-center justify-center rounded-md text-emerald-600 opacity-90 dark:text-emerald-400"
 																		/>
 																	}
 																>
-																	{tx.payeeName ??
-																		(tx.transferTransactionId
-																			? "Transfer"
-																			: "No Payee")}
+																	<Lock className="size-3.5" />
 																</TooltipTrigger>
-																<TooltipContent
-																	data-testid={`original-statement-tooltip-${tx.id}`}
-																>
-																	<div className="space-y-0.5">
-																		<div className="text-[10px] font-semibold uppercase tracking-wide opacity-80">
-																			Original Statement
-																		</div>
-																		<div className="break-all">
-																			{tx.originalStatement}
-																		</div>
-																	</div>
+																<TooltipContent>
+																	Reconciled — locked from un-clearing or
+																	deletion
 																</TooltipContent>
 															</Tooltip>
 														) : (
-															<span className="font-medium">
-																{tx.payeeName ??
-																	(tx.transferTransactionId
-																		? "Transfer"
-																		: "No Payee")}
-															</span>
+															<Button
+																type="button"
+																variant="ghost"
+																size="icon-xs"
+																aria-label={
+																	tx.cleared ? "Mark uncleared" : "Mark cleared"
+																}
+																disabled={
+																	rowReadOnly || updateTransaction.isPending
+																}
+																onClick={() => handleToggleCleared(tx)}
+															>
+																{tx.cleared ? (
+																	<CheckCircle2 className="size-4 text-emerald-600 dark:text-emerald-400" />
+																) : (
+																	<Circle className="size-4 text-muted-foreground" />
+																)}
+															</Button>
 														)}
-														<BankSyncBadges
-															budgetId={budgetId}
-															transaction={tx}
-															readOnly={rowReadOnly}
-															onError={setRowError}
-														/>
-														{tx.reviewStatus === "needs_review" && (
-															<NeedsReviewBadge transactionId={tx.id} />
-														)}
-														{tx.entryKind === "normal" &&
-															(tx.reviewStatus === "needs_review" ? (
-																<Button
-																	type="button"
-																	variant="secondary"
-																	size="xs"
-																	data-testid={`review-toggle-${tx.id}`}
-																	disabled={
-																		rowReadOnly || updateTransaction.isPending
-																	}
-																	aria-label={`Mark transaction ${tx.payeeName ?? tx.id} as reviewed`}
-																	onClick={() =>
-																		handleSetReviewStatus(tx, "reviewed")
-																	}
-																	className="h-5 px-1.5 text-[11px]"
-																>
-																	<Check className="size-2.5" />
-																	Mark Reviewed
-																</Button>
+													</td>
+
+													<td className="px-3 py-2 text-right whitespace-nowrap">
+														<div className="inline-flex items-center gap-1">
+															{canEdit &&
+																quickRule?.transactionId === tx.id && (
+																	<MakeRuleButton
+																		payeeName={tx.payeeName ?? tx.id}
+																		onClick={() => setQuickRuleOpen(true)}
+																	/>
+																)}
+															{canHideRow ? (
+																<Tooltip>
+																	<TooltipTrigger
+																		render={
+																			<Button
+																				type="button"
+																				variant="ghost"
+																				size="icon-xs"
+																				aria-label={`${hideActionLabel}: ${tx.payeeName ?? tx.id}`}
+																				aria-pressed={tx.isHidden}
+																				disabled={
+																					rowReadOnly ||
+																					updateTransaction.isPending
+																				}
+																				onClick={() => handleToggleHidden(tx)}
+																			/>
+																		}
+																	>
+																		{tx.isHidden ? (
+																			<Eye className="size-3.5 text-amber-600 dark:text-amber-400" />
+																		) : (
+																			<EyeOff className="size-3.5 text-muted-foreground" />
+																		)}
+																	</TooltipTrigger>
+																	<TooltipContent>
+																		{hideActionLabel}
+																	</TooltipContent>
+																</Tooltip>
+															) : (
+																<Tooltip>
+																	<TooltipTrigger
+																		render={
+																			<Button
+																				type="button"
+																				variant="ghost"
+																				size="icon-xs"
+																				aria-label={`${TRANSACTION_HIDE_ACTION_LABELS[budgetMode]} unavailable for ${tx.payeeName ?? tx.id}`}
+																				disabled
+																			/>
+																		}
+																	>
+																		<EyeOff className="size-3.5 text-muted-foreground/50" />
+																	</TooltipTrigger>
+																	<TooltipContent>
+																		Opening balance and reconciliation
+																		adjustment entries cannot be hidden
+																	</TooltipContent>
+																</Tooltip>
+															)}
+
+															<Button
+																type="button"
+																variant="ghost"
+																size="icon-xs"
+																aria-label={`Attachments for ${tx.payeeName ?? tx.id}`}
+																onClick={() => setAttachmentsRow(tx)}
+															>
+																<Paperclip className="size-3.5" />
+															</Button>
+
+															<Button
+																type="button"
+																variant="ghost"
+																size="icon-xs"
+																aria-label={`Edit transaction ${tx.payeeName ?? tx.id}`}
+																disabled={rowReadOnly || !canEditAmounts}
+																onClick={() => {
+																	setShowAddForm(false);
+																	setEditingId(tx.id);
+																}}
+															>
+																<Pencil className="size-3.5" />
+															</Button>
+
+															{tx.reconciled ? (
+																<Tooltip>
+																	<TooltipTrigger
+																		render={
+																			<Button
+																				type="button"
+																				variant="ghost"
+																				size="icon-xs"
+																				aria-label={`Delete transaction ${tx.payeeName ?? tx.id}`}
+																				disabled
+																			/>
+																		}
+																	>
+																		<Trash2 className="size-3.5 text-muted-foreground" />
+																	</TooltipTrigger>
+																	<TooltipContent>
+																		Cannot delete a reconciled transaction
+																	</TooltipContent>
+																</Tooltip>
 															) : (
 																<Button
 																	type="button"
 																	variant="ghost"
-																	size="xs"
-																	data-testid={`review-toggle-${tx.id}`}
+																	size="icon-xs"
+																	aria-label={`Delete transaction ${tx.payeeName ?? tx.id}`}
 																	disabled={
-																		rowReadOnly || updateTransaction.isPending
+																		rowReadOnly ||
+																		!canEditAmounts ||
+																		deleteTransaction.isPending
 																	}
-																	aria-label={`Flag transaction ${tx.payeeName ?? tx.id} as needs review`}
-																	onClick={() =>
-																		handleSetReviewStatus(tx, "needs_review")
-																	}
-																	className="h-5 px-1.5 text-[11px] text-muted-foreground hover:text-foreground"
+																	onClick={() => handleDeleteRow(tx)}
 																>
-																	<Eye className="size-2.5" />
-																	{REVIEW_STATUS_LABELS.needs_review}
+																	<Trash2 className="size-3.5 text-destructive" />
 																</Button>
-															))}
-														{attachmentCount > 0 && (
-															<Button
-																type="button"
-																variant="ghost"
-																size="xs"
-																data-testid={`attachments-badge-${tx.id}`}
-																aria-label={`${attachmentCount} ${attachmentCount === 1 ? "attachment" : "attachments"} for ${tx.payeeName ?? tx.id}`}
-																onClick={() => setAttachmentsRow(tx)}
-																className="h-5 gap-1 px-1.5 text-[11px] text-muted-foreground hover:text-foreground"
-															>
-																<Paperclip className="size-2.5" />
-																{attachmentCount > 1 && (
-																	<span>{attachmentCount}</span>
-																)}
-															</Button>
-														)}
-														{tx.isHidden && (
-															<Badge
-																variant="outline"
-																data-testid={`hidden-badge-${tx.id}`}
-																className="gap-1 border-amber-500/40 bg-amber-500/10 text-[11px] font-medium text-amber-700 dark:text-amber-300"
-															>
-																<EyeOff className="size-2.5" />
-																{TRANSACTION_HIDDEN_BADGE_LABELS[budgetMode]}
-															</Badge>
-														)}
-													</div>
-													{tx.reviewNote && (
-														<p
-															data-testid={`review-note-${tx.id}`}
-															className="inline-flex w-fit items-center gap-1 rounded bg-amber-500/10 px-1.5 py-0.5 text-[11px] text-amber-900 dark:text-amber-200"
-														>
-															<MessageSquare className="size-3 shrink-0" />
-															<span>{tx.reviewNote}</span>
-														</p>
-													)}
-												</div>
-											</td>
-
-											<td className="px-3 py-2 text-xs">
-												{isSplitRow ? (
-													<button
-														type="button"
-														onClick={() => toggleExpandSplits(tx.id)}
-														className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
-													>
-														{isSplitsExpanded ? (
-															<ChevronDown className="size-3.5" />
-														) : (
-															<ChevronRight className="size-3.5" />
-														)}
-														<Split className="size-3" />
-														Split ({tx.splits.length})
-													</button>
-												) : tx.categoryName ? (
-													<span>{tx.categoryName}</span>
-												) : tx.transferTransactionId ? (
-													<span className="text-muted-foreground">
-														Category not needed
-													</span>
-												) : (
-													<span className="text-muted-foreground">
-														{UNCATEGORIZED_TRANSACTION_LABELS[budgetMode]}
-													</span>
-												)}
-											</td>
-
-											<td className="max-w-48 truncate px-3 py-2 text-xs text-muted-foreground">
-												{tx.memo ?? ""}
-											</td>
-
-											<td className="px-3 py-2">
-												{rowReadOnly ? (
-													<TagPillList tags={tx.tags} size="xs" />
-												) : (
-													<TagPicker
-														tags={tags}
-														selectedIds={tx.tags.map((t) => t.id)}
-														selectedTags={tx.tags}
-														onChange={(nextTagIds) =>
-															handleUpdateRowTags(tx, nextTagIds)
-														}
-														disabled={updateTransaction.isPending}
-														ariaLabel={`Edit tags for ${tx.payeeName ?? tx.id}`}
-														compact
-													/>
-												)}
-											</td>
-
-											<RegisterAmountCells
-												amount={tx.amount}
-												currency={currency}
-												showZero={Boolean(tx.splitTransferParent)}
-											/>
-
-											<td className="px-2 py-2 text-center">
-												{tx.reconciled ? (
-													<Tooltip>
-														<TooltipTrigger
-															render={
-																<button
-																	type="button"
-																	disabled
-																	aria-label="Reconciled (locked)"
-																	data-testid={`reconciled-lock-${tx.id}`}
-																	className="inline-flex size-7 items-center justify-center rounded-md text-emerald-600 opacity-90 dark:text-emerald-400"
-																/>
-															}
-														>
-															<Lock className="size-3.5" />
-														</TooltipTrigger>
-														<TooltipContent>
-															Reconciled — locked from un-clearing or deletion
-														</TooltipContent>
-													</Tooltip>
-												) : (
-													<Button
-														type="button"
-														variant="ghost"
-														size="icon-xs"
-														aria-label={
-															tx.cleared ? "Mark uncleared" : "Mark cleared"
-														}
-														disabled={
-															rowReadOnly || updateTransaction.isPending
-														}
-														onClick={() => handleToggleCleared(tx)}
-													>
-														{tx.cleared ? (
-															<CheckCircle2 className="size-4 text-emerald-600 dark:text-emerald-400" />
-														) : (
-															<Circle className="size-4 text-muted-foreground" />
-														)}
-													</Button>
-												)}
-											</td>
-
-											<td className="px-3 py-2 text-right whitespace-nowrap">
-												<div className="inline-flex items-center gap-1">
-													{canEdit && quickRule?.transactionId === tx.id && (
-														<MakeRuleButton
-															payeeName={tx.payeeName ?? tx.id}
-															onClick={() => setQuickRuleOpen(true)}
-														/>
-													)}
-													{canHideRow ? (
-														<Tooltip>
-															<TooltipTrigger
-																render={
-																	<Button
-																		type="button"
-																		variant="ghost"
-																		size="icon-xs"
-																		aria-label={`${hideActionLabel}: ${tx.payeeName ?? tx.id}`}
-																		aria-pressed={tx.isHidden}
-																		disabled={
-																			rowReadOnly || updateTransaction.isPending
-																		}
-																		onClick={() => handleToggleHidden(tx)}
-																	/>
-																}
-															>
-																{tx.isHidden ? (
-																	<Eye className="size-3.5 text-amber-600 dark:text-amber-400" />
-																) : (
-																	<EyeOff className="size-3.5 text-muted-foreground" />
-																)}
-															</TooltipTrigger>
-															<TooltipContent>{hideActionLabel}</TooltipContent>
-														</Tooltip>
-													) : (
-														<Tooltip>
-															<TooltipTrigger
-																render={
-																	<Button
-																		type="button"
-																		variant="ghost"
-																		size="icon-xs"
-																		aria-label={`${TRANSACTION_HIDE_ACTION_LABELS[budgetMode]} unavailable for ${tx.payeeName ?? tx.id}`}
-																		disabled
-																	/>
-																}
-															>
-																<EyeOff className="size-3.5 text-muted-foreground/50" />
-															</TooltipTrigger>
-															<TooltipContent>
-																Opening balance and reconciliation adjustment
-																entries cannot be hidden
-															</TooltipContent>
-														</Tooltip>
-													)}
-
-													<Button
-														type="button"
-														variant="ghost"
-														size="icon-xs"
-														aria-label={`Attachments for ${tx.payeeName ?? tx.id}`}
-														onClick={() => setAttachmentsRow(tx)}
-													>
-														<Paperclip className="size-3.5" />
-													</Button>
-
-													<Button
-														type="button"
-														variant="ghost"
-														size="icon-xs"
-														aria-label={`Edit transaction ${tx.payeeName ?? tx.id}`}
-														disabled={rowReadOnly || !canEditAmounts}
-														onClick={() => {
-															setShowAddForm(false);
-															setEditingId(tx.id);
-														}}
-													>
-														<Pencil className="size-3.5" />
-													</Button>
-
-													{tx.reconciled ? (
-														<Tooltip>
-															<TooltipTrigger
-																render={
-																	<Button
-																		type="button"
-																		variant="ghost"
-																		size="icon-xs"
-																		aria-label={`Delete transaction ${tx.payeeName ?? tx.id}`}
-																		disabled
-																	/>
-																}
-															>
-																<Trash2 className="size-3.5 text-muted-foreground" />
-															</TooltipTrigger>
-															<TooltipContent>
-																Cannot delete a reconciled transaction
-															</TooltipContent>
-														</Tooltip>
-													) : (
-														<Button
-															type="button"
-															variant="ghost"
-															size="icon-xs"
-															aria-label={`Delete transaction ${tx.payeeName ?? tx.id}`}
-															disabled={
-																rowReadOnly ||
-																!canEditAmounts ||
-																deleteTransaction.isPending
-															}
-															onClick={() => handleDeleteRow(tx)}
-														>
-															<Trash2 className="size-3.5 text-destructive" />
-														</Button>
-													)}
-												</div>
-											</td>
-										</tr>
-
-										{isSplitRow &&
-											isSplitsExpanded &&
-											tx.splits.map((split, index) => (
-												<tr
-													key={split.id}
-													data-testid={`split-row-${split.id}`}
-													className="bg-muted/20 text-xs text-muted-foreground"
-												>
-													<td colSpan={isAllAccounts ? 4 : 3} />
-													<td className="px-3 py-1.5 pl-6">
-														↳ {index + 1}.{" "}
-														{split.transferAccountId
-															? `Transfer: ${accountById.get(split.transferAccountId)?.name ?? "Unavailable account"}${split.categoryName ? ` · ${split.categoryName}` : ""}`
-															: (split.categoryName ??
-																UNCATEGORIZED_TRANSACTION_LABELS[budgetMode])}
+															)}
+														</div>
 													</td>
-													<td className="px-3 py-1.5">{split.memo ?? ""}</td>
-													<td className="px-3 py-1.5">
-														<TagPillList tags={split.tags} size="xs" />
-													</td>
-													<RegisterAmountCells
-														amount={split.amount}
-														currency={currency}
-														split
-													/>
-													<td colSpan={2} />
 												</tr>
-											))}
-									</Fragment>
-								);
-							})
+
+												{isSplitRow &&
+													isSplitsExpanded &&
+													tx.splits.map((split, index) => (
+														<tr
+															key={split.id}
+															data-testid={`split-row-${split.id}`}
+															className="bg-muted/20 text-xs text-muted-foreground"
+														>
+															<td colSpan={isAllAccounts ? 4 : 3} />
+															<td className="px-3 py-1.5 pl-6">
+																<div className="flex flex-wrap items-center gap-1.5">
+																	<span>
+																		↳ {index + 1}.{" "}
+																		{split.transferAccountId
+																			? `Transfer: ${accountById.get(split.transferAccountId)?.name ?? "Unavailable account"}${split.categoryName ? ` · ${split.categoryName}` : ""}`
+																			: (split.categoryName ??
+																				UNCATEGORIZED_TRANSACTION_LABELS[
+																					budgetMode
+																				])}
+																	</span>
+																	{attributionMembers && (
+																		<MemberAttributionBadge
+																			testId={`split-attribution-badge-${split.id}`}
+																			userId={split.attributedUserId ?? null}
+																			members={attributionMembers}
+																			showSrLabel
+																		/>
+																	)}
+																	{goals && (
+																		<GoalLinkBadge
+																			testId={`split-goal-link-badge-${split.id}`}
+																			fields={split}
+																			goals={goals}
+																		/>
+																	)}
+																</div>
+															</td>
+															<td className="px-3 py-1.5">
+																{split.memo ?? ""}
+															</td>
+															<td className="px-3 py-1.5">
+																<TagPillList tags={split.tags} size="xs" />
+															</td>
+															<RegisterAmountCells
+																amount={split.amount}
+																currency={currency}
+																split
+															/>
+															<td colSpan={2} />
+														</tr>
+													))}
+											</Fragment>
+										);
+									})}
+								</Fragment>
+							))
 						)}
 					</tbody>
 				</table>
@@ -1326,7 +1418,7 @@ function TransactionRegisterInner({
 											{ACCOUNT_TYPE_LABELS[currentAccount.type]}
 										</Badge>
 										<Badge variant="outline">
-											{currentAccount.onBudget ? "On-Budget" : "Tracking"}
+											{accountClassificationLabel(currentAccount)}
 										</Badge>
 										{currentAccount.closed && (
 											<Badge variant="destructive">Closed</Badge>
@@ -1350,6 +1442,21 @@ function TransactionRegisterInner({
 						<div className="flex flex-wrap items-center gap-2">
 							{currentAccount && (
 								<>
+									{isInvestmentAccount && (
+										<Button
+											variant="outline"
+											size="sm"
+											nativeButton={false}
+											render={
+												<Link
+													to="/budgets/$budgetId/investments/$accountId"
+													params={{ budgetId, accountId: currentAccount.id }}
+												/>
+											}
+										>
+											View Holdings
+										</Button>
+									)}
 									{canEdit && (
 										<Button
 											type="button"
@@ -1361,23 +1468,27 @@ function TransactionRegisterInner({
 											Edit Account
 										</Button>
 									)}
-									<Button
-										type="button"
-										variant={isReconciling ? "secondary" : "outline"}
-										size="sm"
-										disabled={!canEditAmounts || Boolean(focusedTransactionId)}
-										onClick={() => {
-											setActiveTab("transactions");
-											if (isReconciling) {
-												setReconcileOpen(true);
-											} else {
-												setIsReconciling(true);
+									{!isHoldingsValued && (
+										<Button
+											type="button"
+											variant={isReconciling ? "secondary" : "outline"}
+											size="sm"
+											disabled={
+												!canEditAmounts || Boolean(focusedTransactionId)
 											}
-										}}
-									>
-										<Scale className="size-3.5" />
-										{isReconciling ? "Finish Reconciliation" : "Reconcile"}
-									</Button>
+											onClick={() => {
+												setActiveTab("transactions");
+												if (isReconciling) {
+													setReconcileOpen(true);
+												} else {
+													setIsReconciling(true);
+												}
+											}}
+										>
+											<Scale className="size-3.5" />
+											{isReconciling ? "Finish Reconciliation" : "Reconcile"}
+										</Button>
+									)}
 								</>
 							)}
 							<Button
@@ -1494,6 +1605,7 @@ function TransactionRegisterInner({
 							<EditAccountDialog
 								budgetId={budgetId}
 								account={currentAccount}
+								attributionMembers={attributionMembers}
 								open={editAccountOpen}
 								onOpenChange={setEditAccountOpen}
 							/>

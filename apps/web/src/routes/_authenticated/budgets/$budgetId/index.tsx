@@ -1,21 +1,18 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { BudgetView } from "@/components/budget/budget-view";
-import { useBudgets } from "@/lib/hooks/use-budgets";
+import { BudgetLandingRedirect } from "@/components/navigation/budget-landing-redirect";
 
 export const Route = createFileRoute("/_authenticated/budgets/$budgetId/")({
-	component: BudgetViewPage,
+	component: BudgetLandingPage,
 });
 
-function BudgetViewPage(): React.ReactElement {
+function BudgetLandingPage(): React.ReactElement {
 	const { budgetId } = Route.useParams();
-	const { data: budgets } = useBudgets();
-	const budget = budgets?.find((budget) => budget.id === budgetId);
+	const { session } = Route.useRouteContext();
 	return (
-		<BudgetView
-			key={budgetId}
+		<BudgetLandingRedirect
+			key={`${session.user.id}:${budgetId}`}
+			userId={session.user.id}
 			budgetId={budgetId}
-			readOnly={budget?.role !== "owner" && budget?.role !== "editor"}
-			mode={budget?.mode}
 		/>
 	);
 }

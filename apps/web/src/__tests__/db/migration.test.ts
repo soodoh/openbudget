@@ -1566,3 +1566,56 @@ describe("Group-Level Budgeting migration", () => {
 		]);
 	});
 });
+
+describe("account closure date migration", () => {
+	it("dates closed accounts by their last activity, else their last update, and leaves open ones empty", ({
+		onTestFinished,
+	}) => {
+		const sqlite = new Database(":memory:");
+		onTestFinished(() => sqlite.close());
+		sqlite.run("PRAGMA foreign_keys = ON");
+		const closedDate = journal.entries.find(({ tag }) =>
+			tag.endsWith("_account_closed_date"),
+		);
+		if (!closedDate) throw new Error("Missing account closure date migration");
+		migrateThrough(sqlite, closedDate.idx - 1);
+		const updatedAt = Date.parse("2026-05-09T12:00:00Z");
+		sqlite.run(`
+			INSERT INTO user (id, name, email) VALUES ('u1', 'Test User', 'migration@example.test');
+			INSERT INTO budget (id, name, created_by) VALUES ('b1', 'Test Budget', 'u1');
+			INSERT INTO financial_account (id, budget_id, name, type, closed, updated_at) VALUES
+				('entries', 'b1', 'Entries', 'checking', 1, ${updatedAt}),
+				('snapshots', 'b1', 'Snapshots', 'savings', 1, ${updatedAt}),
+				('entry-last', 'b1', 'Entry last', 'savings', 1, ${updatedAt}),
+				('snapshot-last', 'b1', 'Snapshot last', 'savings', 1, ${updatedAt}),
+				('neither', 'b1', 'Neither', 'cash', 1, ${updatedAt}),
+				('open', 'b1', 'Open', 'checking', 0, ${updatedAt});
+			INSERT INTO "transaction" (id, account_id, date, amount) VALUES
+				('t1', 'entries', '2026-01-12', 500),
+				('t2', 'entries', '2026-02-20', -500),
+				('t3', 'entry-last', '2026-04-02', 100),
+				('t4', 'snapshot-last', '2026-01-02', 100),
+				('t5', 'open', '2026-03-02', 100);
+			INSERT INTO account_balance_snapshot (id, account_id, date, balance) VALUES
+				('s1', 'snapshots', '2026-01-31', 100),
+				('s2', 'snapshots', '2026-03-31', 0),
+				('s3', 'entry-last', '2026-03-31', 0),
+				('s4', 'snapshot-last', '2026-04-30', 0),
+				('s5', 'open', '2026-04-30', 0);
+		`);
+		migrate(drizzle(sqlite), { migrationsFolder });
+
+		expect(
+			sqlite
+				.query("SELECT id, closed_date FROM financial_account ORDER BY id")
+				.values(),
+		).toEqual([
+			["entries", "2026-02-20"],
+			["entry-last", "2026-04-02"],
+			["neither", "2026-05-09"],
+			["open", null],
+			["snapshot-last", "2026-04-30"],
+			["snapshots", "2026-03-31"],
+		]);
+	});
+});

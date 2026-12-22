@@ -4,8 +4,9 @@
 # CLI, so it accepts exactly what release.yml accepts, and never edits the working tree.
 #
 # `changeset status` also compares the branch with main and fails when a package changed
-# without a changeset. Presence is a review concern, not this check's, so status runs in a
-# throwaway copy of the changesets and package manifests with a single commit and no diff.
+# without a changeset, whatever the PR type. Presence is require-changeset.sh's job, so status
+# runs in a throwaway copy of the changesets and package manifests with a single commit and no
+# diff.
 # Usage: check-changesets.sh [repo-root]
 set -euo pipefail
 

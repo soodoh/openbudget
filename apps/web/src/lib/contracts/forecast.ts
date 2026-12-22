@@ -4,6 +4,7 @@ import {
 	type BudgetingScope,
 	type BudgetMode,
 	type CategoryGroupKind,
+	type Day,
 	FLEX_BUCKETS,
 	type FlexBucket,
 	FORECAST_LAYOUTS,
@@ -604,4 +605,51 @@ export interface ForecastYearlyCalendar {
 	 * at least one month of the year.
 	 */
 	hiddenActiveCategories: ForecastCalendarRow[];
+}
+
+export const forecastStructureParams = z.object({
+	month: forecastMonth.optional(),
+});
+
+export interface ForecastStructureCategory {
+	id: string;
+	groupId: string;
+	name: string;
+	isHidden: boolean;
+	flexBucket: FlexBucket;
+}
+
+export interface ForecastStructureGroup {
+	id: string;
+	name: string;
+	kind: PlanningGroupKind;
+	isHidden: boolean;
+	budgetingScope: BudgetingScope;
+	flexBucket: FlexBucket;
+	categories: ForecastStructureCategory[];
+}
+
+export interface ForecastStructure {
+	currency: string;
+	timezone: string;
+	/** Current calendar day (`YYYY-MM-DD`) in the budget's timezone. */
+	today: Day;
+	groups: ForecastStructureGroup[];
+	/**
+	 * Saved Rollover settings keyed by `forecastPlanTargetKey(target)` for every
+	 * target whose Rollover was configured or defaulted on.
+	 */
+	rolloverSettings: Record<string, RolloverSettings>;
+	/**
+	 * Present when `month` is queried: visible Flex-bucket expense rows
+	 * (`category` or `By Group` `category_group`, with `children` on `By Group`
+	 * rows) rolled into the lump-sum Flex Budget for `month`, in Category Layout
+	 * display order.
+	 */
+	flexRows?: ForecastMonthRow[];
+	/**
+	 * Present when `month` is queried: hidden Flex-bucket expense rows with
+	 * non-zero Actual in `month`, whose Actual rolls into Flex Budget.
+	 */
+	hiddenFlexRows?: ForecastMonthRow[];
 }

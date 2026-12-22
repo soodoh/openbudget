@@ -3,11 +3,8 @@ import {
 	ACCOUNT_BALANCE_SNAPSHOT_SOURCES,
 	ACCOUNT_TYPES,
 } from "@/lib/contracts/common";
-import { getMinorUnitExponent } from "@/lib/currency";
 import { AccountBalanceSnapshotService } from "@/lib/services/account-balance-snapshot-service";
 import { AccountService } from "@/lib/services/account-service";
-import { BudgetService } from "@/lib/services/budget-service";
-import type { LedgerDb } from "@/lib/services/payee-service";
 import { apiV1Component } from "../components";
 import {
 	DELTA_SYNC_ERRORS,
@@ -15,12 +12,16 @@ import {
 	deltaSyncQuery,
 	readDeltaSyncWindow,
 } from "../delta-sync";
-import { ApiV1Error, dataEnvelope, defineBudgetEndpoint } from "../endpoint";
-import { currencyFields } from "../schemas";
+import { dataEnvelope, defineBudgetEndpoint } from "../endpoint";
+import {
+	budgetCurrency,
+	calendarDay,
+	currencyFields,
+	minorAmount,
+} from "../schemas";
 
-const minor = (what: string) =>
-	z.int().describe(`${what}, an integer in minor units of the Budget currency`);
-const day = z.iso.date().describe("A calendar day, YYYY-MM-DD");
+const minor = minorAmount;
+const day = calendarDay;
 
 export const apiV1AccountSchema = apiV1Component(
 	"Account",
@@ -33,9 +34,15 @@ export const apiV1AccountSchema = apiV1Component(
 			closed: z.boolean(),
 			notes: z.string().nullable(),
 			sort_order: z.int(),
-			working_balance: minor("Sum of every transaction"),
-			cleared_balance: minor("Sum of cleared transactions"),
-			uncleared_balance: minor("Sum of uncleared transactions"),
+			working_balance: minor(
+				"Sum of every transaction; for an Investment Account valued from Holdings, the live holdings value plus cash settlement",
+			),
+			cleared_balance: minor(
+				"Sum of cleared transactions; equals working_balance for an Investment Account valued from Holdings",
+			),
+			uncleared_balance: minor(
+				"Sum of uncleared transactions; 0 for an Investment Account valued from Holdings",
+			),
 			linked_category_id: z
 				.string()
 				.nullable()
@@ -61,18 +68,9 @@ export const apiV1BalanceSnapshotSchema = apiV1Component(
 		.describe("An account's recorded balance on one day"),
 );
 
-function currencyOf(db: LedgerDb, budgetId: string) {
-	const row = new BudgetService(db).getById(budgetId);
-	if (!row) throw new ApiV1Error(404, "not_found", "Budget not found");
-	return {
-		currency: row.currency,
-		minor_unit_exponent: getMinorUnitExponent(row.currency),
-	};
-}
-
 function toApiAccount(
 	account: ReturnType<AccountService["getById"]>,
-	currency: ReturnType<typeof currencyOf>,
+	currency: ReturnType<typeof budgetCurrency>,
 ): z.input<typeof apiV1AccountSchema> {
 	return {
 		id: account.id,
@@ -113,25 +111,25 @@ export const listAccounts = defineBudgetEndpoint(
 		operationId: "listAccounts",
 		summary: "List accounts",
 		description:
-			"Supports Delta Sync with `since_revision`. Balances are computed, not stored, so a transaction that only moves a balance doesn't make its account reappear; read transactions for those changes.",
+			"Supports Delta Sync with `since_revision`. Balances are computed, not stored, so a transaction that only moves a balance doesn't make its account reappear; read transactions for those changes. Changing an Investment Account's Holdings, cash settlement or valuation mode does, since its balance is the Holdings valuation; a new market price or FX rate doesn't.",
 		tag: "Accounts",
 		access: "read",
 		query: z.object(deltaSyncQuery),
 		response: deltaSyncEnvelope(apiV1AccountSchema),
 		errors: DELTA_SYNC_ERRORS,
 	},
-	({ db, budget, query }) => {
+	async ({ db, budget, query }) => {
 		const window = readDeltaSyncWindow(
 			db,
 			budget.id,
 			"financial_account",
 			query.since_revision,
 		);
-		const currency = currencyOf(db, budget.id);
+		const currency = budgetCurrency(db, budget.id);
 		return {
-			data: new AccountService(db)
-				.list(budget.id, query.since_revision)
-				.map((account) => toApiAccount(account, currency)),
+			data: (
+				await new AccountService(db).loadAll(budget.id, query.since_revision)
+			).map((account) => toApiAccount(account, currency)),
 			deleted_ids: window.deletedIds,
 			revision: window.revision,
 		};
@@ -177,7 +175,7 @@ export const createAccount = defineBudgetEndpoint(
 			},
 			budget.role,
 		);
-		return { data: toApiAccount(account, currencyOf(db, budget.id)) };
+		return { data: toApiAccount(account, budgetCurrency(db, budget.id)) };
 	},
 );
 
@@ -220,7 +218,7 @@ export const updateAccount = defineBudgetEndpoint(
 			},
 			budget.role,
 		);
-		return { data: toApiAccount(account, currencyOf(db, budget.id)) };
+		return { data: toApiAccount(account, budgetCurrency(db, budget.id)) };
 	},
 );
 
@@ -258,7 +256,7 @@ export const upsertBalanceSnapshot = defineBudgetEndpoint(
 				source: snapshot.source,
 				created_at: snapshot.createdAt,
 				updated_at: snapshot.updatedAt,
-				...currencyOf(db, budget.id),
+				...budgetCurrency(db, budget.id),
 			},
 		};
 	},

@@ -8,7 +8,7 @@ import {
 
 import { BudgetSwitcher } from "@/components/navigation/budget-switcher";
 import { SidebarAccounts } from "@/components/navigation/sidebar-accounts";
-import { workspaceNavigation } from "@/components/navigation/workspace-navigation";
+import { getWorkspaceNavigation } from "@/components/navigation/workspace-navigation";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import {
 	DropdownMenu,
@@ -26,15 +26,16 @@ import {
 	SidebarGroupLabel,
 	SidebarHeader,
 	SidebarMenu,
+	SidebarMenuBadge,
 	SidebarMenuButton,
 	SidebarMenuItem,
 	SidebarRail,
 	useSidebar,
 } from "@/components/ui/sidebar";
 import { authClient } from "@/lib/auth-client";
-
 import type { BudgetSummary } from "@/lib/contracts/budget";
 import type { AccountSummary } from "@/lib/contracts/ledger";
+import { useReviewQueueSummary } from "@/lib/hooks/use-review-queue";
 
 function getInitials(name: string): string {
 	return name
@@ -44,6 +45,17 @@ function getInitials(name: string): string {
 		.slice(0, 2)
 		.join("")
 		.toUpperCase();
+}
+
+/** The live count of transactions that need review, hidden when there are none. */
+function ReviewNavBadge({ budgetId }: { budgetId: string }) {
+	const total = useReviewQueueSummary(budgetId).data?.total ?? 0;
+	if (total === 0) return null;
+	return (
+		<SidebarMenuBadge aria-label={`${total} need review`}>
+			{total > 99 ? "99+" : total}
+		</SidebarMenuBadge>
+	);
 }
 
 type AppSidebarProps = {
@@ -118,7 +130,7 @@ export function AppSidebar({
 					<SidebarGroupContent>
 						<SidebarMenu>
 							{budgetId ? (
-								workspaceNavigation.map((item) => (
+								getWorkspaceNavigation(budget?.mode).map((item) => (
 									<SidebarMenuItem key={item.to}>
 										<SidebarMenuButton
 											tooltip={item.label}
@@ -127,7 +139,11 @@ export function AppSidebar({
 												<Link
 													to={item.to}
 													params={{ budgetId }}
-													activeOptions={{ exact: item.section !== "accounts" }}
+													activeOptions={{
+														exact:
+															item.section !== "accounts" &&
+															item.section !== "investments",
+													}}
 												/>
 											}
 											onClick={() => setOpenMobile(false)}
@@ -135,6 +151,9 @@ export function AppSidebar({
 											<item.icon />
 											<span>{item.label}</span>
 										</SidebarMenuButton>
+										{item.section === "review" && (
+											<ReviewNavBadge budgetId={budgetId} />
+										)}
 									</SidebarMenuItem>
 								))
 							) : (

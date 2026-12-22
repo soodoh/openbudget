@@ -160,6 +160,10 @@ _Avoid_: Account link, goal split
 An outflow linked to a **Save Up** **Goal** in **Forecast Mode** that reduces the goal's funded balance while excluding the purchase from monthly **Actual** budget spending.
 _Avoid_: Goal expense, goal withdrawal
 
+**Contribution**:
+A transaction or split line linked to a **Goal** in **Forecast Mode** that adds its amount to the goal's funded balance without changing monthly **Actual**.
+_Avoid_: Goal deposit, goal credit
+
 ### Debt & Wealth
 
 **Loan Account**:
@@ -177,6 +181,26 @@ _Avoid_: Brokerage account, portfolio account
 **Holding**:
 A security, cryptocurrency, or custom-priced asset position inside an **Investment Account** tracking share quantity, average cost basis, asset class, and market valuation.
 _Avoid_: Position, ticker, lot
+
+**Investment Transaction**:
+An optional off-budget record of a `buy`, `sell`, `split`, `dividend`, `interest`, `contribution`, or `withdrawal` on an **Investment Account** that updates its **Holding** quantity and average cost basis and its cash settlement balance, and never enters the budget ledger. Deleting one removes the record without reversing its effects.
+_Avoid_: Trade, investment activity
+
+**FX Rate**:
+The daily exchange rate that converts a **Holding**'s quote currency into the **Budget**'s currency, fetched without an API key from Frankfurter (falling back to ExchangeRate-API) and cached per Frankfurter server, currency pair and day; an older cached rate used when no provider answers is a stale FX Rate.
+_Avoid_: Conversion factor, exchange multiplier
+
+**Market Data**:
+The external feeds a **Budget** values **Holdings** with (**FX Rates**, and security prices from a **Market Data Provider**), configured per Budget by its Owner in `Settings > Market Data`.
+_Avoid_: Price feed settings, quotes config
+
+**Market Data Provider**:
+A service that supplies daily security or cryptocurrency prices (Tiingo, Twelve Data, CoinGecko Demo) with the **Budget**'s own API key, for **Holdings** priced from the market; a manual price always wins over its prices.
+_Avoid_: Price source, quote vendor
+
+**Refresh Prices**:
+Fetching the day's missing market prices and **FX Rates** for a **Budget** and recording each Holdings-valued **Investment Account**'s **Account Balance Snapshot**, once a day on schedule or by an Owner or Editor, with a cooldown.
+_Avoid_: Price sync, update quotes
 
 **Account Balance Snapshot**:
 A dated historical balance record for an account used to build accurate Net Worth timelines without fabricating ledger transactions.
@@ -197,7 +221,7 @@ A user-defined, colored label attached in any quantity to transactions, splits, 
 _Avoid_: Flag, label, hashtag
 
 **Transaction Rule**:
-An ordered, budget-scoped IF/THEN automation that matches ingested transactions by criteria (such as **Original Statement**, **Payee**, amount, or account) and applies actions including renaming, categorizing, tagging, splitting, hiding, or converting to a transfer.
+An ordered, budget-scoped IF/THEN automation that matches ingested transactions by criteria (such as **Original Statement**, **Payee**, amount, or account) and applies actions including renaming, categorizing, tagging, splitting, hiding, converting to a transfer, or linking to a **Goal** in **Forecast Mode**.
 _Avoid_: Payee renaming rule, auto-rule, filter
 
 **Attachment**:
@@ -209,15 +233,15 @@ A planned future or repeating ledger template (bill, income, or transfer) with a
 _Avoid_: Recurring bill, subscription, reminder
 
 **Occurrence Link**:
-A user's choice on the Recurring page that resolves one occurrence of a **Scheduled Transaction** to an existing ledger transaction for its **Payee**, ahead of automatic resolution; the linked transaction then resolves no other occurrence, and an occurrence with a live Link can't be posted. Unlike a **Transaction Match**, it never changes either transaction, and deleting the linked transaction reverts the occurrence to automatic resolution. The Recurring page's Unlink action removes it, distinct from unlinking a transfer pairing.
+A user's choice on the Recurring page that resolves one occurrence of a **Scheduled Transaction** to an existing ledger transaction for its **Payee**, ahead of automatic resolution; the linked transaction then resolves no other occurrence, and an occurrence with a live Link can't be posted. Unlike a **Transaction Match**, it never changes either transaction, and deleting or hiding the linked transaction reverts the occurrence to automatic resolution. The Recurring page's Unlink action removes it, distinct from unlinking a transfer pairing.
 _Avoid_: Match, manual match, pairing
 
 **Skipped Occurrence**:
-An occurrence of a **Scheduled Transaction** the user chose not to pay: it never auto-posts, never counts as Missed, and stays visible as Skipped, even after its schedule is Paused or Ended. Posting it by hand replaces the Skip. The Recurring page's Undo skip action removes it, as Unlink removes an **Occurrence Link**; undoing either before the schedule's next date makes that occurrence the next one again, unless a cadence edit since has left it off the schedule.
+An occurrence of a **Scheduled Transaction** the user chose not to pay: it never auto-posts, never counts as Missed, and stays visible as Skipped, even after its schedule is Paused or Ended. Posting it by hand replaces the Skip. The Recurring page's Undo skip action removes it, as Unlink removes an **Occurrence Link**; undoing either before the schedule's next date makes that occurrence the next one again, unless a cadence edit since has left it off the schedule or an unresolved occurrence lies in between.
 _Avoid_: Dismissed, cancelled occurrence
 
 **Detected Recurring**:
-A candidate recurring pattern that local cadence detection finds in a **Budget**'s ledger and no **Scheduled Transaction** covers yet: at least 3 non-transfer transactions for one **Payee** on a consistent weekly, biweekly, monthly, quarterly or yearly cadence whose next transaction isn't overdue yet. Each **Payee** can have several, one per exact amount plus one for its varying amounts (with `autoPost` suggested off), each identified by a pattern fingerprint of normalised **Payee** name, cadence and amount bucket.
+A candidate recurring pattern that local cadence detection finds in a **Budget**'s ledger and no **Scheduled Transaction** covers yet: at least 3 non-transfer transactions for one **Payee** on a consistent weekly, biweekly, monthly, quarterly or yearly cadence whose next transaction isn't overdue yet. Each **Payee** can have several, one per exact amount plus one for its varying amounts (with `autoPost` suggested off), each identified by a pattern fingerprint of normalised **Payee** name, cadence and amount bucket. Owners and Editors can **Add to Recurring** (promote the candidate into a **Scheduled Transaction** with an editable frequency and `autoPost`, first due on the first date on that cadence after both its latest transaction and today, keeping the stream's day of month even where a short month clamps that date) or **Dismiss** it (the fingerprint is stored per **Budget** and the pattern never resurfaces, even as it continues; a different amount is a new pattern).
 _Avoid_: Suggestion, auto-detected bill, subscription
 
 ### Reporting & Overview
@@ -257,6 +281,14 @@ _Avoid_: Merge, dedup, link
 **Budget Role**:
 The access level granted to a member on a **Budget** — `Owner` (full administration), `Editor` (ledger and planning edits), or `Viewer` (read-only access).
 _Avoid_: Permission level, household role
+
+**Shareable Invite Link**:
+A single-use, 14-day URL an `Owner` creates for an `Editor` or `Viewer` **Budget Role**. It needs no email: an existing or newly registered user redeems it after signing in, and the server keeps only its hash.
+_Avoid_: Invitation email, invite code
+
+**Member Avatar**:
+How a member looks to the people they share a **Budget** with: their initials on a color chosen for them, an emoji, or an uploaded image.
+_Avoid_: Profile picture
 
 **Member Attribution**:
 An optional ownership tag (`Shared` or a specific **Budget** member) on an account, transaction, or split line used to slice and filter accounts, register rows, and reports without restricting visibility.

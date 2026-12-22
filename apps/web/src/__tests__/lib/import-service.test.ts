@@ -2,6 +2,7 @@ import { eq, sql } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as schema from "@/db/schema";
+import { CURATED_CURRENCIES, formatCurrency } from "@/lib/currency";
 import { generateId } from "@/lib/id";
 import {
 	ImportService,
@@ -323,6 +324,282 @@ describe("ImportService", () => {
 			expect(preview.rows[3]).toMatchObject({
 				status: "invalid",
 			});
+		});
+
+		it("auto-detects YNAB Register CSV with UTF-8 BOM, $0.00 unused Outflow/Inflow cells, YNAB dates, and deduplicates on re-import", () => {
+			const ynabCsv = `\uFEFF${[
+				'"Account","Flag","Date","Payee","Category Group/Category","Category Group","Category","Memo","Outflow","Inflow","Cleared"',
+				'"Checking","","03/15/2026","Trader Joe\'s","Everyday: Groceries","Everyday","Groceries","Weekly shop","$42.50","$0.00","Cleared"',
+				'"Checking","Blue","2026-03-16","Employer","Inflow: Ready to Assign","Inflow","Ready to Assign","Paycheck","$0.00","$1,250.00","Reconciled"',
+			].join("\r\n")}`;
+
+			const preview1 = service.preview(budgetId, {
+				accountId,
+				fileType: "csv",
+				contents: ynabCsv,
+			});
+
+			expect(preview1.detectedPreset).toBe("YNAB Register CSV");
+			expect(preview1.columns).toEqual([
+				"Account",
+				"Flag",
+				"Date",
+				"Payee",
+				"Category Group/Category",
+				"Category Group",
+				"Category",
+				"Memo",
+				"Outflow",
+				"Inflow",
+				"Cleared",
+			]);
+			expect(preview1.rows).toHaveLength(2);
+			expect(preview1.rows[0]).toMatchObject({
+				rowNumber: 1,
+				date: "2026-03-15",
+				payeeName: "Trader Joe's",
+				memo: "Weekly shop",
+				amount: -4250,
+				status: "ready",
+				error: null,
+			});
+			expect(preview1.rows[1]).toMatchObject({
+				rowNumber: 2,
+				date: "2026-03-16",
+				payeeName: "Employer",
+				memo: "Paycheck",
+				amount: 125000,
+				status: "ready",
+				error: null,
+			});
+
+			const commit1 = service.commit(budgetId, {
+				accountId,
+				fileType: "csv",
+				contents: ynabCsv,
+			});
+			expect(commit1).toEqual({
+				importedCount: 2,
+				duplicateCount: 0,
+				invalidCount: 0,
+			});
+
+			const txs = new TransactionService(db).list(budgetId).transactions;
+			expect(txs).toHaveLength(2);
+			expect(txs.map((t) => ({ date: t.date, amount: t.amount }))).toEqual(
+				expect.arrayContaining([
+					{ date: "2026-03-15", amount: -4250 },
+					{ date: "2026-03-16", amount: 125000 },
+				]),
+			);
+
+			// Re-import deduplicates cleanly
+			const preview2 = service.preview(budgetId, {
+				accountId,
+				fileType: "csv",
+				contents: ynabCsv,
+			});
+			expect(preview2.detectedPreset).toBe("YNAB Register CSV");
+			expect(preview2.rows.map((r) => r.status)).toEqual([
+				"duplicate",
+				"duplicate",
+			]);
+
+			const commit2 = service.commit(budgetId, {
+				accountId,
+				fileType: "csv",
+				contents: ynabCsv,
+			});
+			expect(commit2).toEqual({
+				importedCount: 0,
+				duplicateCount: 2,
+				invalidCount: 0,
+			});
+
+			// Non-YNAB CSV preview reports detectedPreset: null
+			const genericPreview = service.preview(budgetId, {
+				accountId,
+				fileType: "csv",
+				contents: "Date,Payee,Amount\n2026-03-20,Coffee,-4.75",
+			});
+			expect(genericPreview.detectedPreset).toBeNull();
+		});
+
+		it("parses YNAB currency-formatted Outflow/Inflow cells across all supported currencies and honors explicit columnMap overrides", () => {
+			// Round-trip formatted positive, negative, and zero amounts across every curated currency
+			for (const currency of CURATED_CURRENCIES) {
+				expect(
+					parseImportAmount(formatCurrency(0, currency), currency),
+					`zero for ${currency}`,
+				).toBe(0);
+				expect(
+					parseImportAmount(formatCurrency(12500, currency), currency),
+					`positive for ${currency}`,
+				).toBe(12500);
+				expect(
+					parseImportAmount(formatCurrency(-4250, currency), currency),
+					`negative for ${currency}`,
+				).toBe(-4250);
+			}
+
+			// Textual/narrow symbols used in YNAB currency settings (prefix & suffix)
+			expect(parseImportAmount("CA$42.50", "CAD")).toBe(4250);
+			expect(parseImportAmount("CA$0.00", "CAD")).toBe(0);
+			expect(parseImportAmount("R$1,250.00", "BRL")).toBe(125000);
+			expect(parseImportAmount("₩12,500", "KRW")).toBe(12500);
+			expect(parseImportAmount("42.50 zł", "PLN")).toBe(4250);
+			expect(parseImportAmount("1,234.56 kr", "SEK")).toBe(123456);
+			expect(parseImportAmount("KD 1.250", "KWD")).toBe(1250);
+			expect(parseImportAmount("R 42.50", "ZAR")).toBe(4250);
+			expect(parseImportAmount("42.50 TL", "TRY")).toBe(4250);
+			expect(parseImportAmount("42,50 грн.", "UAH")).toBe(4250);
+			expect(parseImportAmount("Php 42.50", "PHP")).toBe(4250);
+			expect(parseImportAmount("Rs. 1,23,456.78", "INR")).toBe(12345678);
+			expect(parseImportAmount("RO 1.250", "OMR")).toBe(1250);
+			expect(parseImportAmount("CHF 1'250.50", "CHF")).toBe(125050);
+
+			// Locale-formatted comma-decimal and dot/space-grouped 0-decimal YNAB exports
+			expect(parseImportAmount("42,50 €", "EUR")).toBe(4250);
+			expect(parseImportAmount("0,00 €", "EUR")).toBe(0);
+			expect(parseImportAmount("R$ 1.250,00", "BRL")).toBe(125000);
+			expect(parseImportAmount("1 250,50 kr", "SEK")).toBe(125050);
+			expect(parseImportAmount("R 42,50", "ZAR")).toBe(4250);
+			expect(parseImportAmount("R 0,00", "ZAR")).toBe(0);
+			expect(parseImportAmount("R 1 250,50", "ZAR")).toBe(125050);
+			expect(parseImportAmount("1 250.50", "USD")).toBe(125050);
+			expect(parseImportAmount("1 250 €", "EUR")).toBe(125000);
+			expect(parseImportAmount("1 250 kr", "SEK")).toBe(125000);
+			expect(parseImportAmount("¥1 250", "JPY")).toBe(1250);
+			expect(parseImportAmount("$1.250", "CLP")).toBe(1250);
+			expect(parseImportAmount("1.250 kr", "ISK")).toBe(1250);
+			expect(parseImportAmount("25.000 ₫", "VND")).toBe(25000);
+			expect(parseImportAmount("1.500.000", "EUR")).toBe(150000000);
+			expect(parseImportAmount("R$ 1.500.000", "BRL")).toBe(150000000);
+			expect(parseImportAmount("Rp 1.500.000", "IDR")).toBe(150000000);
+			expect(parseImportAmount("1.500.000 Ft", "HUF")).toBe(150000000);
+			expect(parseImportAmount("COL$ 1.500.000", "COP")).toBe(150000000);
+			expect(parseImportAmount("CHF 1'250,50", "CHF")).toBe(125050);
+			expect(parseImportAmount("CHF 42,50", "CHF")).toBe(4250);
+			expect(parseImportAmount("1 250,50 $", "CAD")).toBe(125050);
+			expect(parseImportAmount("42,50 $", "CAD")).toBe(4250);
+			expect(parseImportAmount("0,00 $", "CAD")).toBe(0);
+
+			// Rejects concatenated 3-letter word + scoped symbol, newlines, and tabs inside amounts
+			expect(parseImportAmount("BARR100", "ZAR")).toBeNull();
+			expect(parseImportAmount("WORKD100", "KWD")).toBeNull();
+			expect(parseImportAmount("ZAR R 100", "ZAR")).toBe(10000);
+			expect(parseImportAmount("1\n250.00", "USD")).toBeNull();
+			expect(parseImportAmount("1\t250", "USD")).toBeNull();
+			expect(parseImportAmount("1\n250,50", "EUR")).toBeNull();
+			expect(parseImportAmount("1\t250,50", "EUR")).toBeNull();
+
+			// Ambiguous bare textual currency abbreviations must be scoped to their matching currencyCode
+			for (const mismatched of [
+				"R42.50",
+				"100 R",
+				"RO 1.250",
+				"KD 1.250",
+				"BD 1.250",
+				"JD 1.250",
+				"DH 42.50",
+				"SR 42.50",
+				"42.50 TL",
+				"RM 42.50",
+				"Rp 15,000",
+				"1,250 Ft",
+				"1,234.56 kr",
+			]) {
+				expect(
+					parseImportAmount(mismatched, "USD"),
+					`expected "${mismatched}" to be rejected in USD`,
+				).toBeNull();
+				expect(
+					parseImportAmount(mismatched, "EUR"),
+					`expected "${mismatched}" to be rejected in EUR`,
+				).toBeNull();
+			}
+
+			// YNAB Register CSV in CAD with CA$0.00 unused cells + manual columnMap override (Memo -> Category Group/Category)
+			const cadBudgetId = generateId();
+			const cadAccountId = generateId();
+			const now = new Date();
+			db.insert(schema.budget)
+				.values({
+					id: cadBudgetId,
+					name: "CAD Budget",
+					currency: "CAD",
+					createdBy: userId,
+					createdAt: now,
+					updatedAt: now,
+				})
+				.run();
+			db.insert(schema.financialAccount)
+				.values({
+					id: cadAccountId,
+					budgetId: cadBudgetId,
+					name: "Chequing",
+					type: "checking",
+					onBudget: true,
+					closed: false,
+					createdAt: now,
+					updatedAt: now,
+				})
+				.run();
+
+			const cadYnabCsv = [
+				"Account,Flag,Date,Payee,Category Group/Category,Category Group,Category,Memo,Outflow,Inflow,Cleared",
+				'Chequing,,03/15/2026,Tim Hortons,Everyday: Dining Out,Everyday,Dining Out,Morning coffee,"CA$6.75","CA$0.00",Cleared',
+			].join("\n");
+
+			const overriddenPreview = service.preview(cadBudgetId, {
+				accountId: cadAccountId,
+				fileType: "csv",
+				contents: cadYnabCsv,
+				columnMap: {
+					date: "Date",
+					payee: "Payee",
+					memo: "Category Group/Category",
+					outflow: "Outflow",
+					inflow: "Inflow",
+				},
+			});
+
+			expect(overriddenPreview.detectedPreset).toBe("YNAB Register CSV");
+			expect(overriddenPreview.rows[0]).toMatchObject({
+				date: "2026-03-15",
+				payeeName: "Tim Hortons",
+				memo: "Everyday: Dining Out",
+				amount: -675,
+				status: "ready",
+			});
+
+			const overriddenCommit = service.commit(cadBudgetId, {
+				accountId: cadAccountId,
+				fileType: "csv",
+				contents: cadYnabCsv,
+				columnMap: {
+					date: "Date",
+					payee: "Payee",
+					memo: "Category Group/Category",
+					outflow: "Outflow",
+					inflow: "Inflow",
+				},
+			});
+			expect(overriddenCommit).toEqual({
+				importedCount: 1,
+				duplicateCount: 0,
+				invalidCount: 0,
+			});
+			expect(
+				new TransactionService(db).list(cadBudgetId).transactions,
+			).toMatchObject([
+				{
+					date: "2026-03-15",
+					payeeName: "Tim Hortons",
+					memo: "Everyday: Dining Out",
+					amount: -675,
+				},
+			]);
 		});
 
 		it("uses budget currency minor-unit exponent (e.g. JPY = 0 decimals)", () => {

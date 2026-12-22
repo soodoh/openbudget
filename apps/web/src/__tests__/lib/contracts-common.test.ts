@@ -13,6 +13,12 @@ import {
 	flexBucketModeRefusal,
 	flexLayoutInitializedModeRefusal,
 	forecastLayoutModeRefusal,
+	GOAL_ALLOCATION_MODES,
+	GOAL_KINDS,
+	GOAL_LIABILITY_TRACKING_PATHS,
+	GOAL_LINK_KINDS,
+	GOAL_STATUSES,
+	goalModeRefusal,
 	isValidBudgetMode,
 	isValidCategoryGroupKind,
 	isValidDay,
@@ -26,6 +32,7 @@ import {
 	linkedAccountModeRefusal,
 	monthFromDay,
 	monthRange,
+	nullCategoryLabel,
 	ROLLOVER_NOT_CONFIGURED,
 	referenceMonthlyIncomeModeRefusal,
 	rolloverModeRefusal,
@@ -373,5 +380,41 @@ describe("Budget settings by Budget Mode", () => {
 		expect(flexLayoutInitializedModeRefusal("zero_based", true)).toBe(
 			"An initialized Flex Layout is only allowed in Forecast Mode",
 		);
+	});
+
+	it("refuses Goals only in Zero-Based Mode and exposes canonical Goal enums", () => {
+		expect(goalModeRefusal("forecast")).toBeNull();
+		expect(goalModeRefusal("zero_based")).toBe(
+			"Goals are only available in Forecast Mode",
+		);
+		expect(GOAL_KINDS).toEqual(["save_up", "pay_down"]);
+		expect(GOAL_ALLOCATION_MODES).toEqual(["fixed_amount", "full_balance"]);
+		expect(GOAL_LINK_KINDS).toEqual(["contribution", "spend_from_goal"]);
+		expect(GOAL_LIABILITY_TRACKING_PATHS).toEqual([
+			"pay_down_goal",
+			"expense_category",
+			"unplanned",
+		]);
+		expect(GOAL_STATUSES).toEqual(["ahead", "on_track", "at_risk"]);
+	});
+});
+
+describe("nullCategoryLabel", () => {
+	it("labels an empty Category as Uncategorized for transfers and by Budget Mode otherwise", () => {
+		expect(nullCategoryLabel({ transferAccountId: null }, "zero_based")).toBe(
+			"Ready to Assign",
+		);
+		expect(
+			nullCategoryLabel({ transferAccountId: undefined }, "zero_based"),
+		).toBe("Ready to Assign");
+		expect(nullCategoryLabel({ transferAccountId: null }, "forecast")).toBe(
+			"Uncategorized",
+		);
+		expect(
+			nullCategoryLabel({ transferAccountId: "acc-savings" }, "zero_based"),
+		).toBe("Uncategorized");
+		expect(
+			nullCategoryLabel({ transferAccountId: "acc-savings" }, "forecast"),
+		).toBe("Uncategorized");
 	});
 });

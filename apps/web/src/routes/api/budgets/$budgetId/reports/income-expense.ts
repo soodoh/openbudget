@@ -1,10 +1,10 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { db } from "@/db";
 import { requireBudgetAccess } from "@/lib/auth-middleware";
-import {
-	ReportService,
-	ReportServiceError,
-} from "@/lib/services/report-service";
+import { parseReportGroupingParam } from "@/lib/contracts/report-grouping";
+import { respondWithReport } from "@/lib/report-route";
+import { ServiceError } from "@/lib/services/payee-service";
+import { ReportService } from "@/lib/services/report-service";
 
 const reportService = new ReportService(db);
 
@@ -15,26 +15,16 @@ export const Route = createFileRoute(
 		handlers: {
 			GET: async ({ request, params }) => {
 				await requireBudgetAccess(request, params.budgetId, "viewer");
-				const url = new URL(request.url);
-				const startMonth = url.searchParams.get("startMonth") ?? "";
-				const endMonth = url.searchParams.get("endMonth") ?? "";
-
-				try {
-					const report = reportService.getIncomeExpense(
+				return respondWithReport(request, (period, filters, searchParams) => {
+					const grouping = parseReportGroupingParam(searchParams);
+					if (!grouping) throw new ServiceError(400, "Invalid report grouping");
+					return reportService.getIncomeExpense(
 						params.budgetId,
-						startMonth,
-						endMonth,
+						period,
+						filters,
+						grouping,
 					);
-					return Response.json(report);
-				} catch (err) {
-					if (err instanceof ReportServiceError) {
-						return Response.json(
-							{ error: err.message },
-							{ status: err.status },
-						);
-					}
-					throw err;
-				}
+				});
 			},
 		},
 	},

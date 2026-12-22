@@ -1,0 +1,5 @@
+[install]
+# Keep in step with minimumReleaseAge in renovate.json (3 days, in seconds);
+# `bun run check:release-age` fails when they differ. For an urgent security fix, exempt the
+# package or exact version with minimumReleaseAgeExcludes.
+minimumReleaseAge = 259200

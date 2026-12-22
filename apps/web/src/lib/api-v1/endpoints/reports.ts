@@ -4,12 +4,11 @@ import {
 	isValidMonth,
 	MAX_REPORT_MONTHS,
 } from "@/lib/contracts/common";
-import { getMinorUnitExponent } from "@/lib/currency";
-import { BudgetService } from "@/lib/services/budget-service";
+import { monthsReportPeriod } from "@/lib/contracts/report-period";
 import { ReportService } from "@/lib/services/report-service";
 import { apiV1Component } from "../components";
-import { ApiV1Error, dataEnvelope, defineBudgetEndpoint } from "../endpoint";
-import { currencyFields } from "../schemas";
+import { dataEnvelope, defineBudgetEndpoint } from "../endpoint";
+import { budgetCurrency, currencyFields } from "../schemas";
 
 const monthRangeQuery = z
 	.object({
@@ -115,20 +114,8 @@ export const apiV1NetWorthReportSchema = apiV1Component(
 );
 
 /** The Budget's currency labels, which every report carries beside its amounts. */
-function currencyOf(
-	db: ConstructorParameters<typeof BudgetService>[0],
-	budgetId: string,
-) {
-	const row = new BudgetService(db).getById(budgetId);
-	if (!row) throw new ApiV1Error(404, "not_found", "Budget not found");
-	return {
-		currency: row.currency,
-		minor_unit_exponent: getMinorUnitExponent(row.currency),
-	};
-}
-
 const reportDescription =
-	"Takes the same month range as the in-app report and gives the same totals.";
+	"Gives the same totals as the in-app report over the same dates with no filters.";
 
 export const getSpendingReport = defineBudgetEndpoint(
 	{
@@ -145,14 +132,13 @@ export const getSpendingReport = defineBudgetEndpoint(
 	({ db, budget, query }) => {
 		const report = new ReportService(db).getSpendingBreakdown(
 			budget.id,
-			query.start_month,
-			query.end_month,
+			monthsReportPeriod(query.start_month, query.end_month),
 		);
 		return {
 			data: {
-				...currencyOf(db, budget.id),
-				start_month: report.startMonth,
-				end_month: report.endMonth,
+				...budgetCurrency(db, budget.id),
+				start_month: query.start_month,
+				end_month: query.end_month,
 				total: report.total,
 				items: report.items.map((item) => ({
 					category_id: item.categoryId,
@@ -179,14 +165,13 @@ export const getIncomeExpenseReport = defineBudgetEndpoint(
 	({ db, budget, query }) => {
 		const report = new ReportService(db).getIncomeExpense(
 			budget.id,
-			query.start_month,
-			query.end_month,
+			monthsReportPeriod(query.start_month, query.end_month),
 		);
 		return {
 			data: {
-				...currencyOf(db, budget.id),
-				start_month: report.startMonth,
-				end_month: report.endMonth,
+				...budgetCurrency(db, budget.id),
+				start_month: query.start_month,
+				end_month: query.end_month,
 				rows: report.rows.map((row) => ({
 					month: row.month,
 					income: row.income,
@@ -204,23 +189,24 @@ export const getNetWorthReport = defineBudgetEndpoint(
 		path: "/budgets/{budgetId}/reports/net-worth",
 		operationId: "getNetWorthReport",
 		summary: "Net worth over time",
-		description: `Assets, liabilities and net worth at the end of each month of a range. ${reportDescription}`,
+		description:
+			"Assets, liabilities and net worth at the end of each month of a range. Balances follow the same rules as the in-app report with no filters. Every month has a month-end point, including the current one, for which the in-app report shows today's live balances instead.",
 		tag: "Reports",
 		access: "read",
 		query: monthRangeQuery,
 		response: dataEnvelope(apiV1NetWorthReportSchema),
 	},
-	({ db, budget, query }) => {
-		const report = new ReportService(db).getNetWorth(
+	async ({ db, budget, query }) => {
+		const report = await new ReportService(db).getMonthEndNetWorth(
 			budget.id,
 			query.start_month,
 			query.end_month,
 		);
 		return {
 			data: {
-				...currencyOf(db, budget.id),
-				start_month: report.startMonth,
-				end_month: report.endMonth,
+				...budgetCurrency(db, budget.id),
+				start_month: query.start_month,
+				end_month: query.end_month,
 				points: report.points.map((point) => ({
 					month: point.month,
 					assets: point.assets,

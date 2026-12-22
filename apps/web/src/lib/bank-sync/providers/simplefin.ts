@@ -296,7 +296,15 @@ export function createSimpleFinProvider(
 					"SimpleFIN rejected the saved credentials. Reconnect SimpleFIN with a new Setup Token.",
 				);
 			}
-			return { ...mapAccountSet(parsed.data), nextSyncState: req.syncState };
+			const mapped = mapAccountSet(parsed.data);
+			const txScope = req.transactionAccountIds ?? req.externalAccountIds;
+			const allowedTxAccounts = txScope ? new Set(txScope) : null;
+			const transactions = allowedTxAccounts
+				? mapped.transactions.filter((row) =>
+						allowedTxAccounts.has(row.externalAccountId),
+					)
+				: mapped.transactions;
+			return { ...mapped, transactions, nextSyncState: req.syncState };
 		},
 	};
 }

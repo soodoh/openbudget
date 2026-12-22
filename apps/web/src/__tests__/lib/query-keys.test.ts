@@ -1,6 +1,9 @@
 import { QueryClient } from "@tanstack/react-query";
 import { describe, expect, it } from "vitest";
 import { invalidateBudgetFinancialQueries, queryKeys } from "@/lib/contracts";
+import { NO_REPORT_FILTERS } from "@/lib/contracts/report-filters";
+
+const YTD = { kind: "relative", preset: "ytd" } as const;
 
 describe("budget query keys", () => {
 	it("preserves the existing grid and budget list keys", () => {
@@ -19,19 +22,33 @@ describe("budget query keys", () => {
 		const affected = [
 			queryKeys.budgetGrid(budgetId, "2026-03"),
 			queryKeys.budgetGrid(budgetId, "2026-04"),
+			queryKeys.forecastMonth(budgetId, "2026-03"),
+			queryKeys.forecastCalendar(budgetId, 2026),
+			queryKeys.forecastStructure(budgetId, "2026-03"),
 			queryKeys.accounts(budgetId),
 			queryKeys.payees(budgetId),
 			queryKeys.tags(budgetId),
 			queryKeys.transactionList(budgetId, { accountId: "checking" }),
 			queryKeys.transactionList(budgetId, { cleared: false }),
 			queryKeys.targets(budgetId),
+			queryKeys.goals(budgetId),
+			queryKeys.forecastMonth(budgetId, "2026-03"),
+			queryKeys.forecastCalendar(budgetId, 2026),
 			queryKeys.scheduledTransactions(budgetId),
 			queryKeys.recurringMonth(budgetId, "2026-03"),
 			queryKeys.recurringLinkCandidates(budgetId, "schedule", "2026-03-03"),
 			queryKeys.recurringScheduleHistory(budgetId, "schedule"),
-			queryKeys.spendingBreakdown(budgetId, "2026-01", "2026-06"),
-			queryKeys.incomeExpense(budgetId, "2026-01", "2026-06"),
-			queryKeys.netWorth(budgetId, "2026-01", "2026-06"),
+			queryKeys.reportDrillDown(
+				budgetId,
+				YTD,
+				NO_REPORT_FILTERS,
+				{ role: "expense" },
+				"",
+			),
+			queryKeys.spendingBreakdown(budgetId, YTD, NO_REPORT_FILTERS),
+			queryKeys.spendingTrends(budgetId, YTD, NO_REPORT_FILTERS),
+			queryKeys.incomeExpense(budgetId, YTD, NO_REPORT_FILTERS, "payee"),
+			queryKeys.netWorth(budgetId, YTD, NO_REPORT_FILTERS),
 			queryKeys.transactionRuleMatches(budgetId),
 			queryKeys.transactionRulePreview(budgetId, { position: 0 }),
 			queryKeys.transactionRuleXRay(budgetId, { source: "sandbox" }),
@@ -44,9 +61,14 @@ describe("budget query keys", () => {
 			queryKeys.accounts(otherBudget),
 			queryKeys.tags(otherBudget),
 			queryKeys.budgetGrid(otherBudget, "2026-03"),
+			queryKeys.forecastMonth(otherBudget, "2026-03"),
+			queryKeys.forecastCalendar(otherBudget, 2026),
+			queryKeys.forecastStructure(otherBudget, "2026-03"),
 			queryKeys.transactionList(otherBudget),
-			queryKeys.netWorth(otherBudget, "2026-01", "2026-06"),
+			queryKeys.netWorth(otherBudget, YTD, NO_REPORT_FILTERS),
 			queryKeys.recurringMonth(otherBudget, "2026-03"),
+			queryKeys.goals(otherBudget),
+			queryKeys.forecastMonth(otherBudget, "2026-03"),
 		];
 		for (const key of [...affected, ...unaffected]) {
 			client.setQueryData(key, {});

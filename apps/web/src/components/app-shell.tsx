@@ -16,6 +16,8 @@ import {
 	TooltipContent,
 	TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { DASHBOARD_LANDING_TAB_LABELS } from "@/lib/contracts/common";
+import { resolveDashboardLandingTab } from "@/lib/contracts/dashboard";
 import {
 	DifferentiateWithoutColorProvider,
 	useDifferentiateWithoutColorPreference,
@@ -81,10 +83,14 @@ export function AppShell({
 	const { data, isPending, isError } = useAccounts(budget?.id ?? "");
 	const accounts =
 		data?.filter((account) => account.budgetId === budget?.id) ?? [];
+	const defaultSection = resolveDashboardLandingTab(
+		"auto",
+		budget?.mode ?? "zero_based",
+	);
 	const currentPage = accountId
 		? (accounts.find((account) => account.id === accountId)?.name ?? "Account")
 		: (workspaceNavigation.find((item) => item.section === section)?.label ??
-			"Plan");
+			DASHBOARD_LANDING_TAB_LABELS[defaultSection]);
 
 	function cycleTheme(): void {
 		const currentIndex = themeOrder.indexOf(
@@ -208,7 +214,9 @@ export function AppShell({
 							Could not save Differentiate Without Color. Try again.
 						</p>
 					)}
-					<div className="flex-1 overflow-auto p-4 md:p-6">
+					{/* The window scrolls, not this box, so a clipped overflow here would
+					    stop the Reports command bar from sticking. */}
+					<div className="flex-1 overflow-auto p-4 has-data-[slot=report-command-bar]:overflow-visible md:p-6">
 						<DifferentiateWithoutColorProvider
 							value={differentiateWithoutColor.enabled}
 						>

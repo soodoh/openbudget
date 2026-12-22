@@ -13,9 +13,15 @@ import {
 	Search,
 	Tag,
 	Trash2,
+	Users,
 	X,
 } from "lucide-react";
 import { useMemo, useState } from "react";
+import { BulkGoalLinkMenu } from "@/components/goals/goal-link-controls";
+import {
+	MemberAttributionFilterSelect,
+	MemberAttributionGroupButton,
+} from "@/components/member-attribution-controls";
 import { TagLabel } from "@/components/tags/tag-label";
 import { TagPicker } from "@/components/tags/tag-picker";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -39,7 +45,7 @@ import {
 	SelectTrigger,
 	SelectValue,
 } from "@/components/ui/select";
-import type { GridGroup } from "@/lib/contracts/budget";
+import type { GridGroup, MemberAvatarDto } from "@/lib/contracts/budget";
 import {
 	type BudgetMode,
 	canDuplicateEntryKind,
@@ -56,6 +62,7 @@ import {
 	TRANSACTION_UNHIDE_ACTION_LABELS,
 	UNCATEGORIZED_TRANSACTION_LABELS,
 } from "@/lib/contracts/common";
+import type { LinkableGoal } from "@/lib/contracts/goals";
 import type {
 	AccountSummary,
 	BulkTransactionInput,
@@ -83,6 +90,10 @@ export interface RegisterFilterState {
 	tagFilterMode: TagFilterMode;
 	/** Keeps only rows that have at least one Attachment. */
 	hasAttachments: boolean;
+	/** A member's user ID, `shared`, or empty for every row (Member Attribution). */
+	attributedUserId?: string;
+	/** Groups visible Register rows under Member Attribution headings. */
+	groupByAttribution?: boolean;
 }
 
 const ALL_VALUE = "__all__";
@@ -96,6 +107,10 @@ interface RegisterToolbarProps {
 	accounts: AccountSummary[];
 	groups: GridGroup[];
 	tags: TagSummary[];
+	/** The Budget's members, when Member Attribution chrome is on. */
+	attributionMembers?: readonly MemberAvatarDto[];
+	/** The Budget's Goals; only a Forecast Mode Budget has any to link. */
+	goals?: readonly LinkableGoal[];
 	showAccountFilter: boolean;
 	selectedTransactions: TransactionDto[];
 	onClearSelection: () => void;
@@ -118,6 +133,8 @@ export function RegisterToolbar({
 	accounts,
 	groups,
 	tags,
+	attributionMembers,
+	goals,
 	showAccountFilter,
 	selectedTransactions,
 	onClearSelection,
@@ -193,7 +210,8 @@ export function RegisterToolbar({
 		Boolean(filters.startDate) ||
 		Boolean(filters.endDate) ||
 		filters.tagIds.length > 0 ||
-		filters.hasAttachments;
+		filters.hasAttachments ||
+		Boolean(filters.attributedUserId);
 
 	function patchFilters(patch: Partial<RegisterFilterState>) {
 		onFiltersChange({ ...filters, ...patch });
@@ -210,6 +228,8 @@ export function RegisterToolbar({
 			tagIds: [],
 			tagFilterMode: "any",
 			hasAttachments: false,
+			attributedUserId: "",
+			groupByAttribution: filters.groupByAttribution,
 		});
 	}
 
@@ -379,6 +399,28 @@ export function RegisterToolbar({
 						</Select>
 					)}
 				</div>
+
+				{attributionMembers && (
+					<>
+						<MemberAttributionFilterSelect
+							ariaLabel="Member Attribution"
+							members={attributionMembers}
+							value={filters.attributedUserId ?? ""}
+							onChange={(attributedUserId) =>
+								patchFilters({ attributedUserId })
+							}
+						/>
+						<MemberAttributionGroupButton
+							ariaLabel="Group transactions by Member Attribution"
+							active={Boolean(filters.groupByAttribution)}
+							onToggle={() =>
+								patchFilters({
+									groupByAttribution: !filters.groupByAttribution,
+								})
+							}
+						/>
+					</>
+				)}
 
 				<Button
 					type="button"
@@ -600,6 +642,72 @@ export function RegisterToolbar({
 								))}
 						</DropdownMenuContent>
 					</DropdownMenu>
+
+					{attributionMembers && (
+						<DropdownMenu>
+							<DropdownMenuTrigger
+								render={
+									<Button
+										type="button"
+										size="sm"
+										variant="outline"
+										disabled={bulkAction.isPending}
+									/>
+								}
+							>
+								<Users className="size-3.5" />
+								Set Attribution
+							</DropdownMenuTrigger>
+							<DropdownMenuContent className="max-h-72 w-48">
+								<DropdownMenuItem
+									onClick={() =>
+										runBulk({
+											transactionIds: selectedIds,
+											action: "set_attribution",
+											attributedUserId: null,
+										})
+									}
+								>
+									Shared
+								</DropdownMenuItem>
+								<DropdownMenuSeparator />
+								{attributionMembers.map((member) => (
+									<DropdownMenuItem
+										key={member.userId}
+										onClick={() =>
+											runBulk({
+												transactionIds: selectedIds,
+												action: "set_attribution",
+												attributedUserId: member.userId,
+											})
+										}
+									>
+										{member.name}
+									</DropdownMenuItem>
+								))}
+							</DropdownMenuContent>
+						</DropdownMenu>
+					)}
+
+					{goals && (
+						<BulkGoalLinkMenu
+							goals={goals}
+							amounts={selectedTransactions.flatMap((tx) =>
+								(tx.splits.length > 0 ? tx.splits : [tx]).map(
+									({ amount }) => amount,
+								),
+							)}
+							disabled={bulkAction.isPending}
+							onSelect={(link) =>
+								runBulk({
+									transactionIds: selectedIds,
+									action: "set_goal_link",
+									goalId: link?.goalId ?? null,
+									goalLinkKind: link?.goalLinkKind ?? null,
+								})
+							}
+						/>
+					)}
 
 					<DropdownMenu>
 						<DropdownMenuTrigger

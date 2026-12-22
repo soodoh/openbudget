@@ -15,6 +15,11 @@ import {
 	getBankSyncProvider,
 	type ProviderDeps,
 } from "@/lib/bank-sync/providers";
+import {
+	createPlaidLinkToken,
+	createPlaidProvider,
+	type PlaidInvestmentsHoldingsResult,
+} from "@/lib/bank-sync/providers/plaid";
 import { nextScheduledSyncAt } from "@/lib/bank-sync/sync-timing";
 import {
 	type BankSyncProvider,
@@ -24,7 +29,10 @@ import {
 import {
 	type BankConnectionDto,
 	type ConnectBankInput,
+	type CreatePlaidLinkTokenInput,
+	type PlaidLinkTokenDto,
 	type ReconnectBankInput,
+	type ReconnectSessionDto,
 	SYNC_INTERVAL_OPTIONS,
 	type UpdateBankConnectionScheduleInput,
 } from "@/lib/contracts/bank-sync";
@@ -32,6 +40,7 @@ import {
 	BANK_SYNC_PROVIDERS,
 	type BankConnectionStatus,
 	type BudgetRole,
+	PLAID_ENVIRONMENTS,
 } from "@/lib/contracts/common";
 import { getVault, type Vault, VaultError } from "@/lib/crypto/vault";
 import { generateId } from "@/lib/id";
@@ -46,14 +55,25 @@ import {
 
 export type BankConnectionRow = typeof bankConnection.$inferSelect;
 
-const setupToken = z.string().trim().min(1, "Enter a Setup Token").max(4096);
+const MAX_SETUP_PAYLOAD_CHARS = 65_536;
+const setupToken = z
+	.string()
+	.trim()
+	.min(1, "Enter a Setup Token")
+	.max(MAX_SETUP_PAYLOAD_CHARS);
 export const connectBankInput: z.ZodType<ConnectBankInput> = z.object({
 	provider: z.enum(BANK_SYNC_PROVIDERS),
 	setupToken,
 });
 export const reconnectBankInput: z.ZodType<ReconnectBankInput> = z.object({
-	setupToken,
+	setupToken: setupToken.optional(),
 });
+export const createPlaidLinkTokenInput: z.ZodType<CreatePlaidLinkTokenInput> =
+	z.object({
+		clientId: z.string().trim().min(1, "Enter your Plaid client_id").max(256),
+		secret: z.string().trim().min(1, "Enter your Plaid secret").max(256),
+		environment: z.enum(PLAID_ENVIRONMENTS),
+	});
 export const updateScheduleInput: z.ZodType<UpdateBankConnectionScheduleInput> =
 	z.object({
 		syncIntervalMinutes: z.union(
@@ -180,13 +200,10 @@ async function fetchAccounts(
 	}
 }
 
-/** Maps a setup failure (nothing saved yet) to an HTTP error. */
-async function claimCredentials(
-	provider: BankSyncProvider,
-	setupToken: string,
-) {
+/** Maps a setup or reconnect failure to an HTTP error. */
+async function runProviderCall<T>(call: () => Promise<T>): Promise<T> {
 	try {
-		return await provider.connect(setupToken);
+		return await call();
 	} catch (error) {
 		if (error instanceof BankSyncProviderError) {
 			throw new ServiceError(
@@ -196,6 +213,44 @@ async function claimCredentials(
 		}
 		throw error;
 	}
+}
+
+function claimCredentials(provider: BankSyncProvider, token: string) {
+	return runProviderCall(() => provider.connect(token));
+}
+
+/** Opens the connection's credentials; a key problem means Reconnect. */
+export function openCredentials(
+	vault: Vault,
+	connection: Pick<BankConnectionRow, "encryptedCredentials">,
+): { ok: true; credentials: string } | { ok: false; error: string } {
+	try {
+		return {
+			ok: true,
+			credentials: vault.open(connection.encryptedCredentials),
+		};
+	} catch (error) {
+		if (!(error instanceof VaultError)) throw error;
+		return {
+			ok: false,
+			error:
+				"The saved credentials can no longer be decrypted. Reconnect to continue.",
+		};
+	}
+}
+
+function requireOpenCredentials(
+	vault: Vault,
+	connection: Pick<BankConnectionRow, "encryptedCredentials">,
+): string {
+	const opened = openCredentials(vault, connection);
+	if (!opened.ok) {
+		throw new ServiceError(
+			409,
+			"The saved credentials can no longer be decrypted. Reconnect with fresh credentials to continue.",
+		);
+	}
+	return opened.credentials;
 }
 
 export class BankConnectionService {
@@ -246,27 +301,113 @@ export class BankConnectionService {
 		return toBankConnectionDto(row);
 	}
 
-	/** Replaces the credentials but keeps the connection's identity and state. */
-	async reconnect(
+	/** Owner only: creates an initial Plaid Link token using BYO Plaid credentials. */
+	async createPlaidLinkToken(
+		budgetId: string,
+		actorRole: BudgetRole,
+		draft: CreatePlaidLinkTokenInput,
+	): Promise<PlaidLinkTokenDto> {
+		requireBankSyncOwner(actorRole);
+		this.vault();
+		requireBudget(this.db, budgetId);
+		const input = ledgerInput(createPlaidLinkTokenInput, draft);
+		return runProviderCall(() =>
+			createPlaidLinkToken(
+				{
+					mode: "initial",
+					clientId: input.clientId,
+					secret: input.secret,
+					environment: input.environment,
+					clientUserId: budgetId,
+				},
+				this.deps.provider,
+			),
+		);
+	}
+
+	/**
+	 * Owner only: prepares non-secret Update Mode widget config (Plaid Link
+	 * Update Mode token or Teller Connect enrollment metadata) from the vault.
+	 */
+	async createReconnectSession(
 		budgetId: string,
 		connectionId: string,
 		actorRole: BudgetRole,
-		input: ReconnectBankInput,
-	): Promise<BankConnectionDto> {
+	): Promise<ReconnectSessionDto> {
 		requireBankSyncOwner(actorRole);
 		const vault = this.vault();
 		const existing = requireBankConnection(this.db, budgetId, connectionId);
 		const provider = this.provider(existing);
-		const { credentials } = await claimCredentials(provider, input.setupToken);
+		if (!provider.createReconnectSession) {
+			throw new ServiceError(
+				422,
+				"This Bank Connection reconnects with a new Setup Token",
+			);
+		}
+		const credentials = requireOpenCredentials(vault, existing);
+		const createSession = provider.createReconnectSession;
+		return runProviderCall(() =>
+			createSession({ credentials, clientUserId: budgetId }),
+		);
+	}
+
+	/** Replaces or re-validates credentials while preserving connection identity and cursor state. */
+	async reconnect(
+		budgetId: string,
+		connectionId: string,
+		actorRole: BudgetRole,
+		draft: ReconnectBankInput,
+	): Promise<BankConnectionDto> {
+		requireBankSyncOwner(actorRole);
+		const vault = this.vault();
+		const input = ledgerInput(reconnectBankInput, draft);
+		const existing = requireBankConnection(this.db, budgetId, connectionId);
+		const provider = this.provider(existing);
+		const opened = openCredentials(vault, existing);
+		const existingCredentials = opened.ok ? opened.credentials : null;
+
+		let nextCredentials: string | null;
+		let nextSyncState: unknown = existing.syncState ?? null;
+		if (provider.reconnect) {
+			const reconnectProvider = provider.reconnect;
+			const resolved = await runProviderCall(() =>
+				reconnectProvider({
+					existingCredentials,
+					existingSyncState: existing.syncState ?? null,
+					setupInput: input.setupToken,
+				}),
+			);
+			nextCredentials = resolved.credentials;
+			nextSyncState = resolved.nextSyncState;
+		} else {
+			if (!input.setupToken) {
+				throw new ServiceError(422, "Enter a Setup Token to reconnect");
+			}
+			nextCredentials = (await claimCredentials(provider, input.setupToken))
+				.credentials;
+		}
+
+		const activeCredentials =
+			nextCredentials ?? requireOpenCredentials(vault, existing);
 		const outcome = await fetchAccounts(
 			provider,
-			credentials,
-			existing.syncState ?? null,
+			activeCredentials,
+			nextSyncState,
 		);
-		return this.save(budgetId, connectionId, {
-			encryptedCredentials: vault.seal(credentials),
+		const saved = this.save(budgetId, connectionId, {
+			...(nextCredentials !== null
+				? { encryptedCredentials: vault.seal(nextCredentials) }
+				: {}),
+			syncState: nextSyncState,
 			...connectionHealth(outcome),
 		});
+		if (nextCredentials === null && !outcome.ok) {
+			throw new ServiceError(
+				outcome.error.kind === "transient" ? 503 : 422,
+				outcome.error.message,
+			);
+		}
+		return saved;
 	}
 
 	/** Re-reads the provider's account list and records the connection's health. */
@@ -278,23 +419,47 @@ export class BankConnectionService {
 		requireWriteRole(actorRole, "Viewers cannot check Bank Connections");
 		const vault = this.vault();
 		const existing = requireBankConnection(this.db, budgetId, connectionId);
-		let credentials: string;
-		try {
-			credentials = vault.open(existing.encryptedCredentials);
-		} catch (error) {
-			if (!(error instanceof VaultError)) throw error;
+		const opened = openCredentials(vault, existing);
+		if (!opened.ok) {
 			return this.save(budgetId, connectionId, {
 				status: "reconnect_required",
-				lastError:
-					"The saved credentials can no longer be decrypted. Reconnect to continue.",
+				lastError: opened.error,
 			});
 		}
 		const outcome = await fetchAccounts(
 			this.provider(existing),
-			credentials,
+			opened.credentials,
 			existing.syncState ?? null,
 		);
 		return this.save(budgetId, connectionId, connectionHealth(outcome));
+	}
+
+	/**
+	 * Opens a Plaid Bank Connection's credentials in the service layer and
+	 * fetches normalized `/investments/holdings/get` accounts and Holdings.
+	 */
+	async fetchPlaidInvestmentsHoldings(
+		budgetId: string,
+		connectionId: string,
+		actorRole: BudgetRole,
+		externalAccountIds?: readonly string[],
+	): Promise<PlaidInvestmentsHoldingsResult> {
+		requireWriteRole(actorRole, "Viewers cannot sync Bank Connections");
+		const vault = this.vault();
+		const existing = requireBankConnection(this.db, budgetId, connectionId);
+		if (existing.provider !== "plaid") {
+			throw new ServiceError(
+				422,
+				"Investment holdings sync requires a Plaid Bank Connection",
+			);
+		}
+		const credentials = requireOpenCredentials(vault, existing);
+		return runProviderCall(() =>
+			createPlaidProvider(this.deps.provider).fetchInvestmentsHoldings({
+				credentials,
+				externalAccountIds,
+			}),
+		);
 	}
 
 	/**

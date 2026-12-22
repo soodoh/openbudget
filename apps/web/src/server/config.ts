@@ -16,6 +16,7 @@ import {
 } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { decodeVaultKey } from "../lib/crypto/vault-key";
+import { normalizeHttpsBaseUrl } from "../lib/net/https-base-url";
 
 export interface OAuthProviderConfig {
 	readonly clientId: string;
@@ -75,6 +76,8 @@ export interface AppConfig {
 	readonly apiRateLimitPerMin: number;
 	/** Origins `/api/v1` answers CORS for, normalized; empty means none. */
 	readonly apiCorsOrigins: readonly string[];
+	/** The instance's Frankfurter FX API, without a trailing slash; a budget may override it. */
+	readonly frankfurterBaseUrl: string;
 	readonly attachments: AttachmentConfig;
 	readonly secrets: SecretStore;
 	/** Deprecated variable names in use; logged once at startup. */
@@ -111,6 +114,7 @@ export const LEGACY_DATA_DIR = "/app/apps/web/data";
 const MIN_CRYPTO_SECRET_LENGTH = 32;
 const MAX_SECRET_FILE_BYTES = 64 * 1024;
 const MAX_TICK_INTERVAL_MS = 2_147_483_647;
+export const DEFAULT_FRANKFURTER_BASE_URL = "https://api.frankfurter.dev";
 export const DEFAULT_ATTACHMENT_MAX_BYTES = 10 * 1024 * 1024;
 export const DEFAULT_ATTACHMENT_MAX_PER_TRANSACTION = 5;
 export const DEFAULT_ATTACHMENT_ORPHAN_SWEEP_INTERVAL_MS = 24 * 60 * 60 * 1000;
@@ -394,6 +398,24 @@ function parseOriginList(
 		if (origin !== null) origins.add(origin);
 	}
 	return Object.freeze([...origins]);
+}
+
+function parseFrankfurterBaseUrl(
+	variable: string,
+	raw: string | undefined,
+	issues: ConfigIssue[],
+): string {
+	if (raw === undefined) return DEFAULT_FRANKFURTER_BASE_URL;
+	const normalized = normalizeHttpsBaseUrl(raw);
+	if (normalized === null) {
+		issues.push({
+			variable,
+			message:
+				"Must be an https:// URL without credentials, query or fragment, e.g. https://api.frankfurter.dev.",
+		});
+		return DEFAULT_FRANKFURTER_BASE_URL;
+	}
+	return normalized;
 }
 
 function parsePositiveInteger(
@@ -1001,6 +1023,18 @@ export function loadConfig(
 		issues,
 	);
 
+	const frankfurterBaseUrl = parseFrankfurterBaseUrl(
+		"OPENBUDGET_FRANKFURTER_BASE_URL",
+		readSetting(
+			env,
+			"OPENBUDGET_FRANKFURTER_BASE_URL",
+			"FRANKFURTER_BASE_URL",
+			issues,
+			warnings,
+		),
+		issues,
+	);
+
 	const { attachments, s3SecretAccessKey } = readAttachmentConfig(env, issues);
 
 	if (issues.length > 0 || !origin || !location || !betterAuthSecret) {
@@ -1017,6 +1051,7 @@ export function loadConfig(
 		scheduledTransactionTickIntervalMs,
 		apiRateLimitPerMin,
 		apiCorsOrigins,
+		frankfurterBaseUrl,
 		attachments: Object.freeze(attachments),
 		secrets: createSecretStore({
 			betterAuthSecret,
