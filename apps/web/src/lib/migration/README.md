@@ -209,7 +209,11 @@ optional Balance History CSV (`bundle.balanceHistoryFile`) and the Preview
 overrides (`bundle.overrides`) into an IR without touching
 `commitNormalizedImport`. The IR is in **Forecast Mode** unless an override
 changes it. Account, Category Group and Category refs come from names, not
-positions, so overrides keyed by them survive a change of files. Overlapping
+positions, so overrides keyed by them survive a change of files. The
+Transactions files are read in reverse order of their text, so the order they
+were uploaded in changes nothing. When two files disagree about one `Id`, the
+file read first wins: with matching headers that is the one whose first row is
+newest. Overlapping
 split exports deduplicate via Monarch's `Id` (`monarch:<id>`) with a
 deterministic SHA-256 content-hash fallback incorporating per-file occurrence
 index so genuine same-day duplicate purchases survive. Non-zero `Transfer` and
@@ -217,11 +221,43 @@ index so genuine same-day duplicate purchases survive. Non-zero `Transfer` and
 days, clearing `categoryRef` on same-boundary pairs; unpaired transfer rows and
 `Owner` labels surface in `MigrationPreview` with non-blocking warnings.
 
+### Export columns
+
+Monarch's help pages confirm the exports but don't publish their columns. These
+Transactions headers come from open-source projects that read real exports:
+
+| Header                                                                                                                  | Source                                                                                                                                                     |
+| ----------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Date,Merchant,Category,Account,Original Statement,Notes,Amount,Tags`                                                   | The original columns                                                                                                                                       |
+| `Date,Merchant,Category,Account,Original Statement,Notes,Amount,Tags,Owner`                                             | A later addition                                                                                                                                           |
+| `Date,Merchant,Category,Account,Original Statement,Notes,Amount,Tags,Owner,Reviewed,Id`                                 | Real exports inspected in September 2026 ([KofTwentyTwo/carl](https://github.com/KofTwentyTwo/carl/blob/main/docs/MONARCH-IMPORT.md))                      |
+| `Date,Merchant,Category,Account,Original Statement,Notes,Amount,Tags,Owner,Reviewed,Reviewed At,Reviewed By,Pending,Id` | A synthetic fixture, so weaker evidence ([dougcoburn/your-accounting](https://github.com/dougcoburn/your-accounting/blob/main/fixtures/monarch/README.md)) |
+
+- A `Business Entity` column has also been reported. `Reviewed`, `Reviewed At`,
+  `Reviewed By`, `Pending` and `Business Entity` are ignored.
+- Dates are `YYYY-MM-DD`, and money out is negative, including on credit cards.
+- `Id` can be an 18-digit number, too large for a JavaScript number, so it stays
+  a string.
+- `Reviewed` is blank, `Reviewed` or `Needs Review`.
+- Account names often end in the last four digits, such as `Checking (...1234)`.
+- Large histories are split across several files, which can overlap.
+
+The Balance History CSV is `Date,Balance,Account`, one row per account per day,
+with debts negative. Monarch
+[added a Budget CSV download in October 2026](https://www.monarch.com/blog/october-product-update),
+but no public source describes its columns, so **the Budget CSV layout is still
+unconfirmed**.
+
+The files in `src/__tests__/fixtures/monarch/` follow these shapes with invented
+data. The production smoke check (`scripts/smoke-monarch-import.ts`) previews
+and commits them over HTTP.
+
 `sources/monarch-budget-csv.ts` parses the Budget CSV: one row per Category,
 with `Category Group` (or `Group`), `Category`, and one **Planned** column per
-month (`2026-01`, `2026-01-01`, `Jan 2026` or `January 2026`). No real Monarch
-export has been checked against this layout yet (see the human verification
-checklist in #61).
+month (`2026-01`, `2026-01-01`, `Jan 2026` or `January 2026`). This layout is
+unconfirmed: no public source describes the columns of Monarch's own Budget CSV
+(see [Export columns](#export-columns)). A file without a month column, such as
+one with only `Planned` and `Actual`, is refused.
 
 - The file defines the Category Groups and their order. A group is `income` when
   its name reads as income (`isRecognizedIncomeName`), otherwise `expense`. The
@@ -238,8 +274,7 @@ checklist in #61).
   Other columns, and rows without a Category, are skipped with a warning.
 
 `sources/monarch-balance-history-csv.ts` parses the Balance History CSV into
-**Account Balance Snapshots** with `source: "migration"`. No real Monarch export
-has been checked against this layout yet either.
+**Account Balance Snapshots** with `source: "migration"`.
 
 - The columns are `Date`, `Balance` and `Account`. `Account` can be missing when
   the Transactions CSVs have exactly one account. Other columns are ignored.
