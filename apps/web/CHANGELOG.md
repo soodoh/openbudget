@@ -1,5 +1,11 @@
 # web
 
+## 0.81.1
+
+### Patch Changes
+
+- 58f14d5: A Monarch Money import now gives the same result whatever order its Transactions CSV files are uploaded in.
+
 ## 0.81.0
 
 ### Minor Changes
