@@ -1,5 +1,11 @@
 # web
 
+## 0.73.0
+
+### Minor Changes
+
+- 76faa97: In a Zero-Based Budget, a loan can now be paired with an expense Category, so the budget sets money aside for its payment. The Category's monthly Target follows the loan's minimum payment and due day. Pair a loan when you add or edit it, or from the Loan Planner. Budget Backups are now formatVersion 15.
+
 ## 0.72.0
 
 ### Minor Changes
