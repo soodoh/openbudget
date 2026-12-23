@@ -30,8 +30,9 @@ export type PlannerSelection =
 	| { kind: "custom"; sectionId: string; id: string };
 
 /**
- * The Loan Planner's rail section (#51), whose item IDs are account IDs. While
- * a page has it, Pay Down Goals open their liabilities there.
+ * The Loan Planner's rail section (#51), whose item IDs are account IDs plus
+ * the Strategy Arena's. While a page has it, Pay Down Goals open their
+ * liabilities there.
  */
 export const LOAN_PLANNER_SECTION_ID = "loan-planner";
 

@@ -1,5 +1,17 @@
 # web
 
+## 0.71.0
+
+### Minor Changes
+
+- 91c0ed3: The Loan Planner has a new Strategy Arena that compares paying off your loans and carried card balances by Avalanche and by Snowball, with an extra monthly budget, per-debt choices and a mortgage toggle.
+
+## 0.70.1
+
+### Patch Changes
+
+- 3e0dbb0: The divider between the sidebar button and the breadcrumb in the app header is now vertically centered.
+
 ## 0.70.0
 
 ### Minor Changes

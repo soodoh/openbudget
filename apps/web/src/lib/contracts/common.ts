@@ -1999,6 +1999,11 @@ export const GOAL_LIABILITY_TRACKING_PATH_LABELS: Record<
 /** How the **Loan Planner** splits a monthly payment across several debts. */
 export const PAYOFF_STRATEGIES = ["minimums", "avalanche", "snowball"] as const;
 export type PayoffStrategy = (typeof PAYOFF_STRATEGIES)[number];
+export const PAYOFF_STRATEGY_LABELS: Record<PayoffStrategy, string> = {
+	minimums: "Minimums Only",
+	avalanche: "Avalanche",
+	snowball: "Snowball",
+};
 
 /** The ways to test a payoff idea on one loan in the **Loan Planner**. */
 export const LOAN_WHAT_IF_TABS = [
