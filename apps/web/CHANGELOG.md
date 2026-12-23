@@ -1,5 +1,15 @@
 # web
 
+## 0.68.0
+
+### Minor Changes
+
+- 09074f7: Credit cards can now save an APR and minimum payment. Cards that carry a balance appear in the Loan Planner (in a Zero-Based Budget, only what isn't already set aside to pay them), and Pay Down Goals use a card's saved terms. Budget Backups are now formatVersion 14.
+
+### Patch Changes
+
+- 74e806d: A Fresh Start from Forecast Mode to Forecast Mode keeps the Goal filters in Saved Reports, pointing at the copied Goals.
+
 ## 0.67.4
 
 ### Patch Changes
