@@ -995,7 +995,7 @@ describe("/api/budgets/$budgetId/transactions routes (originalStatement, Review 
 			const original = await api.get(transactionId);
 			const originalLeg = await api.get(trackingLeg.id);
 			expect(original.scheduledTransactionId).toBe(schedule.id);
-			expect(originalLeg.scheduledTransactionId).toBe(schedule.id);
+			expect(originalLeg.scheduledTransactionId).toBeNull();
 			vi.setSystemTime(new Date("2027-01-12T02:00:00Z"));
 
 			expect(

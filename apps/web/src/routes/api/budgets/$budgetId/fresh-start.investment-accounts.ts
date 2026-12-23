@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { db } from "@/db";
-import { requireBudgetAccess } from "@/lib/auth-middleware";
+import { requireCaughtUpBudget } from "@/lib/caught-up-budget";
 import { readFreshStartInvestmentAccounts } from "@/lib/services/fresh-start-accounts";
 import { ledgerResponse } from "@/lib/services/payee-service";
 
@@ -14,9 +14,13 @@ export const Route = createFileRoute(
 	server: {
 		handlers: {
 			GET: async ({ request, params: { budgetId } }) => {
-				const { budgetRole } = await requireBudgetAccess(request, budgetId);
+				const { budgetRole, ledger } = await requireCaughtUpBudget(
+					request,
+					budgetId,
+					"owner",
+				);
 				return ledgerResponse(() =>
-					readFreshStartInvestmentAccounts(db, budgetId, budgetRole),
+					readFreshStartInvestmentAccounts(db, ledger, budgetRole),
 				);
 			},
 		},

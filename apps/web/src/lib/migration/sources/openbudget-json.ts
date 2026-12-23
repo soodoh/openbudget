@@ -1471,6 +1471,44 @@ function dropStalePayoffTargets(backup: Backup): {
 	};
 }
 
+/**
+ * Only the primary row of a Scheduled Transaction's posting names it. Backups
+ * written before migration 0065 name it on the transfer counterparts too, so
+ * this drops it from them by the rules that migration applies to restored rows.
+ * A row with no transfer keeps it, since it may be a primary row.
+ */
+function dropCounterpartScheduleLinks(backup: Backup): Backup {
+	const transactions = new Map(backup.transactions.map((t) => [t.id, t]));
+	const schedules = new Map(backup.scheduledTransactions.map((s) => [s.id, s]));
+	const splitCounterparts = new Set(
+		backup.splits.map(({ transferTransactionId }) => transferTransactionId),
+	);
+	const isCounterpart = (leg: Backup["transactions"][number]): boolean => {
+		if (splitCounterparts.has(leg.id)) return true;
+		const schedule = schedules.get(leg.scheduledTransactionId ?? "");
+		if (!schedule) return false;
+		const other = transactions.get(leg.transferTransactionId ?? "");
+		if (
+			other?.transferTransactionId !== leg.id ||
+			other.scheduledTransactionId !== schedule.id
+		)
+			return false;
+		// Swapping the schedule's accounts keeps the sign, so it decides first.
+		if (leg.amount !== 0 && schedule.amount !== 0)
+			return Math.sign(leg.amount) !== Math.sign(schedule.amount);
+		if (leg.accountId === schedule.accountId) return false;
+		return other.accountId === schedule.accountId || leg.id > other.id;
+	};
+	return {
+		...backup,
+		transactions: backup.transactions.map((t) =>
+			t.scheduledTransactionId !== null && isCounterpart(t)
+				? { ...t, scheduledTransactionId: null }
+				: t,
+		),
+	};
+}
+
 /** A Forecast budget restored without its planning shows other Remaining. */
 function planningNotRestoredWarnings(backup: Backup): MigrationWarning[] {
 	if (backup.budget.mode !== "forecast") return [];
@@ -1680,7 +1718,7 @@ export function parseOpenBudgetBackup(contents: string): MigrationParseResult {
 		reconcileRulesWithMissingReferences(withoutStaleTargets);
 	return {
 		ok: true,
-		data: normalize(backup),
+		data: normalize(dropCounterpartScheduleLinks(backup)),
 		warnings: [
 			...(formatVersion === 2 ? planningNotRestoredWarnings(backup) : []),
 			...payoffWarnings,
