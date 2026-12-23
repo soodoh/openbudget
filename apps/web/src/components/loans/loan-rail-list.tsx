@@ -3,7 +3,7 @@ import { cn } from "@/lib/utils";
 import { formatApr } from "./format-apr";
 import { hasTerms, type PlannerLoan } from "./use-planner-loans";
 
-/** Each loan's name, APR and balance, one of them selected. */
+/** Each debt's name, APR and balance, one of them selected. */
 export function LoanRailList({
 	loans,
 	selectedId,
@@ -19,7 +19,7 @@ export function LoanRailList({
 	if (loans.length === 0) {
 		return (
 			<p className="px-1.5 py-2 text-xs text-muted-foreground">
-				No open Loan Accounts.
+				No open Loan Accounts or cards carrying a balance.
 			</p>
 		);
 	}
@@ -52,7 +52,7 @@ export function LoanRailList({
 										: "text-muted-foreground",
 								)}
 							>
-								{hasTerms(loan)
+								{loan.terms && hasTerms(loan)
 									? `${formatApr(loan.terms.aprBasisPoints)} APR`
 									: "No terms yet"}
 								{loan.debtBalance === 0 && " · Paid off"}

@@ -10,18 +10,16 @@ import {
 	deltaSyncQuery,
 	readDeltaSyncWindow,
 } from "../delta-sync";
-import { dataEnvelope, defineBudgetEndpoint } from "../endpoint";
+import {
+	changesSomething,
+	dataEnvelope,
+	defineBudgetEndpoint,
+} from "../endpoint";
 
 const id = z.string().min(1);
 const name = z.string().trim().min(1).describe("Display name");
 const hidden = z.boolean().describe("Hidden from the budget in the web app");
 const sortOrder = z.int().describe("Position, ascending");
-
-/** A PATCH body changing nothing is a client mistake; unknown keys don't count. */
-const changesSomething = [
-	(body: object) => Object.keys(body).length > 0,
-	{ message: "send at least one field to change" },
-] as const;
 
 export const apiV1CategoryGroupSchema = apiV1Component(
 	"CategoryGroup",
@@ -164,7 +162,7 @@ export const updateCategoryGroup = defineBudgetEndpoint(
 		params: z.object({ budgetId: id, groupId: id }),
 		body: z
 			.object({ name: name.optional(), hidden: hidden.optional() })
-			.refine(...changesSomething),
+			.refine(...changesSomething()),
 		response: dataEnvelope(apiV1CategoryGroupSchema),
 		errors: { 404: "The Category Group doesn't exist in this Budget" },
 	},
@@ -264,7 +262,7 @@ export const updateCategory = defineBudgetEndpoint(
 				notes: z.string().nullable().optional(),
 				hidden: hidden.optional(),
 			})
-			.refine(...changesSomething),
+			.refine(...changesSomething()),
 		response: dataEnvelope(apiV1CategorySchema),
 		errors: { 404: "The Category doesn't exist in this Budget" },
 	},

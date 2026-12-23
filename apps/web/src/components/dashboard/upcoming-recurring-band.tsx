@@ -63,16 +63,18 @@ export function UpcomingRecurringBand({
 			) : (
 				<ul
 					aria-label="Missed and upcoming Scheduled Transactions"
-					className="max-h-96 divide-y overflow-y-auto rounded-lg border border-border"
+					className="@container max-h-96 divide-y overflow-y-auto rounded-lg border border-border"
 				>
 					{payload.occurrences.map((occurrence) => {
 						const { scheduleId, dueDate } = occurrence;
 						const name = recurringOccurrenceName(occurrence);
 						const when = formatDueDate(dueDate);
+						// Wide enough, the badge and Enter Now take a second row, which
+						// leaves the first to the names.
 						return (
 							<li
 								key={`${scheduleId}-${dueDate}`}
-								className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-sm"
+								className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-sm @md:grid @md:grid-cols-[6rem_minmax(0,1fr)_auto]"
 							>
 								<time
 									dateTime={dueDate}
@@ -93,11 +95,13 @@ export function UpcomingRecurringBand({
 										</p>
 									)}
 								</div>
-								<RecurringStatusBadge
-									status={occurrence.status}
-									awaitingConfirmation={occurrence.awaitingConfirmation}
-								/>
-								<span className="ml-auto font-mono tabular-nums">
+								<span className="flex @md:col-start-2 @md:row-start-2">
+									<RecurringStatusBadge
+										status={occurrence.status}
+										awaitingConfirmation={occurrence.awaitingConfirmation}
+									/>
+								</span>
+								<span className="ml-auto font-mono tabular-nums @md:col-start-3 @md:row-start-1">
 									{formatAmount(occurrence.expectedAmount, currency)}
 								</span>
 								{!locked && canEnterOccurrence(occurrence) && (
@@ -105,6 +109,7 @@ export function UpcomingRecurringBand({
 										type="button"
 										variant="ghost"
 										size="sm"
+										className="@md:col-start-3 @md:row-start-2 @md:justify-self-end"
 										aria-label={`Enter Now ${name} on ${when}`}
 										disabled={enter.isPending}
 										onClick={() =>

@@ -50,6 +50,10 @@ source.
 - Loan terms: every Loan Account has them and no other account does
   (`loanTermsRefusal`), within the limits `AccountService` applies
   (`loanTermsSchema`), both in `lib/contracts/loans.ts`.
+- Card terms: only a credit card Budget Account has them
+  (`cardTermsRefusal`), with both the APR and the minimum payment, within the
+  limits `AccountService` applies (`cardTermsSchema`), both in
+  `lib/contracts/loans.ts`.
 - Category Group kinds are allowed by `budget.mode` (`categoryGroupKindRefusal`
   in `lib/contracts/common.ts`, the predicate the Category service also uses).
 - Mode-specific metadata the Budget Mode doesn't allow is refused: a linked
@@ -256,7 +260,7 @@ start mid-history:
 
 ## OpenBudget JSON backups
 
-`sources/openbudget-json.ts` reads `formatVersion` 2 to 13 files written by
+`sources/openbudget-json.ts` reads `formatVersion` 2 to 14 files written by
 `ExportService.exportBackup`, and older unversioned exports (see
 [Legacy unversioned exports](#legacy-unversioned-exports)). A `formatVersion` above `BACKUP_FORMAT_VERSION`, or a top-level section
 it doesn't know, blocks the import with the "newer version of OpenBudget"
@@ -308,6 +312,7 @@ new version and adds the next one.
 | 11              | The release that includes this change       | Off-budget Investment Transactions: `investmentTransactions`                                                                     |
 | 12              | The release that includes this change       | The six Loan Account types and their terms: `loanAccountProfiles`                                                                |
 | 13              | The release that includes this change       | Loan Account auto-interest: `autoInterestEnabled`, `interestStartsAfter` and `lastInterestPostedMonth` in `loanAccountProfiles`  |
+| 14              | The release that includes this change       | Credit card terms: `cardAprBasisPoints` and `cardMinimumPayment` in `accounts`                                                   |
 
 Never name the release for a `formatVersion` that hasn't shipped yet. Write "the
 release that includes this change" in the table, and a docs follow-up fills in
@@ -377,6 +382,9 @@ no auto-interest, so each restores with the manual default (on) and no
 no start day from the first due date after the day of the restore. A version 13
 loan keeps its start day and month, so the next catch-up posts whatever came due
 since the backup, as it does for Scheduled Transactions.
+
+`upgradeFromVersion13` then reads a version 13 file as version 14. Version 13
+`accounts` had no card terms, so its credit cards restore without them.
 
 A backup never holds Market Data API keys, the Budget's Market Data settings, or
 the price and FX rate caches.

@@ -36,23 +36,29 @@ import { payoffDateLabel } from "./payoff-date-label";
 const EXTRA_SLIDER_STOPS = 80;
 
 /**
- * Tests payoff ideas on one loan: three tabs of inputs, what the active one
+ * Tests payoff ideas on one debt: three tabs of inputs, what the active one
  * saves, and the balance chart and **Amortization Schedule** of that plan. The
  * inputs live only here, so nothing is saved.
  */
 export function LoanWhatIf({
 	loanName,
 	debt,
+	debtName,
 	baseline,
 	currentMonth,
 	currency,
+	showEscrow,
 }: {
 	loanName: string;
 	debt: PayoffDebt;
+	/** What to call it: a loan or a card balance. */
+	debtName: string;
 	/** `debt` repaid at its minimum payment. */
 	baseline: LoanAmortization;
 	currentMonth: Month;
 	currency: string;
+	/** False for a debt that can't have escrow or fees. */
+	showEscrow: boolean;
 }) {
 	const formatAmount = useFormatAmount();
 	const firstMonth = addMonths(currentMonth, 1);
@@ -164,7 +170,7 @@ export function LoanWhatIf({
 							/>
 							{paidOffFirst && (
 								<p className="text-muted-foreground">
-									The minimum payments already pay this loan off in{" "}
+									The minimum payments already pay this {debtName} off in{" "}
 									{formatGoalMonth(paidOffFirst)}, so a lump sum in{" "}
 									{formatGoalMonth(lumpMonth)} changes nothing.
 								</p>
@@ -215,8 +221,8 @@ export function LoanWhatIf({
 					</dl>
 					{baseline.payoffMonths === null && (
 						<p className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2">
-							The minimum payment alone doesn't pay this loan off within 50
-							years, so there is no baseline to compare.
+							The minimum payment alone doesn't pay this {debtName} off within
+							50 years, so there is no baseline to compare.
 						</p>
 					)}
 
@@ -237,6 +243,7 @@ export function LoanWhatIf({
 					schedule={simulated.schedule}
 					plan={plan}
 					currency={currency}
+					showEscrow={showEscrow}
 				/>
 			)}
 		</>

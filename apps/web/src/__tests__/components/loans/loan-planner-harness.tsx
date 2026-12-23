@@ -55,6 +55,8 @@ export async function renderPlanner({
 	readOnly = false,
 	hideAmounts = false,
 	width = 1280,
+	setAside,
+	owedThisMonth,
 	client = new QueryClient({
 		defaultOptions: { queries: { retry: false } },
 	}),
@@ -64,6 +66,13 @@ export async function renderPlanner({
 	readOnly?: boolean;
 	hideAmounts?: boolean;
 	width?: number;
+	/** **Available** in each card's Credit Card Payment Category, by account ID. */
+	setAside?: Record<string, number>;
+	/**
+	 * What the budget grid says each card owes through this month, by account
+	 * ID. Defaults to its working balance, which counts later months too.
+	 */
+	owedThisMonth?: Record<string, number>;
 	client?: QueryClient;
 } = {}) {
 	await page.viewport(width, 900);
@@ -78,6 +87,22 @@ export async function renderPlanner({
 			methods.push(method);
 			if (url === ACCOUNTS_URL && method === "GET") {
 				return Response.json(current);
+			}
+			if (url === `/api/budgets/${BUDGET_ID}/grid?month=2026-01` && setAside) {
+				const categories = Object.entries(setAside).map(
+					([linkedAccountId, available]) => {
+						const card = current.find(({ id }) => id === linkedAccountId);
+						const debt =
+							owedThisMonth?.[linkedAccountId] ??
+							Math.max(0, -(card?.workingBalance ?? 0));
+						return {
+							linkedAccountId,
+							available,
+							plan: { cardPayment: { debt, creditOverspent: 0 } },
+						};
+					},
+				);
+				return Response.json({ groups: [{ categories }] });
 			}
 			if (url === `/api/budgets/${BUDGET_ID}/bank-sync`) {
 				return Response.json({ connections: [], links });

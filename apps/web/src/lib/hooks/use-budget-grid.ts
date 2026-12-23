@@ -10,8 +10,13 @@ import {
 } from "../contracts/query-keys";
 import { computeCategoryPlan } from "../planning/target-progress";
 
-export function useBudgetGrid(budgetId: string, month: string) {
+export function useBudgetGrid(
+	budgetId: string,
+	month: string,
+	options?: { enabled?: boolean; refetchOnMount?: "always" },
+) {
 	return useQuery({
+		...options,
 		queryKey: queryKeys.budgetGrid(budgetId, month),
 		queryFn: async () => {
 			const res = await fetch(`/api/budgets/${budgetId}/grid?month=${month}`);

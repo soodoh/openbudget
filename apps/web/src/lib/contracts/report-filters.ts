@@ -25,6 +25,8 @@ const reportFilterValues = z.strictObject({
 	payeeIds: z.array(z.string().nullable()).default([]),
 	tagIds: z.array(z.string()).default([]),
 	attributedUserIds: z.array(z.string().nullable()).default([]),
+	/** The Goal a line is itself linked to. Forecast Mode only. */
+	goalIds: z.array(z.string()).default([]),
 });
 
 /**
@@ -33,12 +35,19 @@ const reportFilterValues = z.strictObject({
  * `all` asks for every included Tag. Different dimensions must all match, and an
  * exclusion wins over an inclusion. The rules apply to each effective ledger
  * line, before refunds are netted. It checks the shape only; the server checks
- * that every ID belongs to the Budget, and that its mode has Flex Buckets.
+ * that every ID belongs to the Budget, and that its mode has Flex Buckets and
+ * Goals.
  */
 export const reportFiltersInput = z.strictObject({
 	include: reportFilterValues.prefault({}),
 	exclude: reportFilterValues.prefault({}),
 	tagMatch: z.enum(REPORT_TAG_MATCH_MODES).default("any"),
+	/**
+	 * Counts **Spend from Goal** purchases as spending; off when left out. It
+	 * narrows nothing, so it isn't one of the listed filters. Forecast Mode only,
+	 * and left out rather than `false` so Zero-Based Mode can refuse either.
+	 */
+	includeSpendFromGoal: z.boolean().optional(),
 });
 export type ReportFilters = z.output<typeof reportFiltersInput>;
 /** Filters as callers may write them, leaving out empty lists. */
@@ -56,6 +65,7 @@ export const REPORT_FILTER_DIMENSION_FIELDS = {
 	payee: ["payeeIds"],
 	tag: ["tagIds"],
 	member: ["attributedUserIds"],
+	goal: ["goalIds"],
 } as const satisfies Record<string, readonly ReportFilterField[]>;
 export type ReportFilterDimension = keyof typeof REPORT_FILTER_DIMENSION_FIELDS;
 export const REPORT_FILTER_DIMENSIONS = Object.keys(
@@ -110,6 +120,14 @@ export function withReportFilter(
 	return { ...filters, include: side("include"), exclude: side("exclude") };
 }
 
+/** `filters` with Include Spend from Goal turned on, or off by leaving it out. */
+export function withSpendFromGoal(
+	{ includeSpendFromGoal: _, ...filters }: ReportFilters,
+	include: boolean,
+): ReportFilters {
+	return include ? { ...filters, includeSpendFromGoal: true } : filters;
+}
+
 /** The fields that name records. Account families and Flex Buckets are fixed lists. */
 export const REPORT_FILTER_ID_FIELDS = [
 	"accountIds",
@@ -118,6 +136,7 @@ export const REPORT_FILTER_ID_FIELDS = [
 	"payeeIds",
 	"tagIds",
 	"attributedUserIds",
+	"goalIds",
 ] as const satisfies readonly ReportFilterField[];
 export type ReportFilterIdField = (typeof REPORT_FILTER_ID_FIELDS)[number];
 
@@ -159,12 +178,20 @@ export function mapReportFilterReferences(
 	};
 }
 
-/** Adds the filters to a report request's parameters, when there are any. */
+/**
+ * Adds the filters and Include Spend from Goal to a report request's
+ * parameters, when there are any.
+ */
 export function setReportFiltersParam(
 	params: URLSearchParams,
 	filters: ReportFilters,
 ): void {
-	if (listReportFilters(filters).length === 0) return;
+	if (
+		listReportFilters(filters).length === 0 &&
+		!filters.includeSpendFromGoal
+	) {
+		return;
+	}
 	const nonEmpty = (values: ReportFilters["include"]) =>
 		Object.fromEntries(
 			Object.entries(values).filter(([, list]) => list.length > 0),
@@ -175,6 +202,7 @@ export function setReportFiltersParam(
 			include: nonEmpty(filters.include),
 			exclude: nonEmpty(filters.exclude),
 			...(filters.tagMatch !== "any" && { tagMatch: filters.tagMatch }),
+			...(filters.includeSpendFromGoal && { includeSpendFromGoal: true }),
 		} satisfies ReportFiltersInput),
 	);
 }

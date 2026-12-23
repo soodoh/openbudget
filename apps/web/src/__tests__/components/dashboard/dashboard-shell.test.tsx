@@ -8,7 +8,7 @@ import {
 	RouterProvider,
 	useParams,
 } from "@tanstack/react-router";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { DashboardShell } from "@/components/dashboard/dashboard-shell";
@@ -1171,6 +1171,66 @@ describe("DashboardShell (Variant C Focus Stream + Widget Dock)", () => {
 		expect(height("Income, Feb 2026: $3,000.00")).toBe("50%");
 	});
 
+	it.each([
+		{ width: 390, hideAmounts: false, lines: 2 },
+		{ width: 390, hideAmounts: true, lines: 2 },
+		{ width: 1280, hideAmounts: false, lines: 1 },
+		{ width: 1280, hideAmounts: true, lines: 1 },
+	])(
+		"sets every Cash Flow month label apart on $lines line(s) at $width px, Hide Amounts $hideAmounts",
+		async ({ width, hideAmounts, lines }) => {
+			await page.viewport(width, 896);
+			onTestFinished(() => page.viewport(414, 896));
+			const months = [
+				["2025-10", "Oct 2025"],
+				["2025-11", "Nov 2025"],
+				["2025-12", "Dec 2025"],
+				["2026-01", "Jan 2026"],
+				["2026-02", "Feb 2026"],
+				["2026-03", "Mar 2026"],
+			] as const;
+			createFakeDashboardApi({
+				budget: zeroBasedBudget,
+				budgetSnapshot: zeroBasedSnapshot,
+				cashFlow: {
+					...cashFlowPayload,
+					months: months.map(([month]) => ({
+						month,
+						income: 600_000,
+						expenses: 400_000,
+						net: 200_000,
+					})),
+				},
+			});
+			await renderDashboardApp({ budget: zeroBasedBudget, hideAmounts });
+			const band = page.getByRole("region", {
+				name: "Cash Flow / Spending Trend",
+			});
+			await expect
+				.element(band.getByText("Oct 2025", { exact: true }))
+				.toBeVisible();
+
+			// One box for each line of text the label takes.
+			const labels = months.map(([, label]) => {
+				const range = document.createRange();
+				range.selectNodeContents(
+					band.getByText(label, { exact: true }).element(),
+				);
+				return Array.from(range.getClientRects());
+			});
+
+			expect(labels.map((boxes) => boxes.length)).toEqual(
+				months.map(() => lines),
+			);
+			for (let next = 1; next < labels.length; next++) {
+				const gap =
+					Math.min(...labels[next].map((box) => box.left)) -
+					Math.max(...labels[next - 1].map((box) => box.right));
+				expect(gap).toBeGreaterThanOrEqual(8);
+			}
+		},
+	);
+
 	it("completes the worked acceptance example (T2 + T3): hides Net Worth Trend and masks every figure, keeping Cash Flow's shape", async () => {
 		createFakeDashboardApi({
 			budget: zeroBasedBudget,
@@ -1245,6 +1305,8 @@ describe("Dashboard activity bands", () => {
 		page.getByRole("region", { name: "Upcoming Recurring" });
 	const recentBand = () =>
 		page.getByRole("region", { name: "Recent Transactions" });
+	const { innerWidth, innerHeight } = window;
+	afterEach(() => page.viewport(innerWidth, innerHeight));
 
 	function stubActivity(budget: BudgetSummary) {
 		return createFakeDashboardApi({
@@ -1411,6 +1473,73 @@ describe("Dashboard activity bands", () => {
 		await expect
 			.element(page.getByRole("button", { name: /as reviewed/ }))
 			.toBeVisible();
+	});
+
+	it("shows each schedule's payee, account and category in full at desktop width", async () => {
+		// The content width the app leaves beside its sidebar at 1280x800.
+		await page.viewport(976, 800);
+		createFakeDashboardApi({
+			budget: zeroBasedBudget,
+			budgetSnapshot: zeroBasedSnapshot,
+			upcomingRecurring: {
+				through: "2026-04-14",
+				totalDue: 190_400,
+				occurrences: [
+					makeOccurrence({
+						scheduleId: "rent",
+						dueDate: "2026-03-01",
+						payeeName: "Parkside Apartments",
+						accountName: "Everyday Checking",
+						categoryName: "Rent",
+						expectedAmount: -185_000,
+						status: "missed",
+					}),
+					makeOccurrence({
+						scheduleId: "internet",
+						dueDate: "2026-03-14",
+						payeeName: "Fibre Internet",
+						accountName: "Everyday Checking",
+						categoryName: "Utilities",
+						expectedAmount: -5_400,
+						awaitingConfirmation: true,
+						resolution: {
+							transactionId: "internet",
+							accountId: "checking",
+							date: "2026-03-14",
+							amount: -5_400,
+							via: "schedule",
+						},
+					}),
+				],
+			},
+		});
+		await renderDashboardApp({ budget: zeroBasedBudget });
+
+		const upcoming = upcomingBand();
+		for (const text of [
+			"Parkside Apartments",
+			"Everyday Checking · Rent",
+			"Fibre Internet",
+			"Everyday Checking · Utilities",
+		]) {
+			await expect.element(upcoming.getByText(text)).toBeVisible();
+			const element = upcoming.getByText(text).element();
+			expect(element.scrollWidth, text).toBeLessThanOrEqual(
+				element.clientWidth,
+			);
+		}
+
+		// Enter Now shares its line with the status badge, not one of its own.
+		const badge = upcoming
+			.getByText("Missed / Past due")
+			.element()
+			.getBoundingClientRect();
+		const enterNow = upcoming
+			.getByRole("button", { name: /^Enter Now Parkside/ })
+			.element()
+			.getBoundingClientRect();
+		expect(enterNow.top).toBeLessThan(badge.bottom);
+		expect(enterNow.bottom).toBeGreaterThan(badge.top);
 	});
 
 	it("opens All Accounts from the reviewStatus search param with the Needs Review filter active", async () => {

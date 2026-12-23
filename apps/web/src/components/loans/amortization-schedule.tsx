@@ -21,7 +21,7 @@ const COLUMNS = [
 ] as const;
 
 /**
- * A loan's payments month by month: the first year, or all of them. `plan` says
+ * A debt's payments month by month: the first year, or all of them. `plan` says
  * which payments they are.
  */
 export function AmortizationSchedule({
@@ -29,15 +29,19 @@ export function AmortizationSchedule({
 	schedule,
 	plan,
 	currency,
+	showEscrow,
 }: {
 	loanName: string;
 	plan: string;
 	schedule: readonly AmortizationRow[];
 	currency: string;
+	/** False for a debt that can't have escrow or fees. */
+	showEscrow: boolean;
 }) {
 	const formatAmount = useFormatAmount();
 	const [showAll, setShowAll] = useState(false);
 	const rows = showAll ? schedule : schedule.slice(0, PREVIEW_MONTHS);
+	const columns = COLUMNS.filter(([key]) => showEscrow || key !== "escrow");
 
 	return (
 		<Card>
@@ -58,7 +62,7 @@ export function AmortizationSchedule({
 								<th scope="col" className="py-1.5 pr-3 text-left font-medium">
 									Month
 								</th>
-								{COLUMNS.map(([key, label]) => (
+								{columns.map(([key, label]) => (
 									<th
 										key={key}
 										scope="col"
@@ -78,7 +82,7 @@ export function AmortizationSchedule({
 									>
 										{formatGoalMonth(row.month)}
 									</th>
-									{COLUMNS.map(([key]) => (
+									{columns.map(([key]) => (
 										<td key={key} className="py-1.5 pl-3 text-right">
 											{formatAmount(row[key], currency)}
 										</td>

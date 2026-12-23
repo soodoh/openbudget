@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
+import { makeAccount } from "../../account-fixture";
 import {
 	carLoan,
 	detail,
@@ -322,6 +323,42 @@ describe("Loan Planner What-If", () => {
 		await expect
 			.element(detail().getByRole("tab", { name: "Extra Monthly" }))
 			.not.toBeInTheDocument();
+	});
+
+	it("tests paying extra on a card balance, which has no escrow", async () => {
+		await renderPlanner({
+			accounts: [
+				makeAccount({
+					id: "visa",
+					name: "Visa",
+					type: "credit_card",
+					workingBalance: -400_000,
+					cardTerms: { aprBasisPoints: 1999, minimumPayment: 12_000 },
+				}),
+			],
+		});
+
+		await extraAmount().fill("100");
+
+		// $66.63 interest on $4,000.00, the rest of $220.00 off the balance.
+		await expect
+			.element(note())
+			.toMatchTextContent("$100.00 extra every month");
+		expect(row("Feb 2026")).toEqual([
+			"Feb 2026",
+			"$220.00",
+			"$153.37",
+			"$66.63",
+			"$3,846.63",
+		]);
+		await expect
+			.element(detail().getByTestId("what-if-time-saved"))
+			.toMatchTextContent("sooner");
+		await openTab("One-Time Lump Sum");
+		await lumpMonth().fill("2070-01");
+		await expect
+			.element(detail())
+			.toMatchTextContent("already pay this card balance off in");
 	});
 
 	it("lets a Viewer use every tab without writing anything", async () => {
