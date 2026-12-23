@@ -1,5 +1,6 @@
 import { Plus } from "lucide-react";
 import { useState } from "react";
+import { AccountTypeSelect } from "@/components/account-type-select";
 import { AccountNotesField } from "@/components/register/account-notes-field";
 import {
 	CardTermsFields,
@@ -31,18 +32,12 @@ import { Label } from "@/components/ui/label";
 import {
 	Select,
 	SelectContent,
-	SelectGroup,
 	SelectItem,
-	SelectLabel,
-	SelectSeparator,
 	SelectTrigger,
 	SelectValue,
 } from "@/components/ui/select";
 import {
-	ACCOUNT_TYPE_LABELS,
 	type AccountType,
-	BUDGET_ACCOUNT_TYPES,
-	INVESTMENT_ACCOUNT_TYPES,
 	INVESTMENT_VALUATION_MODE_LABELS,
 	INVESTMENT_VALUATION_MODES,
 	type InvestmentValuationMode,
@@ -50,8 +45,6 @@ import {
 	isLoanAccountType,
 	isOffBudgetOnlyAccountType,
 	isValidDay,
-	LOAN_ACCOUNT_TYPES,
-	TRACKING_ACCOUNT_TYPES,
 } from "@/lib/contracts/common";
 import { DEFAULT_LOAN_TERMS, takesCardTerms } from "@/lib/contracts/loans";
 import { useCreateAccount } from "@/lib/hooks/use-accounts";
@@ -232,52 +225,12 @@ function AddAccountForm({
 			</div>
 			<div className="space-y-2">
 				<Label htmlFor="new-account-type">Account Type</Label>
-				<Select
+				<AccountTypeSelect
+					id="new-account-type"
+					className="w-full"
 					value={type}
-					onValueChange={(value) => value && setType(value)}
-					items={ACCOUNT_TYPE_LABELS}
-				>
-					<SelectTrigger id="new-account-type" className="w-full">
-						<SelectValue />
-					</SelectTrigger>
-					<SelectContent>
-						<SelectGroup>
-							<SelectLabel>Budget Accounts</SelectLabel>
-							{BUDGET_ACCOUNT_TYPES.map((value) => (
-								<SelectItem key={value} value={value}>
-									{ACCOUNT_TYPE_LABELS[value]}
-								</SelectItem>
-							))}
-						</SelectGroup>
-						<SelectSeparator />
-						<SelectGroup>
-							<SelectLabel>Investment Accounts</SelectLabel>
-							{INVESTMENT_ACCOUNT_TYPES.map((value) => (
-								<SelectItem key={value} value={value}>
-									{ACCOUNT_TYPE_LABELS[value]}
-								</SelectItem>
-							))}
-						</SelectGroup>
-						<SelectSeparator />
-						<SelectGroup>
-							<SelectLabel>Loan Accounts</SelectLabel>
-							{LOAN_ACCOUNT_TYPES.map((value) => (
-								<SelectItem key={value} value={value}>
-									{ACCOUNT_TYPE_LABELS[value]}
-								</SelectItem>
-							))}
-						</SelectGroup>
-						<SelectSeparator />
-						<SelectGroup>
-							<SelectLabel>Tracking Accounts</SelectLabel>
-							{TRACKING_ACCOUNT_TYPES.map((value) => (
-								<SelectItem key={value} value={value}>
-									{ACCOUNT_TYPE_LABELS[value]}
-								</SelectItem>
-							))}
-						</SelectGroup>
-					</SelectContent>
-				</Select>
+					onChange={setType}
+				/>
 			</div>
 			<Label className="flex items-center gap-2">
 				<input

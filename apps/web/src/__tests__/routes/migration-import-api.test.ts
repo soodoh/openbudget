@@ -256,8 +256,22 @@ describe("/api/budgets/import routes", () => {
 				{ ref: sapphire, balance: 0, sourceBalance: 0, matches: true },
 			],
 		});
+		const zeroBased = await preview(
+			withOverrides({
+				accountTypes: { [sapphire]: "credit_card" },
+				targetMode: "zero_based",
+			}),
+		);
+		expect(await zeroBased.json()).toMatchObject({
+			budget: { mode: "zero_based" },
+			accounts: [{ type: "checking" }, { type: "credit_card" }],
+		});
 		for (const overrides of [
 			{ currentBalances: { [sapphire]: 1.5 } },
+			{ accountTypes: { [sapphire]: "loan" } },
+			{ groupKinds: { "group:expenses": "cc_payment" } },
+			{ flexBuckets: { gone: "monthly" } },
+			{ targetMode: "category" },
 			{ mode: "zero_based" },
 		])
 			expect((await preview(withOverrides(overrides))).status).toBe(400);

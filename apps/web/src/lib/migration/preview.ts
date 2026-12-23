@@ -43,7 +43,11 @@ function modeSummary(
 		return `${label} (${reason}). To switch modes later, use Fresh Start.`;
 	}
 	if (source === "monarch") {
-		return `${label} (default for Monarch Money). To switch modes later, use Fresh Start.`;
+		const reason =
+			mode === "forecast"
+				? "default for Monarch Money"
+				: "chosen in this Preview";
+		return `${label} (${reason}). To switch modes later, use Fresh Start.`;
 	}
 	return `${label}, as in the imported file. To switch modes later, use Fresh Start.`;
 }
@@ -110,6 +114,7 @@ export function buildMigrationPreview({
 	const categoriesByGroup = new Map<
 		string,
 		Array<{
+			ref: string;
 			name: string;
 			flexBucket: (typeof data.categories)[number]["flexBucket"];
 			sortOrder: number;
@@ -118,6 +123,7 @@ export function buildMigrationPreview({
 	for (const cat of data.categories) {
 		const list = categoriesByGroup.get(cat.groupRef) ?? [];
 		list.push({
+			ref: cat.ref,
 			name: cat.name,
 			flexBucket: cat.flexBucket,
 			sortOrder: cat.sortOrder,
@@ -127,13 +133,14 @@ export function buildMigrationPreview({
 	const categoryGroups = [...data.categoryGroups]
 		.sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name))
 		.map((group) => ({
+			ref: group.ref,
 			name: group.name,
 			kind: group.kind,
 			categories: (categoriesByGroup.get(group.ref) ?? [])
 				.sort(
 					(a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name),
 				)
-				.map(({ name, flexBucket }) => ({ name, flexBucket })),
+				.map(({ ref, name, flexBucket }) => ({ ref, name, flexBucket })),
 		}));
 	const tags = [...data.tags]
 		.sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name))
