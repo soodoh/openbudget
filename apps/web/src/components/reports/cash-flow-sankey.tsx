@@ -126,7 +126,7 @@ export function CashFlowSankey({
 				"overflow-x-auto",
 				compact && [
 					CLEAR_OF_DRAWER,
-					"max-h-[max(5rem,calc(100svh-var(--report-drawer-height)-var(--report-bar-height,6rem)-2rem))] overflow-y-auto",
+					"max-h-[max(5rem,calc(100svh-var(--report-drawer-height)-var(--report-bar-clearance)-2rem))] overflow-y-auto",
 				],
 			)}
 		>

@@ -421,6 +421,9 @@ it.each([390, 360, 320])(
 it.each([
 	[390, 844],
 	[360, 640],
+	// Landscape phones.
+	[667, 375],
+	[568, 320],
 ])(
 	"keeps the tapped figure between the command bar and the drawer at %ix%i",
 	async (width, height) => {
@@ -446,7 +449,8 @@ it.each([
 				.element()
 				.getBoundingClientRect();
 			const box = figure.element().getBoundingClientRect();
-			expect(box.top, name).toBeGreaterThanOrEqual(bar.bottom);
+			// A short viewport scrolls the bar away, so the window's top counts too.
+			expect(box.top, name).toBeGreaterThanOrEqual(Math.max(0, bar.bottom));
 			expect(box.bottom, name).toBeLessThanOrEqual(
 				drawer.element().getBoundingClientRect().top,
 			);

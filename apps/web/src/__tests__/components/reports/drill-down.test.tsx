@@ -362,10 +362,15 @@ it("explains a drill-down that fails to load", async () => {
 		.toHaveTextContent("Category not found");
 });
 
-it.each([1280, 360])(
-	"sits at the bottom of the page without widening it at %ipx",
-	async (width) => {
-		await renderReportsInShell(width);
+it.each([
+	[1280, 600],
+	[360, 600],
+	// A landscape phone.
+	[667, 375],
+])(
+	"sits at the bottom of the page without widening it at %ix%i",
+	async (width, height) => {
+		await renderReportsInShell(width, { height });
 		await diningFigure.click();
 		await expect.element(total).toHaveTextContent("Net spending $120.50");
 
@@ -374,15 +379,15 @@ it.each([1280, 360])(
 		const box = drawer.element().getBoundingClientRect();
 		expect(box.left).toBeGreaterThanOrEqual(0);
 		expect(box.right).toBeLessThanOrEqual(width);
-		expect(box.bottom).toBeLessThanOrEqual(600);
-		expect(box.bottom).toBeGreaterThan(560);
+		expect(box.bottom).toBeLessThanOrEqual(height);
+		expect(box.bottom).toBeGreaterThan(height - 40);
 		// The clicked figure stays visible between the command bar and the drawer.
 		const figure = diningFigure.element().getBoundingClientRect();
 		const bar = page
 			.getByRole("region", { name: "Report controls" })
 			.element()
 			.getBoundingClientRect();
-		expect(figure.top).toBeGreaterThanOrEqual(bar.bottom);
+		expect(figure.top).toBeGreaterThanOrEqual(Math.max(0, bar.bottom));
 		expect(figure.bottom).toBeLessThanOrEqual(box.top);
 
 		// Every detail is there, and the row fits the drawer.
