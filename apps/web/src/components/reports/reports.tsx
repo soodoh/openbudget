@@ -12,6 +12,7 @@ import { ReportCommandBar } from "@/components/reports/report-command-bar";
 import { ReportComparisonSelect } from "@/components/reports/report-comparison";
 import { ReportExportMenu } from "@/components/reports/report-export-menu";
 import {
+	BAR_CLEARANCE,
 	DRAWER_HEIGHT,
 	ReportDrillDownContext,
 	type ReportFigureSource,
@@ -209,6 +210,7 @@ export function Reports({
 			className={cn(
 				"mx-auto max-w-6xl space-y-5",
 				DRAWER_HEIGHT,
+				BAR_CLEARANCE,
 				// Fills the page under the app header, so the drawer sits at its bottom.
 				drillDown &&
 					"flex min-h-[calc(100svh-5.5rem)] flex-col md:min-h-[calc(100svh-6.5rem)]",
