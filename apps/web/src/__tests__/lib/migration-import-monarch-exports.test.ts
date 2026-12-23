@@ -1,17 +1,46 @@
 import { describe, expect, it } from "vitest";
+import * as schema from "@/db/schema";
 import { MigrationImportService } from "@/lib/migration/migration-import-service";
 import { createTestDb } from "../test-utils";
 
+const input = (contents: string[]) => ({
+	source: "monarch" as const,
+	bundle: {
+		transactionsFiles: contents.map((csv, index) => ({
+			fileName: `transactions-${index + 1}.csv`,
+			contents: csv,
+		})),
+	},
+});
+
 const preview = (...contents: string[]) =>
-	new MigrationImportService(createTestDb()).preview({
-		source: "monarch",
-		bundle: {
-			transactionsFiles: contents.map((csv, index) => ({
-				fileName: `transactions-${index + 1}.csv`,
-				contents: csv,
-			})),
-		},
+	new MigrationImportService(createTestDb()).preview(input(contents));
+
+/** The `importId` of every transaction a Commit of these files writes. */
+async function committedImportIds(...contents: string[]) {
+	const db = createTestDb();
+	const now = new Date();
+	db.insert(schema.user)
+		.values({
+			id: "importer",
+			name: "Importer",
+			email: "importer@example.com",
+			emailVerified: false,
+			createdAt: now,
+			updatedAt: now,
+		})
+		.run();
+	await new MigrationImportService(db).commit("importer", {
+		...input(contents),
+		name: "Imported",
 	});
+	return db
+		.select()
+		.from(schema.transaction)
+		.all()
+		.map(({ importId }) => importId)
+		.sort();
+}
 
 const ORIGINAL =
 	"Date,Merchant,Category,Account,Original Statement,Notes,Amount,Tags";
@@ -78,5 +107,81 @@ describe("Monarch Transactions CSV exports", () => {
 			),
 		).toEqual(["Bills", "Dining", "Shopping"]);
 		expect(await preview(newer, older)).toEqual(result);
+	});
+
+	// Files are read in reverse text order, so the second header makes the file
+	// without the `Id` column the one read first.
+	it.each([
+		["first", `${ORIGINAL},Owner,Reviewed,Id`],
+		["last", "Date,Id,Merchant,Category,Account,Original Statement,Amount"],
+	])(
+		"imports a row once when only one export has its Id, with that export read %s",
+		async (_, header) => {
+			const row: Record<string, string> = { ...ROW, Id: "123" };
+			const older = `${ORIGINAL}\n${ORIGINAL.split(",")
+				.map((column) => row[column])
+				.join(",")}\n`;
+			const newer = `${header}\n${header
+				.split(",")
+				.map((column) => row[column])
+				.join(",")}\n`;
+
+			const result = await preview(older, newer);
+
+			expect(result.accounts).toMatchObject([
+				{ balance: -1234, transactionCount: 1 },
+			]);
+			expect(await preview(newer, older)).toEqual(result);
+			expect(await committedImportIds(older, newer)).toEqual(["monarch:123"]);
+			expect(await committedImportIds(newer, older)).toEqual(["monarch:123"]);
+		},
+	);
+
+	const PURCHASE = "2026-08-01,Cafe,Checking,-4.00";
+	const withoutIds = (rows: number) =>
+		["Date,Merchant,Account,Amount", ...Array(rows).fill(PURCHASE)].join("\n");
+	const withIds = (...ids: string[]) =>
+		[
+			"Date,Merchant,Account,Amount,Id",
+			...ids.map((id) => `${PURCHASE},${id}`),
+		].join("\n");
+	const HASH = expect.stringMatching(/^monarch:hash:/);
+
+	it.each([
+		[
+			"more repeats without an Id than with one",
+			[withoutIds(3), withIds("1", "2")],
+			["monarch:1", "monarch:2", HASH],
+		],
+		[
+			"more repeats with an Id than without one",
+			[withoutIds(1), withIds("1", "2")],
+			["monarch:1", "monarch:2"],
+		],
+		[
+			"Ids split across files",
+			[withoutIds(2), withIds("1"), withIds("2")],
+			["monarch:1", "monarch:2"],
+		],
+		[
+			"a blank Id beside the same purchase with one",
+			[withIds("1", "")],
+			["monarch:1", HASH],
+		],
+		[
+			"a blank Id that a second export repeats without the column",
+			[withIds("1", ""), withoutIds(2)],
+			["monarch:1", HASH],
+		],
+		[
+			"an Id that two files repeat",
+			[withIds("1"), `${withIds("1")}\n`, withoutIds(2)],
+			["monarch:1", HASH],
+		],
+	])("matches rows by count with %s", async (_, files, importIds) => {
+		expect(await committedImportIds(...files)).toEqual(importIds);
+		expect(await committedImportIds(...[...files].reverse())).toEqual(
+			importIds,
+		);
 	});
 });

@@ -119,6 +119,14 @@ interface ParsedMonarchRow {
 	importId: string;
 }
 
+/** A row as its file lists it, before the overlap between files is dropped. */
+interface MonarchFileRow
+	extends Omit<ParsedMonarchRow, "stableIndex" | "importId"> {
+	id: string | null;
+	/** What a row with an `Id` and one without it are matched on. */
+	contentKey: string;
+}
+
 function normalizeHeader(header: string): string {
 	return header
 		.trim()
@@ -223,6 +231,73 @@ function computeContentHashImportId(
 		.digest("hex")
 		.slice(0, 24);
 	return `monarch:hash:${digest}`;
+}
+
+/** The first row listed for each `Id`. */
+function firstRowsById(
+	rows: readonly MonarchFileRow[],
+): Map<string, MonarchFileRow> {
+	const byId = new Map<string, MonarchFileRow>();
+	for (const row of rows) {
+		if (row.id && !byId.has(row.id)) byId.set(row.id, row);
+	}
+	return byId;
+}
+
+/** How many distinct `Id`s `rows` list for each content. */
+function countIdsByContent(
+	rows: readonly MonarchFileRow[],
+): Map<string, number> {
+	const byContent = groupBy(
+		[...firstRowsById(rows).values()],
+		(row) => row.contentKey,
+	);
+	return new Map([...byContent].map(([key, { length }]) => [key, length]));
+}
+
+/**
+ * Drops the rows that overlapping files repeat. Rows with an `Id` match on it.
+ * Rows without one match on their content and its occurrence in the file, and
+ * each `Id` of the same content stands in for one of them, whichever file is
+ * read first.
+ */
+function dedupeMonarchRows(
+	files: readonly (readonly MonarchFileRow[])[],
+): ParsedMonarchRow[] {
+	const allRows = files.flat();
+	const rowsById = firstRowsById(allRows);
+	const idCounts = countIdsByContent(allRows);
+	const seenImportIds = new Set<string>();
+	const dedupedRows: ParsedMonarchRow[] = [];
+
+	for (const rows of files) {
+		// The file's own `Id`s take the first occurrences, so a row without one
+		// beside them counts as a further purchase.
+		const occurrences = countIdsByContent(rows);
+		for (const row of rows) {
+			const { id, contentKey, ...fields } = row;
+			let importId: string;
+			if (id) {
+				if (rowsById.get(id) !== row) continue;
+				importId = `monarch:${id}`;
+			} else {
+				const occurrence = occurrences.get(contentKey) ?? 0;
+				occurrences.set(contentKey, occurrence + 1);
+				if (occurrence < (idCounts.get(contentKey) ?? 0)) continue;
+				importId = computeContentHashImportId(contentKey, occurrence);
+			}
+
+			if (seenImportIds.has(importId)) continue;
+			seenImportIds.add(importId);
+			dedupedRows.push({
+				...fields,
+				stableIndex: dedupedRows.length,
+				importId,
+			});
+		}
+	}
+
+	return dedupedRows;
 }
 
 function buildMemberAttribution(
@@ -480,8 +555,7 @@ function parseMonarchBundle(
 
 	const errors: string[] = [];
 	const warnings: MigrationWarning[] = [];
-	const seenImportIds = new Set<string>();
-	const dedupedRows: ParsedMonarchRow[] = [];
+	const fileRows: MonarchFileRow[][] = [];
 
 	for (const file of files) {
 		let rows: string[][];
@@ -503,7 +577,8 @@ function parseMonarchBundle(
 		const columns = resolveColumns(rows[0] ?? [], file.fileName, errors);
 		if (!columns) continue;
 
-		const perFileOccurrences = new Map<string, number>();
+		const parsedRows: MonarchFileRow[] = [];
+		fileRows.push(parsedRows);
 
 		for (let i = 1; i < rows.length; i++) {
 			const row = rows[i] ?? [];
@@ -536,13 +611,10 @@ function parseMonarchBundle(
 			const tags = parseTagsCell(cell(row, columns.tags));
 			const owner = cell(row, columns.owner) || null;
 			const isHidden = parseHiddenFlag(cell(row, columns.hidden));
-			const explicitId = cell(row, columns.id);
 
-			let importId: string;
-			if (explicitId) {
-				importId = `monarch:${explicitId}`;
-			} else {
-				const baseKey = [
+			parsedRows.push({
+				id: cell(row, columns.id) || null,
+				contentKey: [
 					normalizeKeyPart(accountName),
 					date,
 					String(amount),
@@ -550,17 +622,7 @@ function parseMonarchBundle(
 					normalizeKeyPart(originalStatement),
 					normalizeKeyPart(notes),
 					normalizeKeyPart(rawCategory),
-				].join("\u0000");
-				const occurrenceIndex = perFileOccurrences.get(baseKey) ?? 0;
-				perFileOccurrences.set(baseKey, occurrenceIndex + 1);
-				importId = computeContentHashImportId(baseKey, occurrenceIndex);
-			}
-
-			if (seenImportIds.has(importId)) continue;
-			seenImportIds.add(importId);
-
-			dedupedRows.push({
-				stableIndex: dedupedRows.length,
+				].join("\u0000"),
 				date,
 				accountName,
 				amount,
@@ -571,11 +633,11 @@ function parseMonarchBundle(
 				tags,
 				owner,
 				isHidden,
-				importId,
 			});
 		}
 	}
 
+	const dedupedRows = dedupeMonarchRows(fileRows);
 	const budget = bundle.budgetFile
 		? parseMonarchBudgetCsv(bundle.budgetFile, errors, warnings)
 		: null;
