@@ -193,6 +193,7 @@ async function renderBudget(
 			});
 			return {
 				...group,
+				kind: "expense" as const,
 				sortOrder,
 				categories: items,
 				assigned: items.reduce((sum, item) => sum + item.assigned, 0),

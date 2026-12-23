@@ -85,13 +85,13 @@ const accountUrl = (budgetId: string, accountId: string) =>
 
 export function useAccounts(
 	budgetId: string,
-	options?: { refetchOnMount: "always" },
+	options?: { refetchOnMount?: "always"; enabled?: boolean },
 ) {
 	return useQuery({
 		...options,
 		queryKey: queryKeys.accounts(budgetId),
 		queryFn: () => ledgerRequest<AccountSummary[]>(accountsUrl(budgetId)),
-		enabled: Boolean(budgetId),
+		enabled: Boolean(budgetId) && options?.enabled !== false,
 	});
 }
 

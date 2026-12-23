@@ -657,9 +657,10 @@ export class BudgetGridService {
 				}
 			: null;
 		const groups: GridGroup[] = groupRows.map(
-			({ id, name, sortOrder, isHidden }) => ({
+			({ id, name, kind, sortOrder, isHidden }) => ({
 				id,
 				name,
+				kind,
 				sortOrder,
 				isHidden,
 				categories: [],

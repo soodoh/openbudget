@@ -7,6 +7,7 @@ import type { BankAccountLinkDto } from "@/lib/contracts/bank-sync";
 import type { AccountSummary } from "@/lib/contracts/ledger";
 import { HideAmountsProvider } from "@/lib/hide-amounts";
 import { makeAccount } from "../../account-fixture";
+import { pairingResponses } from "../../loan-pairing-fixture";
 
 export const BUDGET_ID = "budget-1";
 export const ACCOUNTS_URL = `/api/budgets/${BUDGET_ID}/accounts`;
@@ -57,6 +58,7 @@ export async function renderPlanner({
 	width = 1280,
 	setAside,
 	owedThisMonth,
+	pairing,
 	client = new QueryClient({
 		defaultOptions: { queries: { retry: false } },
 	}),
@@ -73,6 +75,8 @@ export async function renderPlanner({
 	 * ID. Defaults to its working balance, which counts later months too.
 	 */
 	owedThisMonth?: Record<string, number>;
+	/** What the pairing footer reads; without it the Budget's mode is unknown. */
+	pairing?: Parameters<typeof pairingResponses>[1];
 	client?: QueryClient;
 } = {}) {
 	await page.viewport(width, 900);
@@ -87,6 +91,11 @@ export async function renderPlanner({
 			methods.push(method);
 			if (url === ACCOUNTS_URL && method === "GET") {
 				return Response.json(current);
+			}
+			const paired = pairing && pairingResponses(BUDGET_ID, pairing);
+			const pairingResponse = paired?.[url.split("?")[0]];
+			if (pairingResponse && method === "GET") {
+				return Response.json(pairingResponse);
 			}
 			if (url === `/api/budgets/${BUDGET_ID}/grid?month=2026-01` && setAside) {
 				const categories = Object.entries(setAside).map(

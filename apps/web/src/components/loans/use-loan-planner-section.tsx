@@ -39,6 +39,15 @@ export function useLoanPlannerSection({
 		loans,
 		isPending,
 		error,
+		/**
+		 * Whether `detail` has something to show for this item; null while the
+		 * first read hasn't said which accounts are debts.
+		 */
+		has: (itemId: string): boolean | null => {
+			if (itemId === STRATEGY_ARENA_ID) return true;
+			if (isPending) return null;
+			return loans.some(({ account }) => account.id === itemId);
+		},
 		section: (
 			selectedId: string | null,
 			onSelect: (itemId: string) => void,
@@ -46,7 +55,16 @@ export function useLoanPlannerSection({
 			id: LOAN_PLANNER_SECTION_ID,
 			title: "Loans",
 			trailingHeader: "Balance",
-			content: (
+			content: isPending ? (
+				// Cached balances are from before due interest posted.
+				<div role="status" aria-label="Loading loans">
+					<Skeleton className="h-24" />
+				</div>
+			) : error && loans.length === 0 ? (
+				<p className="px-1.5 py-2 text-xs text-muted-foreground">
+					Couldn't load loans.
+				</p>
+			) : (
 				<LoanRailList
 					loans={loans}
 					selectedId={selectedId}

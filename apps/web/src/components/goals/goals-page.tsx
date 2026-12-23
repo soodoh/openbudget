@@ -1,5 +1,5 @@
 import { ArrowLeft, Lock, Plus, Target } from "lucide-react";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -50,6 +50,9 @@ import {
 } from "./planner-rail";
 import { SaveUpGoalCanvas } from "./save-up-goal-canvas";
 
+/** The selection of an item in one of `extraSections`. */
+type ExtraSelection = Extract<PlannerSelection, { kind: "custom" }>;
+
 export function GoalsPage({
 	budgetId,
 	currency,
@@ -57,17 +60,27 @@ export function GoalsPage({
 	readOnly,
 	extraSections,
 	renderExtraCanvas,
+	hasExtraItem = () => true,
+	extraError,
 }: {
 	budgetId: string;
 	currency: string;
 	timezone: string;
 	readOnly: boolean;
 	/** Extension seam for the Loan Planner (#51). */
-	extraSections?: PlannerRailSection[];
+	extraSections?: (
+		selected: PlannerSelection | null,
+		onSelect: (selection: PlannerSelection) => void,
+	) => PlannerRailSection[];
 	/** Extension seam for rendering canvases belonging to `extraSections`. */
-	renderExtraCanvas?: (
-		selection: Extract<PlannerSelection, { kind: "custom" }>,
-	) => React.ReactNode;
+	renderExtraCanvas?: (selection: ExtraSelection) => React.ReactNode;
+	/**
+	 * Whether `extraSections` has this item; null while that is still loading.
+	 * A selected item that goes away gives up the selection.
+	 */
+	hasExtraItem?: (selection: ExtraSelection) => boolean | null;
+	/** Why `extraSections` couldn't load. */
+	extraError?: Error | null;
 }) {
 	const formatAmount = useFormatAmount();
 	const hideAmounts = useHideAmounts();
@@ -109,6 +122,19 @@ export function GoalsPage({
 	if (amountLocked && dialog) setDialog(null);
 	const [mutationError, setMutationError] = useState<string | null>(null);
 	const [previewMonthlyDelta, setPreviewMonthlyDelta] = useState<Minor>(0);
+	const canvasRef = useRef<HTMLElement>(null);
+	// Back to the default, and on a narrow screen to the rail, rather than to
+	// an item the user didn't pick.
+	if (selection?.kind === "custom" && hasExtraItem(selection) === false) {
+		setSelection(null);
+		setMobileShowDetail(false);
+	}
+	// An extra item picked from far down the rail or a Goal starts at its top.
+	useLayoutEffect(() => {
+		const canvas = canvasRef.current;
+		if (selection?.kind !== "custom" || !canvas) return;
+		if (canvas.getBoundingClientRect().top < 0) canvas.scrollIntoView();
+	}, [selection]);
 
 	// Keep selection valid as goals are loaded, created, or deleted.
 	const effectiveSelection: PlannerSelection | null = useMemo(() => {
@@ -129,15 +155,26 @@ export function GoalsPage({
 		effectiveSelection && effectiveSelection.kind !== "custom"
 			? (goals.find((g) => g.id === effectiveSelection.id) ?? null)
 			: null;
-	const hasLoanPlanner =
-		renderExtraCanvas !== undefined &&
-		(extraSections ?? []).some(({ id }) => id === LOAN_PLANNER_SECTION_ID);
-
 	const handleSelect = useCallback((next: PlannerSelection) => {
 		setSelection(next);
 		setPreviewMonthlyDelta(0);
 		setMobileShowDetail(true);
 	}, []);
+
+	const railSections = extraSections?.(effectiveSelection, handleSelect) ?? [];
+	const loanPlannerItem = (accountId: string): ExtraSelection => ({
+		kind: "custom",
+		sectionId: LOAN_PLANNER_SECTION_ID,
+		id: accountId,
+	});
+	const loanPlanner =
+		renderExtraCanvas &&
+		railSections.some(({ id }) => id === LOAN_PLANNER_SECTION_ID)
+			? {
+					has: (accountId: string) => hasExtraItem(loanPlannerItem(accountId)),
+					open: (accountId: string) => handleSelect(loanPlannerItem(accountId)),
+				}
+			: undefined;
 
 	function openCreateDialog(kind: GoalKind) {
 		setMutationError(null);
@@ -387,6 +424,12 @@ export function GoalsPage({
 				</p>
 			)}
 
+			{extraError && (
+				<p role="alert" className="text-sm text-destructive">
+					{extraError.message}
+				</p>
+			)}
+
 			<DoubleCountGuardBanner
 				conflicts={goalsData?.doubleCountConflicts ?? []}
 				currency={currency}
@@ -426,7 +469,7 @@ export function GoalsPage({
 								})
 							}
 							onReorderGoals={(ids) => void handleReorder(ids)}
-							extraSections={extraSections}
+							extraSections={railSections}
 							footerSlot={
 								<AccountAllocationGuard
 									accounts={accountAllocations}
@@ -442,9 +485,10 @@ export function GoalsPage({
 
 					{/* RIGHT FOCUSED CANVAS */}
 					<section
+						ref={canvasRef}
 						aria-label="Goal Detail Canvas"
 						className={cn(
-							"space-y-4 lg:col-span-8",
+							"min-w-0 space-y-4 lg:col-span-8",
 							!mobileShowDetail ? "hidden lg:block" : "block",
 						)}
 					>
@@ -484,16 +528,7 @@ export function GoalsPage({
 										trackingPath,
 									)
 								}
-								onOpenLoanPlanner={
-									hasLoanPlanner
-										? (accountId) =>
-												handleSelect({
-													kind: "custom",
-													sectionId: LOAN_PLANNER_SECTION_ID,
-													id: accountId,
-												})
-										: undefined
-								}
+								loanPlanner={loanPlanner}
 							/>
 						) : selectedGoal ? (
 							<SaveUpGoalCanvas

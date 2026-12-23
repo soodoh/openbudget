@@ -119,6 +119,27 @@ export function loadBudgetLedgerContext(
 	return { mode, categories, categoryById };
 }
 
+/**
+ * The Budget's expense Category Groups in its own order, with those that have no
+ * Category. A group's place among them picks its color in reports.
+ */
+export function loadExpenseGroups(
+	db: LedgerReadDb,
+	budgetId: string,
+): { id: string; name: string }[] {
+	return db
+		.select({ id: categoryGroup.id, name: categoryGroup.name })
+		.from(categoryGroup)
+		.where(
+			and(
+				eq(categoryGroup.budgetId, budgetId),
+				eq(categoryGroup.kind, "expense"),
+			),
+		)
+		.orderBy(asc(categoryGroup.sortOrder), asc(categoryGroup.id))
+		.all();
+}
+
 export function linksToTrackingAccount(
 	db: LedgerReadDb,
 	transferId: SQLWrapper,

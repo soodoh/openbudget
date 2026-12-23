@@ -1,5 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
 import type { FreshStartReviewStepId } from "./budget";
+import type { CashFlowGrouping } from "./cash-flow";
 import type { Month } from "./common";
 import type { TransactionListFilter } from "./ledger";
 import type { ReportComparisonKind } from "./report-comparison";
@@ -151,6 +152,20 @@ export const queryKeys = {
 		[
 			...reports(budgetId),
 			"income-expense",
+			period,
+			filters,
+			{ grouping, comparison },
+		] as const,
+	cashFlow: (
+		budgetId: string,
+		period: ReportPeriod,
+		filters: ReportFilters,
+		grouping: CashFlowGrouping,
+		comparison?: ReportComparisonKind,
+	) =>
+		[
+			...reports(budgetId),
+			"cash-flow",
 			period,
 			filters,
 			{ grouping, comparison },

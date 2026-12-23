@@ -7,6 +7,11 @@ import {
 	toCardTermsDraft,
 } from "@/components/register/card-terms-fields";
 import {
+	LoanPairingFields,
+	parseLoanPairingDraft,
+	toLoanPairingDraft,
+} from "@/components/register/loan-pairing-fields";
+import {
 	LoanTermsFields,
 	parseLoanTermsDraft,
 	toLoanTermsDraft,
@@ -50,6 +55,7 @@ import {
 } from "@/lib/contracts/common";
 import { DEFAULT_LOAN_TERMS, takesCardTerms } from "@/lib/contracts/loans";
 import { useCreateAccount } from "@/lib/hooks/use-accounts";
+import { useLoanPairingOptions } from "@/lib/hooks/use-loan-pairing";
 import { evaluateMinorExpression } from "@/lib/math-expression";
 
 export function AddAccountDialog({
@@ -130,9 +136,15 @@ function AddAccountForm({
 	const [cardDraft, setCardDraft] = useState(() =>
 		toCardTermsDraft(null, currency),
 	);
+	const [pairingDraft, setPairingDraft] = useState(() =>
+		toLoanPairingDraft(null),
+	);
 	const [validationError, setValidationError] = useState<string>();
 	const isInvestment = isInvestmentAccountType(type);
 	const isLoan = isLoanAccountType(type);
+	const pairingOptions = useLoanPairingOptions(budgetId, null, {
+		enabled: isLoan,
+	});
 	const isOffBudgetOnly = isOffBudgetOnlyAccountType(type);
 	const isCard = takesCardTerms(type, onBudget);
 
@@ -160,6 +172,18 @@ function AddAccountForm({
 			setValidationError(loanTerms);
 			return;
 		}
+		const pairing =
+			loanTerms &&
+			parseLoanPairingDraft(pairingDraft, {
+				pairedCategoryId: null,
+				minimumPayment: loanTerms.minimumPayment,
+				options: pairingOptions.options,
+				currency,
+			});
+		if (typeof pairing === "string") {
+			setValidationError(pairing);
+			return;
+		}
 		const cardTerms = isCard ? parseCardTermsDraft(cardDraft, currency) : null;
 		if (typeof cardTerms === "string") {
 			setValidationError(cardTerms);
@@ -185,6 +209,7 @@ function AddAccountForm({
 				onBudget: isOffBudgetOnly ? false : onBudget,
 				...(isInvestment ? { valuationMode, cashSettlementBalance } : {}),
 				...(loanTerms ? { loanTerms } : {}),
+				...(pairing ? { pairing } : {}),
 				...(cardTerms ? { cardTerms } : {}),
 				...(trimmedNotes ? { notes: trimmedNotes } : {}),
 				openingBalance,
@@ -335,6 +360,20 @@ function AddAccountForm({
 					currency={currency}
 					onChange={(patch) => {
 						setTermsDraft((current) => ({ ...current, ...patch }));
+						setValidationError(undefined);
+					}}
+				/>
+			)}
+			{pairingOptions.available && (
+				<LoanPairingFields
+					idPrefix="new-account"
+					draft={pairingDraft}
+					pairedCategoryId={null}
+					options={pairingOptions.options}
+					error={pairingOptions.error}
+					currency={currency}
+					onChange={(patch) => {
+						setPairingDraft((current) => ({ ...current, ...patch }));
 						setValidationError(undefined);
 					}}
 				/>

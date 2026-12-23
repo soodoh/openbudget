@@ -15,6 +15,19 @@ export function formatReportPercent(ratio: number) {
 	return percentFormatter.format(ratio);
 }
 
+/** The `--series-*` tokens, whose order keeps neighbors apart. */
+export const REPORT_SERIES_COLORS = 8;
+
+/**
+ * The color of the Category Group or Category at one place in the Budget's
+ * order, so it is the same in every report. Uncategorized (`null`) is gray.
+ */
+export function reportSeriesColor(colorIndex: number | null): string {
+	return colorIndex === null
+		? "var(--muted-foreground)"
+		: `var(--series-${(colorIndex % REPORT_SERIES_COLORS) + 1})`;
+}
+
 export function incomeRowName({
 	source,
 	name,
