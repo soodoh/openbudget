@@ -3,6 +3,7 @@ import {
 	type Minor,
 	type Month,
 } from "@/lib/contracts/common";
+import type { LiabilityTerms } from "@/lib/contracts/goals";
 import type { AccountSummary } from "@/lib/contracts/ledger";
 import {
 	type CardTerms,
@@ -45,6 +46,13 @@ export function hasTerms({ kind, terms }: PlannerLoan): boolean {
 		terms.aprBasisPoints > 0 ||
 		terms.monthlyEscrowFees > 0
 	);
+}
+
+/** A debt's terms as the payoff engine takes them, or null when it has none. */
+export function payoffTerms(loan: PlannerLoan): LiabilityTerms | null {
+	if (loan.kind === "loan") return loan.terms;
+	// A card has no escrow or fees.
+	return loan.terms && { ...loan.terms, monthlyEscrowFees: 0 };
 }
 
 /**

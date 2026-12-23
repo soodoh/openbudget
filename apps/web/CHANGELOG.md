@@ -1,5 +1,25 @@
 # web
 
+## 0.70.1
+
+### Patch Changes
+
+- 3e0dbb0: The divider between the sidebar button and the breadcrumb in the app header is now vertically centered.
+
+## 0.70.0
+
+### Minor Changes
+
+- fb07680: Detected Recurring now finds more patterns:
+  - A bill whose amount varies is still detected when a one-off charge from the same payee, such as a reconnection fee, falls between the bills. Detection leaves out at most one such charge for every six bills.
+  - A scheduled transaction hides a detected pattern only when their frequencies match. A yearly $9.99 schedule no longer hides a monthly $9.99 charge.
+
+## 0.69.2
+
+### Patch Changes
+
+- 60ce758: Reports, exports, investments and the Review Queue count now include Scheduled Transactions and loan interest that are due, even when nothing else has opened the Budget since. A Fresh Start keeps loan interest already due, and linking a loan to a Bank Connection posts what was due first.
+
 ## 0.69.1
 
 ### Patch Changes
