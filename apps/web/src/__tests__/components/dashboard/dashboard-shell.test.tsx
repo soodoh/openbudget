@@ -553,10 +553,19 @@ async function dragBandOnto(dragged: string, target: string) {
 			}),
 		);
 
-	pointer(handleEl, "pointerdown", startX, startY);
-	// Move past the 5px PointerSensor activation constraint and wait for drag activation
-	pointer(document, "pointermove", startX, startY - 12);
-	await vi.waitFor(() => expect(draggedBandEl.className).toContain("ring-2"));
+	// CI has lost this gesture before the band lifted, so repeat it until the drag
+	// is active. @dnd-kit ignores a second pointerdown while one is in progress.
+	await vi.waitFor(
+		async () => {
+			pointer(handleEl, "pointerdown", startX, startY);
+			// Move past the 5px PointerSensor activation constraint
+			pointer(document, "pointermove", startX, startY - 12);
+			await vi.waitFor(() =>
+				expect(draggedBandEl.className).toContain("ring-2"),
+			);
+		},
+		{ timeout: 5000 },
+	);
 
 	// Move over the target band and wait until @dnd-kit displaces it before releasing
 	pointer(document, "pointermove", endX, endY);
