@@ -338,6 +338,7 @@ describe("Loan Planner", () => {
 		vi.stubGlobal(
 			"fetch",
 			vi.fn(async (input: RequestInfo | URL) => {
+				if (String(input) === "/api/budgets") return Response.json([]);
 				if (String(input) !== ACCOUNTS_URL) {
 					return Response.json({ connections: [], links: [] });
 				}
