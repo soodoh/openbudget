@@ -3259,6 +3259,95 @@ describe("Migration Import: Scheduled Transactions and Account Balance Snapshots
 			});
 		});
 
+		describe("credit card terms", () => {
+			const CARD_TERMS = { aprBasisPoints: 1999, minimumPayment: 12_000 };
+
+			/** The worked example's Visa with saved terms, backed up. */
+			function backUpCard() {
+				const source = seedWorkedExample(db, ownerId);
+				const accounts = new AccountService(db);
+				const visa = accounts
+					.list(source.budget.id)
+					.find(({ name }) => name === "Visa");
+				accounts.update(source.budget.id, visa?.id ?? "", {
+					cardTerms: CARD_TERMS,
+				});
+				return JSON.parse(backupOf(source.budget.id));
+			}
+
+			/** Each restored account's card terms, by name. */
+			async function restoredCardTerms(backup: Record<string, unknown>) {
+				const { id } = await service.commit(restorerId, {
+					source: SOURCE,
+					contents: JSON.stringify(backup),
+					name: "Restored",
+				});
+				return Object.fromEntries(
+					new AccountService(db)
+						.list(id)
+						.map(({ name, cardTerms }) => [name, cardTerms]),
+				);
+			}
+
+			const editVisa = (
+				backup: Record<string, unknown>,
+				changes: Record<string, unknown>,
+				name = "Visa",
+			) => ({
+				...backup,
+				accounts: (backup.accounts as Record<string, unknown>[]).map((row) =>
+					row.name === name ? { ...row, ...changes } : row,
+				),
+			});
+
+			it("round-trips them", async () => {
+				expect(await restoredCardTerms(backUpCard())).toMatchObject({
+					Visa: CARD_TERMS,
+					Checking: null,
+				});
+			});
+
+			it("restores a formatVersion 13 backup, which has none", async () => {
+				const v13 = backupAtVersion(backUpCard(), 13);
+				v13.accounts = (v13.accounts as Record<string, unknown>[]).map(
+					({
+						cardAprBasisPoints: _apr,
+						cardMinimumPayment: _minimum,
+						...row
+					}) => row,
+				);
+
+				expect(await restoredCardTerms(v13)).toMatchObject({ Visa: null });
+			});
+
+			it.each<[string, Record<string, unknown>, string, string]>([
+				["only an APR", { cardMinimumPayment: null }, "Visa", "minimumPayment"],
+				[
+					"out of range",
+					{ cardAprBasisPoints: 10_001 },
+					"Visa",
+					"APR cannot exceed 100%",
+				],
+				[
+					"on an account that isn't a card",
+					{ cardAprBasisPoints: 1999, cardMinimumPayment: 100 },
+					"Checking",
+					"Card terms apply only to credit card Budget Accounts",
+				],
+			])(
+				"refuses a backup whose card terms are %s",
+				async (_label, changes, name, message) => {
+					const preview = await service.preview({
+						source: SOURCE,
+						contents: JSON.stringify(editVisa(backUpCard(), changes, name)),
+					});
+
+					expect(preview.canCommit).toBe(false);
+					expect(preview.errors.join(" ")).toContain(message);
+				},
+			);
+		});
+
 		it("restores a formatVersion 11 backup, and rejects a v11 file that has loan profiles", async () => {
 			const source = seedWorkedExample(db, ownerId);
 			const v11 = backupAtVersion(JSON.parse(backupOf(source.budget.id)), 11);

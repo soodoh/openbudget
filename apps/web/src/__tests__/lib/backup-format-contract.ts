@@ -911,6 +911,23 @@ const FORMAT_13 = {
 } satisfies BackupFormatContract;
 
 /**
+ * The contract of backup `formatVersion` 14: version 13 plus each credit card's
+ * terms (`cardAprBasisPoints`, `cardMinimumPayment`).
+ * Frozen: never edit this constant.
+ */
+const FORMAT_14 = {
+	...FORMAT_13,
+	accounts: {
+		...FORMAT_13.accounts,
+		fields: [
+			...FORMAT_13.accounts.fields,
+			"cardAprBasisPoints",
+			"cardMinimumPayment",
+		].sort(),
+	},
+} satisfies BackupFormatContract;
+
+/**
  * The backup contract each `formatVersion` promised, frozen. A new version adds
  * a `FORMAT_<n>` constant (spreading `FORMAT_<n-1>`, listing only what changed)
  * and one line here; it never edits an existing constant, because older files
@@ -933,6 +950,7 @@ export const BACKUP_FORMAT_CONTRACTS: Readonly<
 	11: FORMAT_11,
 	12: FORMAT_12,
 	13: FORMAT_13,
+	14: FORMAT_14,
 };
 
 /**
@@ -1012,6 +1030,7 @@ export const BACKUP_CONTRACT_FINGERPRINTS: Readonly<Record<number, string>> = {
 	11: "bc9669836d3241a704122e6507d3581bf402f1f4f0264853668d649d4e65a178",
 	12: "1b7e3e75da1fdc2d6a0dfd99105eb94eaf6195418f5ba983e305450c8b9dcb82",
 	13: "eb32503136752673045f94bf760dcb661d29003a7ef160d923a16f7f1a20d2aa",
+	14: "14cefd88d0acade0804123ca8f52a368cd331e52cbaeca6879831c2fdb746cf5",
 };
 
 /**
