@@ -177,7 +177,9 @@ jobs:
         with:
           name: vitest-artifacts
           path: apps/web/.vitest
-          if-no-files-found: ignore
+          # The action skips dot-prefixed paths by default, including .vitest itself.
+          include-hidden-files: true
+          if-no-files-found: warn
           retention-days: 7
 
   smoke:

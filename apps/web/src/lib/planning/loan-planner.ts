@@ -2,13 +2,23 @@ import {
 	addMonths,
 	type Minor,
 	type Month,
+	monthSpan,
 	type PayoffStrategy,
 } from "@/lib/contracts/common";
 import type { LiabilityTerms } from "@/lib/contracts/goals";
 import { monthlyInterest } from "./loan-interest";
 
 /** Payoffs further out than this (50 years) have no projected date. */
-const MAX_PAYOFF_MONTHS = 600;
+export const MAX_PAYOFF_MONTHS = 600;
+
+/**
+ * What a credit card carries as debt: what it owes, less the cash already set
+ * aside to pay it (**Available** in its **Credit Card Payment Category**, which
+ * **Forecast Mode** has none of).
+ */
+export function carryingBalance(owed: Minor, setAside: Minor = 0): Minor {
+	return Math.max(0, owed - Math.max(0, setAside));
+}
 
 /** One debt (0 or more is owed) and the terms it is repaid on. */
 export interface PayoffDebt extends LiabilityTerms {
@@ -42,6 +52,14 @@ export interface AmortizationRow {
 	endingBalance: Minor;
 }
 
+/** What a What-If plan pays on top of the minimum. */
+export interface ExtraPayments {
+	/** Paid every month. */
+	extraMonthly?: Minor;
+	/** Paid once, on top of that month's payment. */
+	lumpSum?: { month: Month; amount: Minor };
+}
+
 export interface LoanAmortization extends PayoffTotals {
 	/** One row per payment. It runs for 50 years if the loan is never paid off. */
 	schedule: AmortizationRow[];
@@ -60,19 +78,21 @@ export interface PayoffPlan extends PayoffTotals {
  * open debt accrues interest, escrow and fees come out of the payment first,
  * and each debt gets the rest of its minimum. With `rollover`, what is left
  * goes to the debts in the order given, so the minimum of a debt that is paid
- * off rolls into the others. The first payment lands in the month after
- * `currentMonth`.
+ * off rolls into the others. A `lumpSum` adds to that one month's payment. The
+ * first payment lands in the month after `currentMonth`.
  */
 function simulatePayoff({
 	debts,
 	monthlyPayment,
 	rollover,
 	currentMonth,
+	lumpSum,
 }: {
 	debts: readonly PayoffDebt[];
 	monthlyPayment: Minor;
 	rollover: boolean;
 	currentMonth: Month;
+	lumpSum?: ExtraPayments["lumpSum"];
 }): { totals: PayoffTotals; months: Map<string, AmortizationRow>[] } {
 	let open = debts.filter(({ debtBalance }) => debtBalance > 0);
 	const startingDebt = sumBalances(open);
@@ -81,7 +101,8 @@ function simulatePayoff({
 	let totalEscrow = 0;
 	while (open.length > 0 && months.length < MAX_PAYOFF_MONTHS) {
 		const month = addMonths(currentMonth, months.length + 1);
-		let available = monthlyPayment;
+		let available =
+			monthlyPayment + (lumpSum?.month === month ? lumpSum.amount : 0);
 		const due = open.map((debt) => {
 			const interest = monthlyInterest(debt.debtBalance, debt.aprBasisPoints);
 			const escrow = Math.min(debt.monthlyEscrowFees, available);
@@ -151,18 +172,78 @@ function simulatePayoff({
 	};
 }
 
-/** The month-by-month schedule of one loan repaid at its minimum payment. */
+/**
+ * The month-by-month schedule of one loan repaid at its minimum payment, plus
+ * any `extra` payments.
+ */
 export function amortizeLoan(
 	loan: PayoffDebt,
 	currentMonth: Month,
+	{ extraMonthly = 0, lumpSum }: ExtraPayments = {},
 ): LoanAmortization {
 	const { totals, months } = simulatePayoff({
 		debts: [loan],
-		monthlyPayment: loan.minimumPayment,
-		rollover: false,
+		monthlyPayment: loan.minimumPayment + extraMonthly,
+		// Everything above the minimum goes to the only debt there is.
+		rollover: true,
 		currentMonth,
+		lumpSum,
 	});
 	return { ...totals, schedule: months.flatMap((rows) => [...rows.values()]) };
+}
+
+/**
+ * The smallest extra monthly payment that pays `loan` off by `targetMonth`,
+ * which must be after `currentMonth` and no more than 50 years out.
+ */
+export function solveExtraMonthly(
+	loan: PayoffDebt,
+	currentMonth: Month,
+	targetMonth: Month,
+): Minor {
+	const targetMonths = monthSpan(currentMonth, targetMonth) - 1;
+	if (targetMonths < 1 || targetMonths > MAX_PAYOFF_MONTHS) {
+		throw new RangeError("Expected a target month within the next 50 years");
+	}
+	let low = 0;
+	// Enough to clear the loan in the first month, whatever its minimum.
+	let high =
+		loan.debtBalance +
+		monthlyInterest(loan.debtBalance, loan.aprBasisPoints) +
+		loan.monthlyEscrowFees;
+	// Paying more never pays the loan off later, so the answer can be bisected.
+	while (low < high) {
+		const extraMonthly = Math.floor((low + high) / 2);
+		const { payoffMonths } = amortizeLoan(loan, currentMonth, { extraMonthly });
+		if (payoffMonths !== null && payoffMonths <= targetMonths) {
+			high = extraMonthly;
+		} else {
+			low = extraMonthly + 1;
+		}
+	}
+	return low;
+}
+
+/**
+ * What the `simulated` plan saves over the `baseline`, or null when either is
+ * never paid off, so there is nothing to compare.
+ */
+export function comparePayoffs(
+	baseline: PayoffTotals,
+	simulated: PayoffTotals,
+): { monthsSaved: number; interestSaved: Minor } | null {
+	if (
+		baseline.payoffMonths === null ||
+		baseline.totalInterest === null ||
+		simulated.payoffMonths === null ||
+		simulated.totalInterest === null
+	) {
+		return null;
+	}
+	return {
+		monthsSaved: baseline.payoffMonths - simulated.payoffMonths,
+		interestSaved: baseline.totalInterest - simulated.totalInterest,
+	};
 }
 
 /**
@@ -188,6 +269,65 @@ export function comparePayoffStrategies({
 		minimums: plan("minimums", minimums),
 		avalanche: plan("avalanche", minimums + extraMonthly),
 		snowball: plan("snowball", minimums + extraMonthly),
+	};
+}
+
+/** The strategies that roll freed minimums over, as **Strategy Arena** compares them. */
+export type RolloverStrategy = Exclude<PayoffStrategy, "minimums">;
+
+export const ROLLOVER_STRATEGIES = [
+	"avalanche",
+	"snowball",
+] as const satisfies readonly RolloverStrategy[];
+
+export interface StrategyComparison {
+	/** Against Minimums Only; null when either plan is never debt-free. */
+	interestSaved: Record<RolloverStrategy, Minor | null>;
+	/**
+	 * How much less interest the `cheaper` plan costs, which is neither when they
+	 * cost the same. Null when either plan is never debt-free.
+	 */
+	interestDifference: {
+		cheaper: RolloverStrategy | null;
+		amount: Minor;
+	} | null;
+	/**
+	 * Months by which Snowball pays off its first debt before Avalanche pays off
+	 * its own, negative when it is later. Null when either pays none off.
+	 */
+	snowballFirstPayoffLead: number | null;
+}
+
+/** What Avalanche and Snowball gain on Minimums Only and on each other. */
+export function compareStrategies({
+	minimums,
+	avalanche,
+	snowball,
+}: Record<PayoffStrategy, PayoffPlan>): StrategyComparison {
+	const saved = ({ totalInterest }: PayoffPlan) =>
+		minimums.totalInterest === null || totalInterest === null
+			? null
+			: minimums.totalInterest - totalInterest;
+	let interestDifference: StrategyComparison["interestDifference"] = null;
+	if (avalanche.totalInterest !== null && snowball.totalInterest !== null) {
+		const extra = avalanche.totalInterest - snowball.totalInterest;
+		interestDifference = {
+			cheaper: extra === 0 ? null : extra > 0 ? "snowball" : "avalanche",
+			amount: Math.abs(extra),
+		};
+	}
+	const avalancheFirst = avalanche.payoffOrder.at(0);
+	const snowballFirst = snowball.payoffOrder.at(0);
+	return {
+		interestSaved: {
+			avalanche: saved(avalanche),
+			snowball: saved(snowball),
+		},
+		interestDifference,
+		snowballFirstPayoffLead:
+			avalancheFirst && snowballFirst
+				? avalancheFirst.payoffMonths - snowballFirst.payoffMonths
+				: null,
 	};
 }
 

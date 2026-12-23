@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { AddAccountDialog } from "@/components/navigation/add-account-dialog";
+import { pairingResponses } from "../../loan-pairing-fixture";
 
 const accountsUrl = "/api/budgets/household/accounts";
 
@@ -153,5 +154,82 @@ it("adds a Loan Account from what is owed as a positive amount, with its terms",
 			openingBalance: -28_450_000,
 			openingDate: "2026-04-01",
 		},
+	]);
+});
+
+it("adds a credit card with its terms, and none when both are left empty", async () => {
+	const bodies: unknown[] = [];
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async (_url: string, init?: RequestInit) => {
+			bodies.push(JSON.parse(String(init?.body)));
+			return Response.json({ id: "new-card" }, { status: 201 });
+		}),
+	);
+	await render(
+		<QueryClientProvider client={new QueryClient()}>
+			<AddAccountDialog
+				budgetId="household"
+				currency="USD"
+				defaultType="credit_card"
+			/>
+		</QueryClientProvider>,
+	);
+	const dialog = page.getByRole("dialog", { name: "Add Account" });
+	const add = async (apr: string, minimum: string) => {
+		await page.getByRole("button", { name: "Add Account" }).click();
+		await dialog.getByLabelText("Account Name").fill("Visa");
+		await dialog.getByLabelText("APR %").fill(apr);
+		await dialog.getByLabelText("Minimum Monthly Payment (USD)").fill(minimum);
+		await dialog.getByRole("button", { name: "Add Account" }).click();
+		await expect.element(dialog).not.toBeInTheDocument();
+	};
+
+	await add("19.99", "120");
+	await add("", "");
+
+	expect(bodies[0]).toMatchObject({
+		type: "credit_card",
+		cardTerms: { aprBasisPoints: 1999, minimumPayment: 12_000 },
+	});
+	expect(bodies[1]).not.toHaveProperty("cardTerms");
+});
+
+it("adds a loan paired with a Category in one request", async () => {
+	const bodies: Record<string, unknown>[] = [];
+	const responses = pairingResponses("household");
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async (url: string, init?: RequestInit) => {
+			if (init?.method === "POST") {
+				bodies.push(JSON.parse(String(init.body)));
+				return Response.json({ id: "new-loan" }, { status: 201 });
+			}
+			return Response.json(responses[url.split("?")[0]] ?? []);
+		}),
+	);
+	await render(
+		<QueryClientProvider client={new QueryClient()}>
+			<AddAccountDialog
+				budgetId="household"
+				currency="USD"
+				defaultType="loan_auto"
+			/>
+		</QueryClientProvider>,
+	);
+	await page.getByRole("button", { name: "Add Account" }).click();
+	const dialog = page.getByRole("dialog", { name: "Add Account" });
+	await dialog.getByLabelText("Account Name").fill("Car");
+	await dialog.getByLabelText("Minimum Monthly Payment (USD)").fill("400");
+	await dialog.getByRole("combobox", { name: "Category" }).click();
+	await page.getByRole("option", { name: "Car Payment" }).click();
+	await dialog.getByRole("button", { name: "Add Account" }).click();
+
+	await expect.element(dialog).not.toBeInTheDocument();
+	expect(bodies).toEqual([
+		expect.objectContaining({
+			type: "loan_auto",
+			pairing: { categoryId: "car-payment" },
+		}),
 	]);
 });

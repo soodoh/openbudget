@@ -14,6 +14,7 @@ const drillDownRow = {
 	memo: null,
 	reviewStatus: "reviewed" as const,
 	tags: [],
+	goalLink: null,
 };
 /** Three lines behind Dining Out's $120.50; the last is one line of a split. */
 export const DRILL_DOWN: ReportDrillDown = {

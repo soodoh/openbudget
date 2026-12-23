@@ -13,7 +13,10 @@ import {
 	loadBudgetLedgerContext,
 	loadOnBudgetVisibleNormalLineItems,
 } from "../ledger-line-items";
-import { classifyReportLine } from "./classify-report-line";
+import {
+	type ClassifyReportLineOptions,
+	classifyReportLine,
+} from "./classify-report-line";
 import type { ReportFilter } from "./report-filter";
 
 /** Each expense Category's spending less its refunds. `null` is Uncategorized. */
@@ -21,10 +24,13 @@ function netExpenseByCategory(
 	lines: EffectiveLedgerLineItem[],
 	mode: BudgetMode,
 	categoryById: Map<string, LedgerCategoryMeta>,
+	options: ClassifyReportLineOptions,
 ): Map<string | null, number> {
 	const spending = new Map<string | null, number>();
 	for (const line of lines) {
-		if (classifyReportLine(line, mode, categoryById) !== "expense") continue;
+		if (classifyReportLine(line, mode, categoryById, options) !== "expense") {
+			continue;
+		}
 		spending.set(
 			line.categoryId,
 			(spending.get(line.categoryId) ?? 0) - line.amount,
@@ -38,8 +44,9 @@ export function netSpendingByCategory(
 	lines: EffectiveLedgerLineItem[],
 	mode: BudgetMode,
 	categoryById: Map<string, LedgerCategoryMeta>,
+	options: ClassifyReportLineOptions,
 ): Map<string | null, number> {
-	return onlySpending(netExpenseByCategory(lines, mode, categoryById));
+	return onlySpending(netExpenseByCategory(lines, mode, categoryById, options));
 }
 
 function onlySpending(netExpense: Map<string | null, number>) {
@@ -50,7 +57,7 @@ function onlySpending(netExpense: Map<string | null, number>) {
  * The expense Categories whose refunds exceed their spending, largest first.
  * Uncategorized is never one: an uncategorized inflow is income.
  */
-function positiveInflows(
+export function positiveInflows(
 	netExpense: Map<string | null, number>,
 	categoryById: Map<string, LedgerCategoryMeta>,
 ): PositiveInflowCategory[] {
@@ -87,7 +94,7 @@ export function computeSpendingBreakdown(
 		endDate,
 	).filter(filter.matchesLine);
 
-	const netExpense = netExpenseByCategory(lines, mode, categoryById);
+	const netExpense = netExpenseByCategory(lines, mode, categoryById, filter);
 	const items: SpendingBreakdownItem[] = [...onlySpending(netExpense)].map(
 		([categoryId, amount]) => ({
 			categoryId,

@@ -1,7 +1,3 @@
-import { useState } from "react";
-import { formatGoalMonth } from "@/components/goals/goal-projection-chart";
-import { EditAccountDialog } from "@/components/register/edit-account-dialog";
-import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ACCOUNT_TYPE_LABELS, type Month } from "@/lib/contracts/common";
 import { useAmountEditsLocked, useFormatAmount } from "@/lib/hide-amounts";
@@ -9,15 +5,19 @@ import {
 	amortizeLoan,
 	type LoanAmortization,
 } from "@/lib/planning/loan-planner";
-import { AmortizationSchedule } from "./amortization-schedule";
+import { AddTermsButton } from "./add-terms-button";
 import { formatApr } from "./format-apr";
 import { LoanInterestCard } from "./loan-interest-card";
-import { hasTerms, type PlannerLoan } from "./use-planner-loans";
+import { LoanPairingFooter } from "./loan-pairing-footer";
+import { LoanWhatIf } from "./loan-what-if";
+import { payoffDateLabel } from "./payoff-date-label";
+import { hasTerms, type PlannerLoan, payoffTerms } from "./use-planner-loans";
 
 /**
- * One loan at its current terms: payoff, **Amortization Schedule** and
- * interest. Give it the loan's account ID as its `key`, so switching loans
- * starts it over.
+ * One debt at its current terms: payoff, What-If plans with their
+ * **Amortization Schedule** and, for a **Loan Account**, interest, escrow and
+ * its **Paired Category**. Give it the account ID as its `key`, so switching
+ * debts starts it over.
  */
 export function LoanDetail({
 	budgetId,
@@ -34,10 +34,14 @@ export function LoanDetail({
 	readOnly: boolean;
 }) {
 	const formatAmount = useFormatAmount();
-	const { account, terms, debtBalance } = loan;
+	const { account, debtBalance } = loan;
+	const isCard = loan.kind === "card";
+	const debtName = isCard ? "card balance" : "loan";
+	const terms = payoffTerms(loan);
+	const debt = terms && { id: account.id, debtBalance, ...terms };
 	const payoff =
-		debtBalance > 0 && terms.minimumPayment > 0
-			? amortizeLoan({ id: account.id, debtBalance, ...terms }, currentMonth)
+		debt && debtBalance > 0 && debt.minimumPayment > 0
+			? amortizeLoan(debt, currentMonth)
 			: null;
 
 	return (
@@ -51,15 +55,21 @@ export function LoanDetail({
 							</CardTitle>
 							<p className="text-xs text-muted-foreground">
 								{ACCOUNT_TYPE_LABELS[account.type]}
-								{hasTerms(loan) &&
-									` · ${formatApr(terms.aprBasisPoints)} APR · Due day ${terms.paymentDueDay}`}
+								{terms &&
+									hasTerms(loan) &&
+									` · ${formatApr(terms.aprBasisPoints)} APR`}
+								{loan.kind === "loan" &&
+									hasTerms(loan) &&
+									` · Due day ${loan.terms.paymentDueDay}`}
 							</p>
 						</div>
 						<div className="text-right">
 							<div className="text-lg font-semibold tabular-nums">
 								{formatAmount(debtBalance, currency)}
 							</div>
-							<p className="text-[11px] text-muted-foreground">Balance owed</p>
+							<p className="text-[11px] text-muted-foreground">
+								{isCard ? "Carrying balance" : "Balance owed"}
+							</p>
 						</div>
 					</div>
 				</CardHeader>
@@ -68,11 +78,12 @@ export function LoanDetail({
 						<p className="text-sm font-medium">
 							Paid off. Nothing is owed on this loan.
 						</p>
-					) : payoff ? (
+					) : terms && payoff ? (
 						<PayoffSummary
 							payoff={payoff}
 							minimumPayment={terms.minimumPayment}
 							monthlyEscrowFees={terms.monthlyEscrowFees}
+							debtName={debtName}
 							currency={currency}
 						/>
 					) : (
@@ -86,20 +97,34 @@ export function LoanDetail({
 				</CardContent>
 			</Card>
 
-			{payoff && payoff.payoffMonths !== null && (
-				<AmortizationSchedule
+			{debt && payoff && (
+				<LoanWhatIf
 					loanName={account.name}
-					schedule={payoff.schedule}
+					debt={debt}
+					debtName={debtName}
+					baseline={payoff}
+					currentMonth={currentMonth}
 					currency={currency}
+					showEscrow={!isCard}
 				/>
 			)}
 
-			<LoanInterestCard
-				budgetId={budgetId}
-				loan={loan}
-				currency={currency}
-				readOnly={readOnly}
-			/>
+			{loan.kind === "loan" && (
+				<>
+					<LoanInterestCard
+						budgetId={budgetId}
+						loan={loan}
+						currency={currency}
+						readOnly={readOnly}
+					/>
+					<LoanPairingFooter
+						budgetId={budgetId}
+						loan={loan}
+						currency={currency}
+						readOnly={readOnly}
+					/>
+				</>
+			)}
 		</div>
 	);
 }
@@ -108,22 +133,18 @@ function PayoffSummary({
 	payoff,
 	minimumPayment,
 	monthlyEscrowFees,
+	debtName,
 	currency,
 }: {
 	payoff: LoanAmortization;
 	minimumPayment: number;
 	monthlyEscrowFees: number;
+	debtName: string;
 	currency: string;
 }) {
 	const formatAmount = useFormatAmount();
 	const costs =
 		monthlyEscrowFees > 0 ? "interest, escrow and fees" : "interest";
-	const payoffDate = payoff.payoffMonth
-		? formatGoalMonth(payoff.payoffMonth)
-		: payoff.negativeAmortization
-			? "No payoff date"
-			: "More than 50 years";
-
 	return (
 		<>
 			<dl className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -133,7 +154,7 @@ function PayoffSummary({
 						data-testid="loan-payoff-date"
 						className="text-base font-semibold"
 					>
-						{payoffDate}
+						{payoffDateLabel(payoff)}
 					</dd>
 				</div>
 				<div className="space-y-0.5">
@@ -166,8 +187,8 @@ function PayoffSummary({
 			{payoff.payoffMonths === null && (
 				<p className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2">
 					{payoff.negativeAmortization
-						? `The ${formatAmount(minimumPayment, currency)} payment never covers more than the ${costs}, so this loan is never paid off.`
-						: `At ${formatAmount(minimumPayment, currency)} a month, this loan isn't paid off within 50 years.`}
+						? `The ${formatAmount(minimumPayment, currency)} payment never covers more than the ${costs}, so this ${debtName} is never paid off.`
+						: `At ${formatAmount(minimumPayment, currency)} a month, this ${debtName} isn't paid off within 50 years.`}
 				</p>
 			)}
 		</>
@@ -186,13 +207,14 @@ function MissingTerms({
 	readOnly: boolean;
 }) {
 	const amountLocked = useAmountEditsLocked(readOnly);
-	const [editing, setEditing] = useState(false);
+	const isCard = loan.kind === "card";
 
 	return (
 		<div className="space-y-2">
 			<p className="text-sm">
-				This loan has no minimum payment yet. Enter its APR, minimum payment and
-				due day to see a payoff date.
+				{isCard
+					? "This card has no minimum payment yet. Enter its APR and minimum payment to see a payoff date."
+					: "This loan has no minimum payment yet. Enter its APR, minimum payment and due day to see a payoff date."}
 			</p>
 			{readOnly ? (
 				<p className="text-muted-foreground">
@@ -200,24 +222,15 @@ function MissingTerms({
 				</p>
 			) : (
 				<>
-					<Button
-						type="button"
-						size="sm"
+					<AddTermsButton
+						budgetId={budgetId}
+						loan={loan}
+						currency={currency}
 						disabled={amountLocked}
-						onClick={() => setEditing(true)}
-					>
-						Add loan terms
-					</Button>
+					/>
 					{amountLocked && (
 						<p className="text-muted-foreground">Show amounts to add them.</p>
 					)}
-					<EditAccountDialog
-						budgetId={budgetId}
-						account={loan.account}
-						currency={currency}
-						open={editing}
-						onOpenChange={setEditing}
-					/>
 				</>
 			)}
 		</div>

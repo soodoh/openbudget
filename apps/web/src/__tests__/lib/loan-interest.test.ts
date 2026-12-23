@@ -12,10 +12,10 @@ import { createVault } from "@/lib/crypto/vault";
 import { amortizeLoan } from "@/lib/planning/loan-planner";
 import { AccountService } from "@/lib/services/account-service";
 import { BudgetGridService } from "@/lib/services/budget-grid-service";
-import { BudgetLoadService } from "@/lib/services/budget-load-service";
 import { BudgetService } from "@/lib/services/budget-service";
-import { DashboardService } from "@/lib/services/dashboard-service";
+import { catchUpDuePostings } from "@/lib/services/due-postings";
 import { ForecastPlanningService } from "@/lib/services/forecast-planning-service";
+import { RecurringDetectionService } from "@/lib/services/recurring-detection-service";
 import { ReportService } from "@/lib/services/report-service";
 import { ScheduledTransactionService } from "@/lib/services/scheduled-transaction-service";
 import { TransactionService } from "@/lib/services/transaction-service";
@@ -81,14 +81,19 @@ describe("Loan Account auto-interest", () => {
 	const pay = (accountId: string, date: Day, amount: number) =>
 		ledger.create(budgetId, { accountId, date, amount });
 
-	/** Loads the register, which catches up, and returns the posted rows. */
-	const postedRows = (accountId: string, budget = budgetId) =>
-		new BudgetLoadService(db)
-			.loadTransactions(budget, { accountId })
+	/** The interest rows in the ledger as it stands, without catching up. */
+	const ledgerRows = (accountId: string, budget = budgetId) =>
+		ledger
+			.list(budget, { accountId })
 			.transactions.filter(
 				({ payeeName }) => payeeName === "Loan Interest and Fees",
 			)
 			.sort((a, b) => a.date.localeCompare(b.date));
+	/** Catches up, as an in-app load does, and returns the posted rows. */
+	const postedRows = (accountId: string, budget = budgetId) => {
+		catchUpDuePostings(db, budget);
+		return ledgerRows(accountId, budget);
+	};
 	const postings = (accountId: string, budget = budgetId) =>
 		postedRows(accountId, budget).map(({ date, amount }) => [date, amount]);
 	const postedDates = (accountId: string, budget = budgetId) =>
@@ -215,9 +220,10 @@ describe("Loan Account auto-interest", () => {
 		const loan = openLoan();
 		on("2026-02-15");
 
-		const account = (
-			await new BudgetLoadService(db).loadAccounts(budgetId)
-		).find(({ id }) => id === loan);
+		catchUpDuePostings(db, budgetId);
+		const account = (await accounts.loadAll(budgetId)).find(
+			({ id }) => id === loan,
+		);
 		const { schedule } = amortizeLoan(
 			{ id: loan, debtBalance: -(account?.workingBalance ?? 0), ...TERMS },
 			"2026-02",
@@ -230,15 +236,6 @@ describe("Loan Account auto-interest", () => {
 			interest: 6_055,
 			endingBalance: 1_182_055,
 		});
-	});
-
-	it("posts from the Dashboard too", async () => {
-		const loan = openLoan();
-		on("2026-02-15");
-
-		await new DashboardService(db).getDashboard("owner", budgetId);
-
-		expect(accounts.getById(budgetId, loan).workingBalance).toBe(-1_211_000);
 	});
 
 	describe("changing the due day", () => {
@@ -389,9 +386,10 @@ describe("Loan Account auto-interest", () => {
 					),
 				),
 			),
-			detected: [zeroBased, budgetId].map((id) =>
-				new BudgetLoadService(db).loadDetectedRecurring(id),
-			),
+			detected: [zeroBased, budgetId].map((id) => {
+				catchUpDuePostings(db, id);
+				return new RecurringDetectionService(db).detect(id);
+			}),
 		});
 		const loans = [zeroBased, budgetId].map((id) => [
 			id,
@@ -419,6 +417,7 @@ describe("Loan Account auto-interest", () => {
 
 	describe("Bank Connections", () => {
 		let links: BankAccountLinkService;
+		let bank: ReturnType<typeof fakeProvider>;
 
 		beforeEach(() => {
 			const vault = createVault({ key: VAULT_KEY });
@@ -441,7 +440,7 @@ describe("Loan Account auto-interest", () => {
 					],
 				})
 				.run();
-			const bank = fakeProvider({
+			bank = fakeProvider({
 				accounts: [
 					providerAccount({ externalAccountId: "LOAN", balance: -1_200_000 }),
 				],
@@ -496,6 +495,32 @@ describe("Loan Account auto-interest", () => {
 
 				on("2026-04-15");
 				expect(postings(accountId)).toEqual([["2026-04-15", -11_000]]);
+			},
+		);
+
+		it.each(["balance_only", "transactions_and_balance"] as const)(
+			"%s: worked example: linking a loan first posts the months already due",
+			async (syncMode) => {
+				on("2026-01-20");
+				const loan = openLoan();
+				on("2026-03-20");
+				bank.state.accounts = [
+					providerAccount({ externalAccountId: "LOAN", balance: -1_222_055 }),
+				];
+
+				const { syncStartDate } = await link(syncMode, loan);
+
+				expect(syncStartDate).toBe("2026-03-16");
+				expect(
+					ledgerRows(loan).map(({ date, amount }) => [date, amount]),
+				).toEqual([
+					["2026-02-15", -11_000],
+					["2026-03-15", -11_055],
+				]);
+				expect(accounts.getById(budgetId, loan)).toMatchObject({
+					autoInterestEnabled: false,
+					workingBalance: -1_222_055,
+				});
 			},
 		);
 
@@ -566,6 +591,26 @@ describe("Loan Account auto-interest", () => {
 				]);
 			},
 		);
+	});
+
+	it("worked example: Fresh Start first posts the interest already due", () => {
+		on("2026-01-20");
+		const loan = openLoan();
+		on("2026-03-20");
+
+		const { id } = budgets.freshStart("owner", budgetId, {
+			name: "Next",
+			month: "2026-03",
+		});
+
+		const [copy] = accounts.list(id);
+		expect(copy.workingBalance).toBe(-1_222_055);
+		expect(ledgerRows(loan).map(({ date }) => date)).toEqual([
+			"2026-02-15",
+			"2026-03-15",
+		]);
+		on("2026-04-15");
+		expect(postedDates(copy.id, id)).toEqual(["2026-04-15"]);
 	});
 
 	it.each([true, false])(

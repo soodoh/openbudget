@@ -5,13 +5,14 @@ import {
 	REPORT_FILTER_DIMENSIONS,
 	type ReportFilterDimension,
 	type ReportFilters,
+	withSpendFromGoal,
 } from "./report-filters";
 import {
 	REPORT_GROUPING_MODES,
 	type ReportGroupingMode,
 } from "./report-grouping";
 
-/** Every report a Saved Report can hold. The Reports page has no Cash Flow yet. */
+/** Every report, each with its own tab on the Reports page. */
 export const REPORT_TYPES = [
 	"cash_flow",
 	"spending_breakdown",
@@ -40,7 +41,10 @@ export const REPORT_TYPE_FILTER_DIMENSIONS: Record<
 	net_worth: ["account", "member"],
 };
 
-/** `filters` without the dimensions the report ignores. */
+/**
+ * `filters` without the dimensions the report ignores, and without Include
+ * Spend from Goal where the report ignores Goals.
+ */
 export function applicableReportFilters(
 	filters: ReportFilters,
 	reportType: ReportType,
@@ -54,7 +58,10 @@ export function applicableReportFilters(
 		...Object.fromEntries(fields.map((field) => [field, filters[rule][field]])),
 	});
 	return {
-		...filters,
+		...withSpendFromGoal(
+			filters,
+			dimensions.includes("goal") && filters.includeSpendFromGoal === true,
+		),
 		include: side("include"),
 		exclude: side("exclude"),
 		tagMatch: dimensions.includes("tag")

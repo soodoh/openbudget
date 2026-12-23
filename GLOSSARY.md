@@ -23,7 +23,7 @@ A **Budget Mode** that plans monthly spending against **Expected Income** using 
 _Avoid_: Monarch mode, cash-flow mode
 
 **Fresh Start**:
-An archival reset that preserves the existing **Budget** untouched and creates a new **Budget** seeded with current open accounts, opening balances (or current **Holdings** and cash settlement balance, for an **Investment Account** valued from them; **Loan Accounts** keep their terms), categories, payees, active **Scheduled Transactions**, **Saved Reports**, saved **Focused Views**, the initiating user's **Dashboard** preferences, import mappings, and (by default) members, optionally switching to the other **Budget Mode**. **Goals** that aren't archived, with their **Fund Allocations** on open accounts, carry over only from **Forecast Mode** to **Forecast Mode**. Accounts are copied unlinked unless the Owner opts to move the **Bank Connections** to the new **Budget**.
+An archival reset that preserves the existing **Budget** untouched and creates a new **Budget** seeded with current open accounts, opening balances (or current **Holdings** and cash settlement balance, for an **Investment Account** valued from them; **Loan Accounts** and credit cards keep their terms, and loans their **Paired Category** when both Budgets are in **Zero-Based Mode**), categories, payees, active **Scheduled Transactions**, **Saved Reports**, saved **Focused Views**, the initiating user's **Dashboard** preferences, import mappings, and (by default) members, optionally switching to the other **Budget Mode**. **Goals** that aren't archived, with their **Fund Allocations** on open accounts, carry over only from **Forecast Mode** to **Forecast Mode**. Accounts are copied unlinked unless the Owner opts to move the **Bank Connections** to the new **Budget**.
 _Avoid_: Plan reset, hard reset, clone
 
 **Focused View**:
@@ -174,9 +174,17 @@ _Avoid_: Duplicate check, conflict warning
 An off-budget liability account (mortgage, auto, student, personal, medical, or other debt) storing principal balance, interest rate, minimum monthly payment, payment due day, and optional escrow/fees for amortization and payoff planning. With auto-interest on, each payment due date posts that month's interest plus escrow/fees as one editable transaction.
 _Avoid_: Debt account, mortgage account
 
+**Paired Category**:
+The one expense **Category** a **Loan Account** can optionally be paired with in **Zero-Based Mode**, so the budget sets money aside for its payment. Its **Target**, the `Monthly Debt Payment`, stays a monthly set-aside one due on the loan's payment due day and of at least its minimum payment. Distinct from a **Credit Card Payment Category**, which can't be paired.
+_Avoid_: Linked category, loan category, loan envelope
+
 **Loan Planner**:
 A debt amortization and payoff simulator spanning single **Loan Accounts** and multi-debt Avalanche or Snowball payoff strategies across loans and carrying-balance credit cards.
 _Avoid_: Debt calculator, mortgage tool
+
+**Carrying Balance**:
+The part of a credit card **Budget Account**'s debt that the **Loan Planner** lists: what the card owes in **Forecast Mode**, or what it owes through the current month minus the **Available** cash in its **Credit Card Payment Category**, never below zero, in **Zero-Based Mode**.
+_Avoid_: Revolving balance
 
 **Investment Account**:
 An off-budget wealth account (brokerage, retirement, HSA, 529, crypto, or other investment) valued either from its **Holdings** plus cash settlement balance or from a standalone balance.
@@ -245,7 +253,7 @@ An occurrence of a **Scheduled Transaction** the user chose not to pay: it never
 _Avoid_: Dismissed, cancelled occurrence
 
 **Detected Recurring**:
-A candidate recurring pattern that local cadence detection finds in a **Budget**'s ledger and no **Scheduled Transaction** covers yet: at least 3 non-transfer transactions for one **Payee** on a consistent weekly, biweekly, monthly, quarterly or yearly cadence whose next transaction isn't overdue yet. Each **Payee** can have several, one per exact amount plus one for its varying amounts (with `autoPost` suggested off), each identified by a pattern fingerprint of normalised **Payee** name, cadence and amount bucket. Owners and Editors can **Add to Recurring** (promote the candidate into a **Scheduled Transaction** with an editable frequency and `autoPost`, first due on the first date on that cadence after both its latest transaction and today, keeping the stream's day of month even where a short month clamps that date) or **Dismiss** it (the fingerprint is stored per **Budget** and the pattern never resurfaces, even as it continues; a different amount is a new pattern).
+A candidate recurring pattern that local cadence detection finds in a **Budget**'s ledger and no **Scheduled Transaction** covers yet: at least 3 non-transfer transactions for one **Payee** on a consistent weekly, biweekly, monthly, quarterly or yearly cadence whose next transaction isn't overdue yet. A **Scheduled Transaction** covers a pattern when its **Payee** and amount match and its interval fits the pattern's cadence. Each **Payee** can have several, one per exact amount plus one for its varying amounts (with `autoPost` suggested off, and leaving out isolated off-cadence rows, at most one per 6 on the cadence), each identified by a pattern fingerprint of normalised **Payee** name, cadence and amount bucket. Owners and Editors can **Add to Recurring** (promote the candidate into a **Scheduled Transaction** with an editable frequency and `autoPost`, first due on the first date on that cadence after both its latest transaction and today, keeping the stream's day of month even where a short month clamps that date; choosing a frequency other than the detected one also dismisses the pattern) or **Dismiss** it (the fingerprint is stored per **Budget** and the pattern never resurfaces, even as it continues; a different amount is a new pattern).
 _Avoid_: Suggestion, auto-detected bill, subscription
 
 ### Reporting & Overview

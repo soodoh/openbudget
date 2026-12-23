@@ -3,6 +3,7 @@ import { BookOpen, Calculator } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
 	ACCOUNT_TYPE_LABELS,
 	GOAL_LIABILITY_TRACKING_PATH_LABELS,
@@ -31,6 +32,13 @@ function trackingSummary({
 	}
 }
 
+/** The **Loan Planner** beside the Goal, for the liabilities it lists. */
+export interface LiabilityLoanPlanner {
+	/** Null while it is still loading which accounts it lists. */
+	has: (accountId: string) => boolean | null;
+	open: (accountId: string) => void;
+}
+
 /**
  * The liabilities linked to a **Pay Down** **Goal**: their terms, the 3-way
  * control for where their payments are planned, and a jump to each account.
@@ -41,7 +49,7 @@ export function GoalLiabilities({
 	currency,
 	trackingLocked,
 	onSetTracking,
-	onOpenLoanPlanner,
+	loanPlanner,
 }: {
 	goal: PayDownGoalDto;
 	currentMonth: Month;
@@ -51,8 +59,8 @@ export function GoalLiabilities({
 		accountId: string,
 		trackingPath: GoalLiabilityTrackingPath,
 	) => void;
-	/** Opens the **Loan Planner** canvas; without one, accounts open instead. */
-	onOpenLoanPlanner?: (accountId: string) => void;
+	/** Without one, or for an account it doesn't list, the register opens. */
+	loanPlanner?: LiabilityLoanPlanner;
 }) {
 	const formatAmount = useFormatAmount();
 	return (
@@ -95,33 +103,11 @@ export function GoalLiabilities({
 										)}
 									</div>
 								</div>
-								{onOpenLoanPlanner ? (
-									<Button
-										type="button"
-										size="sm"
-										variant="outline"
-										onClick={() => onOpenLoanPlanner(liability.accountId)}
-										className="h-7 gap-1 text-xs"
-									>
-										<Calculator className="size-3.5" aria-hidden="true" />
-										Open Loan Planner
-									</Button>
-								) : (
-									<Link
-										to="/budgets/$budgetId/accounts/$accountId"
-										params={{
-											budgetId: goal.budgetId,
-											accountId: liability.accountId,
-										}}
-										className={cn(
-											buttonVariants({ variant: "outline", size: "sm" }),
-											"h-7 gap-1 text-xs",
-										)}
-									>
-										<BookOpen className="size-3.5" aria-hidden="true" />
-										Open register
-									</Link>
-								)}
+								<LiabilityAccountLink
+									budgetId={goal.budgetId}
+									accountId={liability.accountId}
+									loanPlanner={loanPlanner}
+								/>
 							</div>
 							{liability.ineligibleReason ? (
 								<Badge variant="outline">{liability.ineligibleReason}</Badge>
@@ -160,5 +146,46 @@ export function GoalLiabilities({
 				</ul>
 			</CardContent>
 		</Card>
+	);
+}
+
+/** A liability's way into the **Loan Planner**, else into its register. */
+function LiabilityAccountLink({
+	budgetId,
+	accountId,
+	loanPlanner,
+}: {
+	budgetId: string;
+	accountId: string;
+	loanPlanner?: LiabilityLoanPlanner;
+}) {
+	const listed = loanPlanner ? loanPlanner.has(accountId) : false;
+	if (listed === null) return <Skeleton className="h-7 w-32" />;
+	if (loanPlanner && listed) {
+		return (
+			<Button
+				type="button"
+				size="sm"
+				variant="outline"
+				onClick={() => loanPlanner.open(accountId)}
+				className="h-7 gap-1 text-xs"
+			>
+				<Calculator className="size-3.5" aria-hidden="true" />
+				Open Loan Planner
+			</Button>
+		);
+	}
+	return (
+		<Link
+			to="/budgets/$budgetId/accounts/$accountId"
+			params={{ budgetId, accountId }}
+			className={cn(
+				buttonVariants({ variant: "outline", size: "sm" }),
+				"h-7 gap-1 text-xs",
+			)}
+		>
+			<BookOpen className="size-3.5" aria-hidden="true" />
+			Open register
+		</Link>
 	);
 }

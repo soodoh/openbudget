@@ -15,7 +15,7 @@ import {
 import { useFormatAmount } from "@/lib/hide-amounts";
 import { computePayDownProjection } from "@/lib/planning/pay-down-projection";
 import { GoalCanvasActions } from "./goal-canvas-actions";
-import { GoalLiabilities } from "./goal-liabilities";
+import { GoalLiabilities, type LiabilityLoanPlanner } from "./goal-liabilities";
 import { goalSliderStep } from "./goal-slider-step";
 import { payoffLabel } from "./payoff-label";
 import { useKeyedDrafts } from "./use-keyed-drafts";
@@ -56,7 +56,7 @@ export function PayDownGoalCanvas({
 	onDelete,
 	onPreviewMonthlyPlannedDelta,
 	onSetTracking,
-	onOpenLoanPlanner,
+	loanPlanner,
 }: {
 	goal: PayDownGoalDto;
 	currentMonth: Month;
@@ -73,7 +73,7 @@ export function PayDownGoalCanvas({
 		accountId: string,
 		trackingPath: GoalLiabilityTrackingPath,
 	) => void;
-	onOpenLoanPlanner?: (accountId: string) => void;
+	loanPlanner?: LiabilityLoanPlanner;
 }) {
 	const formatAmount = useFormatAmount();
 	const { drafts, edit, flush } = useKeyedDrafts<Minor>((_, monthlyPlanned) =>
@@ -219,7 +219,7 @@ export function PayDownGoalCanvas({
 				currency={currency}
 				trackingLocked={amountLocked || trackingPending || !isActive}
 				onSetTracking={onSetTracking}
-				onOpenLoanPlanner={onOpenLoanPlanner}
+				loanPlanner={loanPlanner}
 			/>
 		</div>
 	);

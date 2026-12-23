@@ -87,6 +87,7 @@ const groups: GridGroup[] = [
 	{
 		id: "grp-1",
 		name: "Everyday",
+		kind: "expense",
 		sortOrder: 0,
 		isHidden: false,
 		assigned: 0,

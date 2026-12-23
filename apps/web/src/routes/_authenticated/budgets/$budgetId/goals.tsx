@@ -1,5 +1,5 @@
 import { createFileRoute, Navigate } from "@tanstack/react-router";
-import { GoalsPage } from "@/components/goals/goals-page";
+import { ForecastGoalsPage } from "@/components/goals/forecast-goals-page";
 import { goalModeRefusal } from "@/lib/contracts/common";
 import { useBudgets } from "@/lib/hooks/use-budgets";
 
@@ -29,7 +29,7 @@ function GoalsRoute(): React.ReactElement {
 		);
 	}
 	return (
-		<GoalsPage
+		<ForecastGoalsPage
 			key={budget.id}
 			budgetId={budget.id}
 			currency={budget.currency}

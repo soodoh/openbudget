@@ -1,5 +1,134 @@
 # web
 
+## 0.76.0
+
+### Minor Changes
+
+- 728a204: Cash Flow can group spending by Flex Bucket in Forecast Mode, in a fourth column ahead of the Category Groups. Categories refunded more than they spent are listed beside the diagram and open their transactions. Include Spend from Goal is now beside the diagram too, with what it leaves out, and a line under the diagram counts the transfers, credit card payments, pending, hidden and Spend from Goal transactions that are not counted.
+
+## 0.75.0
+
+### Minor Changes
+
+- d630899: The Strategy Arena now charts total debt by month for Minimums Only, Avalanche and Snowball, and a Time Machine month slider shows what each debt still owes under Avalanche and Snowball in any future month.
+
+## 0.74.0
+
+### Minor Changes
+
+- 7411b19: In Forecast Mode, the Goals page now has the Loan Planner in its rail, below your Goals. Pay Down Goals open their linked loans and carried card balances there.
+
+## 0.73.0
+
+### Minor Changes
+
+- 76faa97: In a Zero-Based Budget, a loan can now be paired with an expense Category, so the budget sets money aside for its payment. The Category's monthly Target follows the loan's minimum payment and due day. Pair a loan when you add or edit it, or from the Loan Planner. Budget Backups are now formatVersion 15.
+
+## 0.72.0
+
+### Minor Changes
+
+- 47e1b9e: Reports has a new Cash Flow tab, in both Budget Modes. It shows income flowing through a cash pool to spending, by Category Group or Category, and to Net Savings or from a Deficit, with the balanced totals and the Savings Rate beside it. The Dashboard's Cash Flow band now links to it. Saving and exporting this report are not available yet.
+
+## 0.71.0
+
+### Minor Changes
+
+- 91c0ed3: The Loan Planner has a new Strategy Arena that compares paying off your loans and carried card balances by Avalanche and by Snowball, with an extra monthly budget, per-debt choices and a mortgage toggle.
+
+## 0.70.1
+
+### Patch Changes
+
+- 3e0dbb0: The divider between the sidebar button and the breadcrumb in the app header is now vertically centered.
+
+## 0.70.0
+
+### Minor Changes
+
+- fb07680: Detected Recurring now finds more patterns:
+  - A bill whose amount varies is still detected when a one-off charge from the same payee, such as a reconnection fee, falls between the bills. Detection leaves out at most one such charge for every six bills.
+  - A scheduled transaction hides a detected pattern only when their frequencies match. A yearly $9.99 schedule no longer hides a monthly $9.99 charge.
+
+## 0.69.2
+
+### Patch Changes
+
+- 60ce758: Reports, exports, investments and the Review Queue count now include Scheduled Transactions and loan interest that are due, even when nothing else has opened the Budget since. A Fresh Start keeps loan interest already due, and linking a loan to a Bank Connection posts what was due first.
+
+## 0.69.1
+
+### Patch Changes
+
+- e6718f6: Recurring occurrences that already posted stay paid, in the month view and in a schedule's history, after you change the Scheduled Transaction's account or move the posted transaction to another account. They used to show as Missed or drop out, and could be skipped, linked or entered a second time.
+
+  Only the main transaction of a posted transfer or split is now tied to its Scheduled Transaction, so in the public API `scheduled_transaction_id` is `null` on the other side of the transfer. Upgrading clears it from existing ones, and restoring an older backup does the same.
+
+## 0.69.0
+
+### Minor Changes
+
+- 7fdf523: The Loan Planner now tests payoff ideas on one loan or card balance without changing any data: an extra amount every month, a one-time lump sum, or a target payoff month that finds the extra payment needed. Each shows the payoff date, time saved and interest saved, compares both balance curves on a chart, and updates the Amortization Schedule.
+
+## 0.68.1
+
+### Patch Changes
+
+- 6d8efee: Links styled as outline buttons, such as the ones at the top of each Dashboard band, now show their border.
+- 4500f62: The Register draws a paperclip only on rows that have Attachments. The row action now shows an "add attachment" icon, and Viewers no longer see it.
+
+## 0.68.0
+
+### Minor Changes
+
+- 09074f7: Credit cards can now save an APR and minimum payment. Cards that carry a balance appear in the Loan Planner (in a Zero-Based Budget, only what isn't already set aside to pay them), and Pay Down Goals use a card's saved terms. Budget Backups are now formatVersion 14.
+
+### Patch Changes
+
+- 74e806d: A Fresh Start from Forecast Mode to Forecast Mode keeps the Goal filters in Saved Reports, pointing at the copied Goals.
+
+## 0.67.4
+
+### Patch Changes
+
+- 5959cb3: Resuming a Scheduled Transaction now moves it past occurrences that were already posted, skipped or linked. If it has none left, such as one that reached its end date or a one-time schedule that was entered, Resume is refused until you change its end date or next date.
+
+## 0.67.3
+
+### Patch Changes
+
+- 785ed1e: The Dashboard's Upcoming Recurring rows show the payee, account and Category in full at desktop width, with the status and Enter Now on a second line.
+
+## 0.67.2
+
+### Patch Changes
+
+- f510d8e: Keep the Dashboard Cash Flow chart's month labels apart on a phone, with or without Hide Amounts.
+
+## 0.67.1
+
+### Patch Changes
+
+- 31f351e: The Investment Account page no longer scrolls sideways on a phone: its tabs wrap to a second line.
+
+## 0.67.0
+
+### Minor Changes
+
+- 3775f76: Forecast Mode reports can be filtered by Goal, and can include Spend from Goal purchases as spending. Saved Reports keep both settings, and the drill-down marks rows linked to a Goal.
+
+## 0.66.1
+
+### Patch Changes
+
+- 578358f: Every public API `PATCH` request that changes nothing now answers `400 invalid_request`: an empty body, one with only unrecognised fields, or a transaction update with only `allow_reconciled_override`. This applies to accounts, payees, tags, transactions, targets and scheduled transactions, which used to answer as though the update had worked. Send at least one field to change.
+
+## 0.66.0
+
+### Minor Changes
+
+- 5185731: The new Loan Planner page, in both Budget Modes, shows when each open Loan Account is paid off at its minimum payment, with total interest, an Amortization Schedule, this month's estimated interest and escrow, and a switch for posting interest automatically.
+
 ## 0.65.0
 
 ### Minor Changes

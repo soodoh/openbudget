@@ -137,21 +137,23 @@ export class ScheduledTransactionService {
 		return toDtos(this.db, [requireSchedule(this.db, budgetId, scheduleId)])[0];
 	}
 
+	/**
+	 * Whether `catchUp` may have something to post, without writing. Never false
+	 * when it does; an overdue schedule on a closed account stays true.
+	 */
+	hasDue(budgetId: string, now = new Date()): boolean {
+		const { timezone } = requireBudget(this.db, budgetId);
+		const today = getTodayInTimezone(timezone, now);
+		return selectDueSchedules(this.db, budgetId, today).get() !== undefined;
+	}
+
 	catchUp(budgetId: string, now = new Date()): void {
 		this.db.transaction(
 			(tx) => {
 				const { timezone } = requireBudget(tx, budgetId);
 				const today = getTodayInTimezone(timezone, now);
 				const policy = loadReviewPolicy(tx, budgetId);
-				const due = selectSchedules(
-					tx,
-					budgetId,
-					and(
-						eq(scheduledTransaction.status, "active"),
-						eq(scheduledTransaction.autoPost, true),
-						lte(scheduledTransaction.nextDate, today),
-					),
-				).all();
+				const due = selectDueSchedules(tx, budgetId, today).all();
 				for (const schedule of due) {
 					let posting: ReturnType<typeof prepareOccurrence>;
 					try {
@@ -361,6 +363,18 @@ export class ScheduledTransactionService {
 						)
 						.run();
 					insertSplits(tx, scheduleId, splits);
+				}
+				// An explicit `nextDate` is the caller's choice, so it stands.
+				if (
+					current.status !== "active" &&
+					status === "active" &&
+					input.nextDate === undefined
+				) {
+					// Throwing here rolls back every write above.
+					moveToUnresolvedOccurrence(
+						tx,
+						requireSchedule(tx, budgetId, scheduleId),
+					);
 				}
 				return toDtos(tx, [requireSchedule(tx, budgetId, scheduleId)])[0];
 			},
@@ -820,6 +834,19 @@ type ScheduleRow = ReturnType<
 	ReturnType<typeof selectSchedules>["all"]
 >[number];
 
+/** Active auto-post schedules whose next occurrence is on or before `today`. */
+function selectDueSchedules(db: Db, budgetId: string, today: Day) {
+	return selectSchedules(
+		db,
+		budgetId,
+		and(
+			eq(scheduledTransaction.status, "active"),
+			eq(scheduledTransaction.autoPost, true),
+			lte(scheduledTransaction.nextDate, today),
+		),
+	);
+}
+
 function toDto(
 	{ closed: _closed, ...row }: ScheduleRow,
 	tags: TagReference[],
@@ -1263,13 +1290,15 @@ function writeOccurrence(
 		reconciled: false,
 		reviewStatus: review.reviewStatus,
 		reviewerId: review.reviewerId,
-		scheduledTransactionId: schedule.id,
 		entryKind: "normal",
 	} as const;
-	const entries = [
+	const entries: (typeof transaction.$inferInsert)[] = [
 		{
 			...occurrence,
 			id: transactionId,
+			// Only this primary row: a transfer counterpart never resolves the
+			// occurrence on its own.
+			scheduledTransactionId: schedule.id,
 			accountId: account.id,
 			amount: schedule.amount,
 			payeeId: destination ? null : schedule.payeeId,
@@ -1372,15 +1401,14 @@ function scheduledReview(
 	});
 }
 
-function advanceOccurrence(db: Db, schedule: ScheduleRow): OccurrenceResult {
-	// Occurrences with a live posted ledger row, Skip, or live Link are
-	// resolved: the next one is the first after them. A posted one lies ahead
-	// when entered early, or once an undo (or an edit) moved `nextDate` back
-	// before it; if its ledger row was deleted, `resolvedDates` omits it so it
-	// is due again.
-	const recorded = loadRecordedOccurrences(db, [schedule], {
-		after: schedule.nextDate,
-	}).resolvedDates(schedule.id);
+/**
+ * The first occurrence after `nextDate` that is not in `resolved`, or null when
+ * the schedule has none left on or before `endDate`.
+ */
+function followingUnresolvedDate(
+	schedule: ScheduleRow,
+	resolved: ReadonlySet<Day>,
+): Day | null {
 	const anchorDay = schedule.anchorDay ?? dayOfMonth(schedule.nextDate);
 	let nextDate: Day | null = schedule.nextDate;
 	do {
@@ -1392,13 +1420,29 @@ function advanceOccurrence(db: Db, schedule: ScheduleRow): OccurrenceResult {
 		);
 	} while (
 		nextDate !== null &&
-		recorded.has(nextDate) &&
+		resolved.has(nextDate) &&
 		(schedule.endDate === null || nextDate <= schedule.endDate)
 	);
-	if (
-		nextDate === null ||
-		(schedule.endDate !== null && nextDate > schedule.endDate)
-	) {
+	return nextDate !== null &&
+		schedule.endDate !== null &&
+		nextDate > schedule.endDate
+		? null
+		: nextDate;
+}
+
+function advanceOccurrence(db: Db, schedule: ScheduleRow): OccurrenceResult {
+	// Occurrences with a live posted ledger row, Skip, or live Link are
+	// resolved: the next one is the first after them. A posted one lies ahead
+	// when entered early, or once an undo (or an edit) moved `nextDate` back
+	// before it; if its ledger row was deleted, `resolvedDates` omits it so it
+	// is due again.
+	const nextDate = followingUnresolvedDate(
+		schedule,
+		loadRecordedOccurrences(db, [schedule], {
+			after: schedule.nextDate,
+		}).resolvedDates(schedule.id),
+	);
+	if (nextDate === null) {
 		db.update(scheduledTransaction)
 			.set({ status: "ended" })
 			.where(eq(scheduledTransaction.id, schedule.id))
@@ -1410,4 +1454,27 @@ function advanceOccurrence(db: Db, schedule: ScheduleRow): OccurrenceResult {
 		.where(eq(scheduledTransaction.id, schedule.id))
 		.run();
 	return { nextDate, completed: false };
+}
+
+/**
+ * Keeps a schedule becoming active on an unresolved occurrence: a resolved
+ * `nextDate` (as a schedule that ran out of occurrences has) moves to the next
+ * unresolved one, and 409s when none is left.
+ */
+function moveToUnresolvedOccurrence(db: Db, schedule: ScheduleRow): void {
+	const resolved = loadRecordedOccurrences(db, [schedule]).resolvedDates(
+		schedule.id,
+	);
+	if (!resolved.has(schedule.nextDate)) return;
+	const nextDate = followingUnresolvedDate(schedule, resolved);
+	if (nextDate === null) {
+		throw new ServiceError(
+			409,
+			"This schedule has no occurrences left. Change its end date or next date to resume it.",
+		);
+	}
+	db.update(scheduledTransaction)
+		.set({ nextDate })
+		.where(eq(scheduledTransaction.id, schedule.id))
+		.run();
 }

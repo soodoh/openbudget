@@ -49,6 +49,8 @@ export function ReportCommandBar({
 	savedReports,
 	saveReport,
 	filters,
+	grouping,
+	spendFromGoal,
 	comparison,
 	exportControl,
 }: {
@@ -57,13 +59,17 @@ export function ReportCommandBar({
 	onPeriodChange: (period: ReportPeriod) => void;
 	/** The menu that loads Saved Reports. */
 	savedReports: React.ReactNode;
-	/** The control that saves the report, for the members who can. */
+	/** The control that saves the report, for the members and reports that can. */
 	saveReport: React.ReactNode;
 	/** The filter control. */
 	filters: React.ReactNode;
+	/** The control that groups the report's rows, on the reports that put it here. */
+	grouping: React.ReactNode;
+	/** The Include Spend from Goal control, on the reports it applies to. */
+	spendFromGoal: React.ReactNode;
 	/** The control for what headline figures are compared with. */
 	comparison: React.ReactNode;
-	/** The control that downloads the report. */
+	/** The control that downloads the report, on the reports that can be. */
 	exportControl: React.ReactNode;
 }) {
 	return (
@@ -83,6 +89,9 @@ export function ReportCommandBar({
 			{/* Ahead of the filters: a phone has room for it beside the dates. */}
 			{exportControl}
 			{filters}
+			{spendFromGoal}
+			{/* Beside the comparison: a phone has room for both on one line. */}
+			{grouping}
 			{comparison}
 		</section>
 	);

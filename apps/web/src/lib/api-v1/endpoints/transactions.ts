@@ -21,6 +21,7 @@ import {
 import {
 	type ApiV1BudgetAccess,
 	ApiV1Error,
+	changesSomething,
 	dataEnvelope,
 	defineBudgetEndpoint,
 	SERVICE_ERROR_CODES,
@@ -96,7 +97,12 @@ export const apiV1TransactionSchema = apiV1Component(
 				.string()
 				.nullable()
 				.describe("The transaction on the other side of a transfer"),
-			scheduled_transaction_id: z.string().nullable(),
+			scheduled_transaction_id: z
+				.string()
+				.nullable()
+				.describe(
+					"The scheduled transaction that posted this one; null on the other side of a transfer it posted",
+				),
 			import_id: z.string().nullable(),
 			entry_kind: z
 				.enum(ENTRY_KINDS)
@@ -420,27 +426,29 @@ function ingestBatch(
 	return { created, duplicates, errors };
 }
 
-const updateBody = optionalFields.extend({
-	account_id: id.optional().describe("Moves it to this account"),
-	splits: z
-		.array(
-			splitLine.extend({
-				id: id
-					.optional()
-					.describe("Keeps this existing line (and any transfer it makes)"),
-			}),
-		)
-		.optional()
-		.describe(
-			"Replaces every split line. Send an empty array to stop splitting",
-		),
-	allow_reconciled_override: z
-		.boolean()
-		.optional()
-		.describe(
-			"Required to change a reconciled transaction. Unclearing it or moving it to another account also unreconciles it",
-		),
-});
+const updateBody = optionalFields
+	.extend({
+		account_id: id.optional().describe("Moves it to this account"),
+		splits: z
+			.array(
+				splitLine.extend({
+					id: id
+						.optional()
+						.describe("Keeps this existing line (and any transfer it makes)"),
+				}),
+			)
+			.optional()
+			.describe(
+				"Replaces every split line. Send an empty array to stop splitting",
+			),
+		allow_reconciled_override: z
+			.boolean()
+			.optional()
+			.describe(
+				"Required to change a reconciled transaction. Unclearing it or moving it to another account also unreconciles it",
+			),
+	})
+	.refine(...changesSomething("allow_reconciled_override"));
 
 const transactionIdParams = z.object({
 	budgetId: z.string().min(1),

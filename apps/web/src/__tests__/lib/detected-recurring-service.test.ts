@@ -214,6 +214,7 @@ describe("DetectedRecurringService", () => {
 				"budget",
 				{ patternKey, frequency: "monthly", autoPost: true, ...input },
 				role,
+				"u",
 				NOW,
 			);
 		}
@@ -255,6 +256,9 @@ describe("DetectedRecurringService", () => {
 				nextDate: "2026-03-24",
 			});
 			expect(detectedKeys()).toEqual([APPLE_299]);
+			expect(() => promote(APPLE_999)).toThrow(
+				expect.objectContaining({ status: 404 }),
+			);
 		});
 
 		it("drops a varying-amount stream out of detection once promoted, on another frequency too", () => {
@@ -301,6 +305,7 @@ describe("DetectedRecurringService", () => {
 					autoPost: true,
 				},
 				"editor",
+				"u",
 				february,
 			);
 

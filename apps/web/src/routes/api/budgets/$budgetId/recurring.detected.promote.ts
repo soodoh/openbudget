@@ -24,7 +24,12 @@ export const Route = createFileRoute(
 						promoteDetectedRecurringInput,
 						await readLedgerJson(request),
 					);
-					return service.promote(budgetId, input, access.budgetRole);
+					return service.promote(
+						budgetId,
+						input,
+						access.budgetRole,
+						access.user.id,
+					);
 				}, 201),
 		},
 	},

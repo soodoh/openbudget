@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as schema from "@/db/schema";
 import { isLoanAccountType, LOAN_ACCOUNT_TYPES } from "@/lib/contracts/common";
 import { BACKUP_FORMAT_VERSION } from "@/lib/contracts/export";
+import type { CreateScheduledInput } from "@/lib/contracts/planning";
 import { generateId } from "@/lib/id";
 import { commitNormalizedImport } from "@/lib/migration/commit";
 import {
@@ -2327,6 +2328,104 @@ describe("Migration Import: Scheduled Transactions and Account Balance Snapshots
 		expect(linked).toEqual(Array(3).fill(restoredSchedule.id));
 	});
 
+	it("restores a backup that named the schedule on transfer counterparts too with only the primary rows posted", async () => {
+		const { budget, checking, landlordId } = seedRentBudget();
+		const savings = new AccountService(db).create(budget.id, {
+			name: "Savings",
+			type: "savings",
+		});
+		const post = (input: Partial<CreateScheduledInput>) => {
+			const { id } = schedules.create(budget.id, {
+				accountId: checking.id,
+				frequency: "monthly",
+				nextDate: "2026-03-01",
+				amount: -500,
+				autoPost: false,
+				...input,
+			});
+			schedules.postOccurrence(budget.id, id, "2026-03-01");
+			return id;
+		};
+		post({ memo: "Plain", transferAccountId: savings.id });
+		const swapped = post({ memo: "Swapped", transferAccountId: savings.id });
+		schedules.update(budget.id, swapped, {
+			accountId: savings.id,
+			transferAccountId: checking.id,
+		});
+		const split = post({
+			memo: "Split",
+			splits: [
+				{ amount: -300, transferAccountId: savings.id },
+				{ amount: -200 },
+			],
+		});
+		schedules.update(budget.id, split, {
+			accountId: savings.id,
+			splits: [
+				{ amount: -300, transferAccountId: checking.id },
+				{ amount: -200 },
+			],
+		});
+		// Plain inflows to Savings, each edited into the matching transfer from
+		// Checking after posting: that row is still the primary one.
+		for (const reversed of [
+			post({ memo: "Reversed", accountId: savings.id, amount: 500 }),
+			post({
+				memo: "Reversed with Payee",
+				accountId: savings.id,
+				amount: 500,
+				payeeId: landlordId,
+			}),
+		])
+			schedules.update(budget.id, reversed, {
+				accountId: checking.id,
+				transferAccountId: savings.id,
+				amount: -500,
+			});
+
+		const backup = JSON.parse(backupOf(budget.id));
+		type Row = {
+			id: string;
+			transferTransactionId: string | null;
+			scheduledTransactionId: string | null;
+		};
+		const rows = new Map<string, Row>(
+			backup.transactions.map((row: Row) => [row.id, row]),
+		);
+		// Older versions named the schedule on every row of a posting.
+		for (const row of rows.values())
+			row.scheduledTransactionId ??=
+				rows.get(row.transferTransactionId ?? "")?.scheduledTransactionId ??
+				null;
+
+		const restored = await service.commit(restorerId, {
+			source: SOURCE,
+			contents: JSON.stringify(backup),
+			name: "Restored",
+		});
+
+		const memos = new Map(
+			schedules.list(restored.id).map(({ id, memo }) => [id, memo]),
+		);
+		expect(
+			new TransactionService(db)
+				.list(restored.id)
+				.transactions.filter((row) => row.scheduledTransactionId !== null)
+				.map((row) => [
+					memos.get(row.scheduledTransactionId ?? ""),
+					row.accountName,
+					row.amount,
+				])
+				.sort(),
+		).toEqual([
+			["Plain", "Checking", -500],
+			["Reversed with Payee", "Savings", 500],
+			["Reversed", "Savings", 500],
+			["Split", "Checking", -500],
+			["Swapped", "Checking", -500],
+		]);
+	});
+
 	describe("a backup older than the posting history", () => {
 		it.each([2, 3, 4])(
 			"still restores a formatVersion %i backup, with its schedules but no posting history",
@@ -2839,10 +2938,6 @@ describe("Migration Import: Scheduled Transactions and Account Balance Snapshots
 	it("restores a formatVersion 7 backup without valuationMode or cashSettlementBalance and round-trips formatVersion 8 Investment Accounts", async () => {
 		const source = seedWorkedExample(db, ownerId);
 		const v7 = backupAtVersion(JSON.parse(backupOf(source.budget.id)), 7);
-		for (const row of v7.accounts as Record<string, unknown>[]) {
-			delete row.valuationMode;
-			delete row.cashSettlementBalance;
-		}
 		const v7Preview = await service.preview({
 			source: SOURCE,
 			contents: JSON.stringify(v7),
@@ -3235,16 +3330,6 @@ describe("Migration Import: Scheduled Transactions and Account Balance Snapshots
 
 			it("restores a formatVersion 12 backup with it on, starting after the restore day", async () => {
 				const v12 = backupAtVersion(backUpLoans(), 12);
-				v12.loanAccountProfiles = (
-					v12.loanAccountProfiles as Record<string, unknown>[]
-				).map(
-					({
-						autoInterestEnabled: _enabled,
-						interestStartsAfter: _startsAfter,
-						lastInterestPostedMonth: _month,
-						...row
-					}) => row,
-				);
 
 				expect(await restoreLoans(v12)).toEqual({
 					restored: [
@@ -3257,6 +3342,233 @@ describe("Migration Import: Scheduled Transactions and Account Balance Snapshots
 					],
 				});
 			});
+		});
+
+		describe("Paired Category", () => {
+			/** The worked example with a $400.00 loan paired with Groceries. */
+			function backUpPairedLoan() {
+				const source = seedWorkedExample(db, ownerId);
+				const group = new CategoryService(db).createGroup(source.budget.id, {
+					name: "Debt",
+				});
+				new AccountService(db).create(source.budget.id, {
+					name: "Car Loan",
+					type: "loan_auto",
+					loanTerms: { minimumPayment: 40_000, paymentDueDay: 15 },
+					pairing: {
+						newCategory: { groupId: group.id, name: "Car Payment" },
+						targetAmount: 45_000,
+					},
+				});
+				return JSON.parse(backupOf(source.budget.id));
+			}
+
+			type Rows = Record<string, unknown>[];
+			const editRows = (
+				backup: Record<string, unknown>,
+				section: string,
+				changes: Record<string, unknown>,
+				matches: (row: Record<string, unknown>) => boolean = () => true,
+			) => ({
+				...backup,
+				[section]: (backup[section] as Rows).map((row) =>
+					matches(row) ? { ...row, ...changes } : row,
+				),
+			});
+
+			async function restore(backup: Record<string, unknown>) {
+				const { id } = await service.commit(restorerId, {
+					source: SOURCE,
+					contents: JSON.stringify(backup),
+					name: "Restored",
+				});
+				const categoryId = new CategoryService(db)
+					.listCategories(id)
+					.find(({ name }) => name === "Car Payment")?.id;
+				const loan = new AccountService(db)
+					.list(id)
+					.find(({ name }) => name === "Car Loan");
+				return { categoryId, loan, id };
+			}
+
+			it("round-trips the pairing, which still holds the restored Target", async () => {
+				const { id, categoryId = "", loan } = await restore(backUpPairedLoan());
+
+				expect(loan?.pairedCategoryId).toBe(categoryId);
+				expect(() =>
+					new TargetService(db).delete(id, categoryId, "owner"),
+				).toThrow("Car Loan");
+			});
+
+			it("restores a formatVersion 14 backup unpaired, with its Target", async () => {
+				const v14 = backupAtVersion(backUpPairedLoan(), 14);
+
+				const { id, categoryId, loan } = await restore(v14);
+
+				expect(loan?.pairedCategoryId).toBeNull();
+				expect(new TargetService(db).list(id)).toContainEqual(
+					expect.objectContaining({ categoryId, amount: 45_000 }),
+				);
+			});
+
+			it.each<[string, (backup: Record<string, unknown>) => unknown, string]>([
+				[
+					"in a Forecast Budget",
+					(backup) => ({
+						...backup,
+						budget: { ...(backup.budget as object), mode: "forecast" },
+					}),
+					"only available in Zero-Based Mode",
+				],
+				[
+					"with a missing Category",
+					(backup) =>
+						editRows(backup, "loanAccountProfiles", {
+							pairedCategoryId: "gone",
+						}),
+					"refers to a missing Category (gone)",
+				],
+				[
+					"on a closed loan",
+					(backup) =>
+						editRows(
+							backup,
+							"accounts",
+							{ closed: true },
+							({ name }) => name === "Car Loan",
+						),
+					"A closed loan can't be paired",
+				],
+				[
+					"whose Target is below the minimum",
+					(backup) =>
+						editRows(backup, "loanAccountProfiles", { minimumPayment: 45_001 }),
+					"can't be less than the loan's minimum payment",
+				],
+				[
+					"without a Target",
+					(backup) => ({ ...backup, targets: [], targetSnoozes: [] }),
+					"has no Target",
+				],
+				[
+					"with a Credit Card Payment Category",
+					(backup) =>
+						editRows(backup, "loanAccountProfiles", {
+							pairedCategoryId: (backup.categories as Rows).find(
+								({ linkedAccountId }) => linkedAccountId !== null,
+							)?.id,
+						}),
+					"A Credit Card Payment Category can't be paired",
+				],
+				[
+					"shared by two loans",
+					(backup) => {
+						const [profile] = backup.loanAccountProfiles as Rows;
+						const loan = (backup.accounts as Rows).find(
+							({ name }) => name === "Car Loan",
+						);
+						return {
+							...backup,
+							accounts: [
+								...(backup.accounts as Rows),
+								{ ...loan, id: "van", name: "Van" },
+							],
+							loanAccountProfiles: [profile, { ...profile, accountId: "van" }],
+						};
+					},
+					"Two loans are paired with the same Category",
+				],
+			])("refuses a pairing %s", async (_case, damage, message) => {
+				const preview = await service.preview({
+					source: SOURCE,
+					contents: JSON.stringify(damage(backUpPairedLoan())),
+				});
+
+				expect(preview.canCommit).toBe(false);
+				expect(preview.errors.join(" ")).toContain(message);
+			});
+		});
+
+		describe("credit card terms", () => {
+			const CARD_TERMS = { aprBasisPoints: 1999, minimumPayment: 12_000 };
+
+			/** The worked example's Visa with saved terms, backed up. */
+			function backUpCard() {
+				const source = seedWorkedExample(db, ownerId);
+				const accounts = new AccountService(db);
+				const visa = accounts
+					.list(source.budget.id)
+					.find(({ name }) => name === "Visa");
+				accounts.update(source.budget.id, visa?.id ?? "", {
+					cardTerms: CARD_TERMS,
+				});
+				return JSON.parse(backupOf(source.budget.id));
+			}
+
+			/** Each restored account's card terms, by name. */
+			async function restoredCardTerms(backup: Record<string, unknown>) {
+				const { id } = await service.commit(restorerId, {
+					source: SOURCE,
+					contents: JSON.stringify(backup),
+					name: "Restored",
+				});
+				return Object.fromEntries(
+					new AccountService(db)
+						.list(id)
+						.map(({ name, cardTerms }) => [name, cardTerms]),
+				);
+			}
+
+			const editVisa = (
+				backup: Record<string, unknown>,
+				changes: Record<string, unknown>,
+				name = "Visa",
+			) => ({
+				...backup,
+				accounts: (backup.accounts as Record<string, unknown>[]).map((row) =>
+					row.name === name ? { ...row, ...changes } : row,
+				),
+			});
+
+			it("round-trips them", async () => {
+				expect(await restoredCardTerms(backUpCard())).toMatchObject({
+					Visa: CARD_TERMS,
+					Checking: null,
+				});
+			});
+
+			it("restores a formatVersion 13 backup, which has none", async () => {
+				const v13 = backupAtVersion(backUpCard(), 13);
+
+				expect(await restoredCardTerms(v13)).toMatchObject({ Visa: null });
+			});
+
+			it.each<[string, Record<string, unknown>, string, string]>([
+				["only an APR", { cardMinimumPayment: null }, "Visa", "minimumPayment"],
+				[
+					"out of range",
+					{ cardAprBasisPoints: 10_001 },
+					"Visa",
+					"APR cannot exceed 100%",
+				],
+				[
+					"on an account that isn't a card",
+					{ cardAprBasisPoints: 1999, cardMinimumPayment: 100 },
+					"Checking",
+					"Card terms apply only to credit card Budget Accounts",
+				],
+			])(
+				"refuses a backup whose card terms are %s",
+				async (_label, changes, name, message) => {
+					const preview = await service.preview({
+						source: SOURCE,
+						contents: JSON.stringify(editVisa(backUpCard(), changes, name)),
+					});
+
+					expect(preview.canCommit).toBe(false);
+					expect(preview.errors.join(" ")).toContain(message);
+				},
+			);
 		});
 
 		it("restores a formatVersion 11 backup, and rejects a v11 file that has loan profiles", async () => {

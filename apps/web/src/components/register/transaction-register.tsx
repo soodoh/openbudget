@@ -9,6 +9,7 @@ import {
 	Circle,
 	Eye,
 	EyeOff,
+	FilePlus,
 	Lock,
 	MessageSquare,
 	Paperclip,
@@ -1262,15 +1263,17 @@ function TransactionRegisterInner({
 																</Tooltip>
 															)}
 
-															<Button
-																type="button"
-																variant="ghost"
-																size="icon-xs"
-																aria-label={`Attachments for ${tx.payeeName ?? tx.id}`}
-																onClick={() => setAttachmentsRow(tx)}
-															>
-																<Paperclip className="size-3.5" />
-															</Button>
+															{canEdit && (
+																<Button
+																	type="button"
+																	variant="ghost"
+																	size="icon-xs"
+																	aria-label={`Add attachment for ${tx.payeeName ?? tx.id}`}
+																	onClick={() => setAttachmentsRow(tx)}
+																>
+																	<FilePlus className="size-3.5" />
+																</Button>
+															)}
 
 															<Button
 																type="button"

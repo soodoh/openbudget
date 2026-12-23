@@ -678,6 +678,12 @@ export const financialAccount = sqliteTable(
 			.notNull()
 			.default(0),
 		sortOrder: integer("sort_order").notNull().default(0),
+		/**
+		 * A credit card **Budget Account**'s optional terms: both set, or both
+		 * null as on every other account.
+		 */
+		cardAprBasisPoints: integer("card_apr_basis_points"),
+		cardMinimumPayment: integer("card_minimum_payment"),
 		/** Member Attribution: `null` is Shared. */
 		attributedUserId: attributedUserColumn(),
 		updatedRevision: updatedRevision(),
@@ -697,40 +703,55 @@ export const financialAccount = sqliteTable(
 
 /**
  * A **Loan Account**'s terms and auto-interest state, 1:1 with its `loan_*`
- * account: every one has a row and no other account does (`saveLoanProfile`).
+ * account: every one has a row and no other account does (`openLoanProfile`).
  */
-export const loanAccountProfile = sqliteTable("loan_account_profile", {
-	accountId: text("account_id")
-		.primaryKey()
-		.references(() => financialAccount.id, { onDelete: "cascade" }),
-	aprBasisPoints: integer("apr_basis_points").notNull().default(0),
-	/** Everything due each month, `monthlyEscrowFees` included. */
-	minimumPayment: integer("minimum_payment").notNull().default(0),
-	monthlyEscrowFees: integer("monthly_escrow_fees").notNull().default(0),
-	/** Day of the month, 1 to 31. */
-	paymentDueDay: integer("payment_due_day").notNull().default(1),
-	/** Whether each due date posts that month's interest, escrow and fees. */
-	autoInterestEnabled: integer("auto_interest_enabled", { mode: "boolean" })
-		.notNull()
-		.default(true),
-	/**
-	 * `YYYY-MM-DD`: only due dates after this day post. Null only for a loan
-	 * older than this column, which starts after the day of `updatedAt`.
-	 */
-	interestStartsAfter: text("interest_starts_after"),
-	/**
-	 * `YYYY-MM`: the last month catch-up handled, by posting or by finding
-	 * nothing to post. It is never posted again. Null until the first one.
-	 */
-	lastInterestPostedMonth: text("last_interest_posted_month"),
-	createdAt: integer("created_at", { mode: "timestamp_ms" })
-		.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
-		.notNull(),
-	updatedAt: integer("updated_at", { mode: "timestamp_ms" })
-		.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
-		.$onUpdate(() => new Date())
-		.notNull(),
-});
+export const loanAccountProfile = sqliteTable(
+	"loan_account_profile",
+	{
+		accountId: text("account_id")
+			.primaryKey()
+			.references(() => financialAccount.id, { onDelete: "cascade" }),
+		/**
+		 * Zero-Based Mode only: the loan's **Paired Category**, whose Target
+		 * `loan-category-pairing.ts` keeps in line with the terms.
+		 */
+		pairedCategoryId: text("paired_category_id").references(() => category.id, {
+			onDelete: "set null",
+		}),
+		aprBasisPoints: integer("apr_basis_points").notNull().default(0),
+		/** Everything due each month, `monthlyEscrowFees` included. */
+		minimumPayment: integer("minimum_payment").notNull().default(0),
+		monthlyEscrowFees: integer("monthly_escrow_fees").notNull().default(0),
+		/** Day of the month, 1 to 31. */
+		paymentDueDay: integer("payment_due_day").notNull().default(1),
+		/** Whether each due date posts that month's interest, escrow and fees. */
+		autoInterestEnabled: integer("auto_interest_enabled", { mode: "boolean" })
+			.notNull()
+			.default(true),
+		/**
+		 * `YYYY-MM-DD`: only due dates after this day post. Null only for a loan
+		 * older than this column, which starts after the day of `updatedAt`.
+		 */
+		interestStartsAfter: text("interest_starts_after"),
+		/**
+		 * `YYYY-MM`: the last month catch-up handled, by posting or by finding
+		 * nothing to post. It is never posted again. Null until the first one.
+		 */
+		lastInterestPostedMonth: text("last_interest_posted_month"),
+		createdAt: integer("created_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+		updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.$onUpdate(() => new Date())
+			.notNull(),
+	},
+	(table) => [
+		uniqueIndex("loan_account_profile_paired_category_id_unique").on(
+			table.pairedCategoryId,
+		),
+	],
+);
 
 export const userStarredAccount = sqliteTable(
 	"user_starred_account",
@@ -1080,6 +1101,10 @@ export const transaction = sqliteTable(
 			.notNull()
 			.default(false),
 		transferTransactionId: text("transfer_transaction_id"),
+		/**
+		 * The schedule that posted this row. Only a posting's primary row has it,
+		 * never a transfer or split-transfer counterpart.
+		 */
 		scheduledTransactionId: text("scheduled_transaction_id").references(
 			() => scheduledTransaction.id,
 			{ onDelete: "set null" },

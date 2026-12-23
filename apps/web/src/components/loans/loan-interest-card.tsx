@@ -4,7 +4,7 @@ import { useFormatAmount } from "@/lib/hide-amounts";
 import { useUpdateAccount } from "@/lib/hooks/use-accounts";
 import { useBankAccountLinks } from "@/lib/hooks/use-bank-sync";
 import { monthlyInterest } from "@/lib/planning/loan-interest";
-import { hasTerms, type PlannerLoan } from "./use-planner-loans";
+import { hasTerms, type PlannerLoanAccount } from "./use-planner-loans";
 
 const MANUAL_DEFAULT =
 	"On by default for a manual loan, because nothing else records the lender's interest. When on, each due day adds interest, escrow and fees.";
@@ -25,7 +25,7 @@ export function LoanInterestCard({
 	readOnly,
 }: {
 	budgetId: string;
-	loan: PlannerLoan;
+	loan: PlannerLoanAccount;
 	currency: string;
 	readOnly: boolean;
 }) {

@@ -243,7 +243,9 @@ it("keeps the filters across both views", async () => {
 	await expect.element(home).toBeVisible();
 	await expect.element(food).not.toBeInTheDocument();
 	// Food's legend entry is gone, so focus stays on the report.
-	await expect.element(page.getByRole("tabpanel")).toHaveFocus();
+	await expect
+		.element(page.getByRole("tabpanel", { name: "Spending Trends" }))
+		.toHaveFocus();
 	await cells(groupTable, "Home").first().getByRole("button").click();
 	await expect.element(drawer).toBeVisible();
 	await expect
@@ -310,7 +312,13 @@ it("says when there is no spending", async () => {
 	await expect
 		.element(page.getByText("No spending in this date range."))
 		.toBeVisible();
-	await expect.element(page.getByRole("table")).not.toBeInTheDocument();
+	await expect
+		.element(
+			page
+				.getByRole("tabpanel", { name: "Spending Trends" })
+				.getByRole("table"),
+		)
+		.not.toBeInTheDocument();
 });
 
 it("masks every amount under Hide Amounts and keeps the proportions", async () => {

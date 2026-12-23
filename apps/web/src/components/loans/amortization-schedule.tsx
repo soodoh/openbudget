@@ -1,7 +1,13 @@
 import { useState } from "react";
 import { formatGoalMonth } from "@/components/goals/goal-projection-chart";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+	Card,
+	CardContent,
+	CardDescription,
+	CardHeader,
+	CardTitle,
+} from "@/components/ui/card";
 import { useFormatAmount } from "@/lib/hide-amounts";
 import type { AmortizationRow } from "@/lib/planning/loan-planner";
 
@@ -14,24 +20,36 @@ const COLUMNS = [
 	["endingBalance", "Ending Balance"],
 ] as const;
 
-/** A loan's payments month by month: the first year, or all of them. */
+/**
+ * A debt's payments month by month: the first year, or all of them. `plan` says
+ * which payments they are.
+ */
 export function AmortizationSchedule({
 	loanName,
 	schedule,
+	plan,
 	currency,
+	showEscrow,
 }: {
 	loanName: string;
+	plan: string;
 	schedule: readonly AmortizationRow[];
 	currency: string;
+	/** False for a debt that can't have escrow or fees. */
+	showEscrow: boolean;
 }) {
 	const formatAmount = useFormatAmount();
 	const [showAll, setShowAll] = useState(false);
 	const rows = showAll ? schedule : schedule.slice(0, PREVIEW_MONTHS);
+	const columns = COLUMNS.filter(([key]) => showEscrow || key !== "escrow");
 
 	return (
 		<Card>
 			<CardHeader>
 				<CardTitle className="text-sm">Amortization Schedule</CardTitle>
+				<CardDescription data-testid="schedule-plan" className="text-xs">
+					{plan}
+				</CardDescription>
 			</CardHeader>
 			<CardContent className="space-y-3">
 				<div className="overflow-x-auto">
@@ -44,7 +62,7 @@ export function AmortizationSchedule({
 								<th scope="col" className="py-1.5 pr-3 text-left font-medium">
 									Month
 								</th>
-								{COLUMNS.map(([key, label]) => (
+								{columns.map(([key, label]) => (
 									<th
 										key={key}
 										scope="col"
@@ -64,7 +82,7 @@ export function AmortizationSchedule({
 									>
 										{formatGoalMonth(row.month)}
 									</th>
-									{COLUMNS.map(([key]) => (
+									{columns.map(([key]) => (
 										<td key={key} className="py-1.5 pl-3 text-right">
 											{formatAmount(row[key], currency)}
 										</td>

@@ -20,7 +20,10 @@ describe("BudgetService", () => {
 
 	beforeEach(() => {
 		db = createTestDb();
-		service = new BudgetService(db);
+		// Before the first fixture schedule, so a Fresh Start posts none of them.
+		service = new BudgetService(db, {
+			now: () => new Date("2026-02-28T12:00:00Z"),
+		});
 		userId = generateId();
 
 		// Seed a test user (required by FK on budget.createdBy)

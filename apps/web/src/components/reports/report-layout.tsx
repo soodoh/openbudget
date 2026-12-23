@@ -3,8 +3,10 @@ import {
 	ReportComparedDates,
 	type ReportMeasure,
 } from "@/components/reports/report-comparison";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import type { CashFlowGrouping } from "@/lib/contracts/cash-flow";
 import type { BudgetMode, Day, Month } from "@/lib/contracts/common";
 import type {
 	ReportComparison,
@@ -17,6 +19,7 @@ import type {
 	ReportPeriod,
 } from "@/lib/contracts/report-period";
 import { useFormatAmount } from "@/lib/hide-amounts";
+import { cn } from "@/lib/utils";
 
 export type ReportProps = {
 	budgetId: string;
@@ -31,9 +34,15 @@ export type ReportProps = {
 	/** The chosen grouping, for the reports that offer one. */
 	grouping: ReportGroupingMode;
 	onGroupingChange: (grouping: ReportGroupingMode) => void;
+	/** Cash Flow: what its spending side shows a band for. */
+	cashFlowGrouping: CashFlowGrouping;
 	/** Income vs. Expense: whether its averages cover unfinished months. */
 	includeCurrentMonth: boolean;
 	onIncludeCurrentMonthChange: (include: boolean) => void;
+	/** Turns on Include Spend from Goal, from a report that is empty without it. */
+	onIncludeSpendFromGoal: () => void;
+	/** Sets Include Spend from Goal, from a report that has its control. */
+	onSpendFromGoalChange: (include: boolean) => void;
 };
 
 const monthFormatter = new Intl.DateTimeFormat("en-US", {
@@ -98,13 +107,59 @@ export function ReportError({ error }: { error: Error }) {
 	);
 }
 
-export function ReportEmpty({ children }: { children: React.ReactNode }) {
+export function ReportEmpty({
+	children,
+	onIncludeSpendFromGoal,
+}: {
+	children: React.ReactNode;
+	/** Offered when only Spend from Goal purchases are left out of the report. */
+	onIncludeSpendFromGoal?: () => void;
+}) {
 	return (
 		<Card>
 			<CardContent className="py-5 text-center text-muted-foreground">
 				{children}
+				{onIncludeSpendFromGoal && (
+					<div className="mt-3 space-y-2">
+						<p>Spend from Goal purchases match, but they are left out.</p>
+						<Button
+							type="button"
+							variant="outline"
+							size="sm"
+							onClick={onIncludeSpendFromGoal}
+						>
+							Turn on Include Spend from Goal
+						</Button>
+					</div>
+				)}
 			</CardContent>
 		</Card>
+	);
+}
+
+/** The Include Spend from Goal control. Forecast Mode only. */
+export function SpendFromGoalCheckbox({
+	filters,
+	onChange,
+	className,
+	...props
+}: {
+	filters: ReportFilters;
+	onChange: (include: boolean) => void;
+	className?: string;
+	"aria-describedby"?: string;
+}) {
+	return (
+		<label className={cn("inline-flex items-center gap-2 text-sm", className)}>
+			<input
+				type="checkbox"
+				className="size-4 rounded border-input accent-primary"
+				checked={filters.includeSpendFromGoal === true}
+				onChange={(event) => onChange(event.target.checked)}
+				{...props}
+			/>
+			Include Spend from Goal
+		</label>
 	);
 }
 
@@ -113,14 +168,17 @@ export function ReportBody({
 	range,
 	children,
 }: {
-	range: ReportDateRange;
+	/** Left out while it loads, by a report that shows controls meanwhile. */
+	range: ReportDateRange | undefined;
 	children: React.ReactNode;
 }) {
 	return (
 		<div className="space-y-4">
-			<p className="text-sm text-muted-foreground">
-				{formatReportDateRange(range)}
-			</p>
+			{range && (
+				<p className="text-sm text-muted-foreground">
+					{formatReportDateRange(range)}
+				</p>
+			)}
 			{children}
 		</div>
 	);

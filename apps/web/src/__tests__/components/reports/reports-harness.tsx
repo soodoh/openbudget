@@ -11,6 +11,7 @@ import { expect, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { AmountsWorkspace } from "@/__tests__/components/amounts-workspace";
+import { cashFlowStub } from "@/__tests__/components/reports/cash-flow-stub";
 import { drillDownStub } from "@/__tests__/components/reports/drill-down-stub";
 import { incomeExpenseStub } from "@/__tests__/components/reports/income-expense-stub";
 import { netWorthStub } from "@/__tests__/components/reports/net-worth-stub";
@@ -77,12 +78,20 @@ const TAGS = [
 ];
 export const ANA = { userId: "ana", name: "Ana" };
 export const BEN = { userId: "ben", name: "Ben" };
+const GOALS = [
+	{ id: "japan", name: "Japan Trip", isArchived: false },
+	{ id: "car", name: "Old Car", isArchived: true },
+];
 const PAYEES = [
 	{ id: "cafe", name: "Cafe", isHidden: false },
 	{ id: "store-b", name: "Store B", isHidden: true },
 ];
 
-export async function renderReports() {
+export async function renderReports({
+	mode = "zero_based",
+}: {
+	mode?: BudgetMode;
+} = {}) {
 	const client = new QueryClient({
 		defaultOptions: { queries: { retry: false } },
 	});
@@ -93,7 +102,7 @@ export async function renderReports() {
 					budgetId="report-budget"
 					currency="USD"
 					timezone="America/Los_Angeles"
-					mode="zero_based"
+					mode={mode}
 					readOnly={false}
 				/>
 			</AmountsWorkspace>
@@ -183,6 +192,7 @@ export const requestUrl = (report: string, query: string) =>
 
 /** One line per report; its types, default response and handler are its file's. */
 const REPORT_STUBS = {
+	"cash-flow": cashFlowStub,
 	"drill-down": drillDownStub,
 	"income-expense": incomeExpenseStub,
 	"net-worth": netWorthStub,
@@ -249,6 +259,7 @@ export function stubReports({
 		if (path.endsWith("/grid")) return Response.json({ groups: GROUPS });
 		if (path.endsWith("/payees")) return Response.json(PAYEES);
 		if (path.endsWith("/tags")) return Response.json(TAGS);
+		if (path.endsWith("/goals")) return Response.json({ goals: GOALS });
 		if (path.includes("/saved-reports")) return savedReports(url, init);
 		throw new Error(`Unexpected request ${url}`);
 	});

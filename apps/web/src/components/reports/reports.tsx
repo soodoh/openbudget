@@ -1,5 +1,9 @@
 import { Tabs } from "@base-ui/react/tabs";
 import { useMemo, useRef, useState } from "react";
+import {
+	CashFlow,
+	CashFlowGroupingSelect,
+} from "@/components/reports/cash-flow";
 import { DrillDownDrawer } from "@/components/reports/drill-down-drawer";
 import { IncomeExpense } from "@/components/reports/income-expense";
 import { NetWorth } from "@/components/reports/net-worth";
@@ -14,7 +18,10 @@ import {
 	activeReportFilters,
 	ReportFiltersPopover,
 } from "@/components/reports/report-filters-popover";
-import type { ReportProps } from "@/components/reports/report-layout";
+import {
+	type ReportProps,
+	SpendFromGoalCheckbox,
+} from "@/components/reports/report-layout";
 import {
 	RemovedFiltersNotice,
 	SaveChangesControl,
@@ -23,9 +30,14 @@ import {
 } from "@/components/reports/saved-reports";
 import { SpendingBreakdown } from "@/components/reports/spending-breakdown";
 import { SpendingTrends } from "@/components/reports/spending-trends";
+import { DEFAULT_CASH_FLOW_GROUPING } from "@/lib/contracts/cash-flow";
 import type { BudgetMode } from "@/lib/contracts/common";
 import { DEFAULT_REPORT_COMPARISON } from "@/lib/contracts/report-comparison";
-import { NO_REPORT_FILTERS } from "@/lib/contracts/report-filters";
+import { EXPORTABLE_REPORT_TYPES } from "@/lib/contracts/report-export";
+import {
+	NO_REPORT_FILTERS,
+	withSpendFromGoal,
+} from "@/lib/contracts/report-filters";
 import { DEFAULT_REPORT_GROUPING } from "@/lib/contracts/report-grouping";
 import type { ReportPeriod } from "@/lib/contracts/report-period";
 import {
@@ -51,6 +63,7 @@ const reportTabs = (
 		},
 		{ type: "spending_trends", View: SpendingTrends, budgetAccountsOnly: true },
 		{ type: "income_expense", View: IncomeExpense, budgetAccountsOnly: true },
+		{ type: "cash_flow", View: CashFlow, budgetAccountsOnly: true },
 		{ type: "net_worth", View: NetWorth, budgetAccountsOnly: false },
 	] as const satisfies {
 		type: ReportType;
@@ -62,7 +75,10 @@ const reportTabs = (
 	label: REPORT_TYPE_LABELS[tab.type],
 	dimensions: REPORT_TYPE_FILTER_DIMENSIONS[tab.type],
 }));
-const REPORT_TAB_TYPES = reportTabs.map(({ type }) => type);
+/** Cash Flow can't be saved yet: a Saved Report has no place for its grouping. */
+const SAVABLE_REPORT_TYPES = reportTabs
+	.map(({ type }) => type)
+	.filter((type) => type !== "cash_flow");
 
 export function Reports({
 	budgetId,
@@ -88,10 +104,15 @@ export function Reports({
 	const [filters, setFilters] = useState(NO_REPORT_FILTERS);
 	const [comparison, setComparison] = useState(DEFAULT_REPORT_COMPARISON);
 	const [grouping, setGrouping] = useState(DEFAULT_REPORT_GROUPING);
+	const [cashFlowGrouping, setCashFlowGrouping] = useState(
+		DEFAULT_CASH_FLOW_GROUPING,
+	);
 	const [includeCurrentMonth, setIncludeCurrentMonth] = useState(false);
 	const [reportType, setReportType] = useState<ReportType>(initialReportType);
 	const tab =
 		reportTabs.find(({ type }) => type === reportType) ?? reportTabs[0];
+	const savable = SAVABLE_REPORT_TYPES.some((type) => type === tab.type);
+	const exportable = EXPORTABLE_REPORT_TYPES.find((type) => type === tab.type);
 	/** The Saved Report loaded or saved last; `loads` tells apart two loads of one. */
 	const [savedReport, setSavedReport] = useState<SavedReport | null>(null);
 	const [loads, setLoads] = useState(0);
@@ -133,6 +154,10 @@ export function Reports({
 		setDrillDown(null);
 	}
 
+	function includeSpendFromGoal(include: boolean) {
+		setFilters((current) => withSpendFromGoal(current, include));
+	}
+
 	function loadReport(report: SavedReport) {
 		setReportType(report.reportType);
 		setPeriod(report.period);
@@ -140,6 +165,7 @@ export function Reports({
 		setGrouping(report.groupingMode ?? DEFAULT_REPORT_GROUPING);
 		// Not saved, so a load returns it to its default.
 		setComparison(DEFAULT_REPORT_COMPARISON);
+		setCashFlowGrouping(DEFAULT_CASH_FLOW_GROUPING);
 		setIncludeCurrentMonth(false);
 		setSavedReport(report);
 		setLoads((count) => count + 1);
@@ -168,7 +194,7 @@ export function Reports({
 				savedReports={
 					<SavedReportsMenu
 						budgetId={budgetId}
-						reportTypes={REPORT_TAB_TYPES}
+						reportTypes={SAVABLE_REPORT_TYPES}
 						loaded={savedReport}
 						modified={modified}
 						onLoad={loadReport}
@@ -185,7 +211,8 @@ export function Reports({
 					/>
 				}
 				saveReport={
-					!readOnly && (
+					!readOnly &&
+					savable && (
 						<>
 							{savedReport && (
 								<SaveChangesControl
@@ -214,22 +241,45 @@ export function Reports({
 						onFiltersChange={setFilters}
 					/>
 				}
+				grouping={
+					tab.type === "cash_flow" && (
+						<CashFlowGroupingSelect
+							mode={mode}
+							value={cashFlowGrouping}
+							onChange={setCashFlowGrouping}
+						/>
+					)
+				}
+				spendFromGoal={
+					mode === "forecast" &&
+					tab.dimensions.includes("goal") &&
+					// It has the control beside its diagram.
+					tab.type !== "cash_flow" && (
+						<SpendFromGoalCheckbox
+							className="h-8 px-1"
+							filters={filters}
+							onChange={includeSpendFromGoal}
+						/>
+					)
+				}
 				comparison={
 					<ReportComparisonSelect value={comparison} onChange={setComparison} />
 				}
 				exportControl={
-					<ReportExportMenu
-						// A failed export's message belongs to the report it was for.
-						key={`${tab.type}:${loads}`}
-						budgetId={budgetId}
-						request={{
-							report: tab.type,
-							period,
-							filters,
-							grouping,
-							includeCurrentMonth,
-						}}
-					/>
+					exportable && (
+						<ReportExportMenu
+							// A failed export's message belongs to the report it was for.
+							key={`${tab.type}:${loads}`}
+							budgetId={budgetId}
+							request={{
+								report: exportable,
+								period,
+								filters,
+								grouping,
+								includeCurrentMonth,
+							}}
+						/>
+					)
 				}
 			/>
 			{savedReport && <RemovedFiltersNotice report={savedReport} />}
@@ -277,8 +327,15 @@ export function Reports({
 								mode={mode}
 								grouping={grouping}
 								onGroupingChange={setGrouping}
+								cashFlowGrouping={cashFlowGrouping}
 								includeCurrentMonth={includeCurrentMonth}
 								onIncludeCurrentMonthChange={setIncludeCurrentMonth}
+								onIncludeSpendFromGoal={() => {
+									includeSpendFromGoal(true);
+									// The offer leaves with the empty report.
+									activePanel.current?.focus();
+								}}
+								onSpendFromGoalChange={includeSpendFromGoal}
 							/>
 						</ReportDrillDownContext>
 					</Tabs.Panel>

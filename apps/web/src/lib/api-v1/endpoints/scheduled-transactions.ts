@@ -18,7 +18,11 @@ import {
 	deltaSyncQuery,
 	readDeltaSyncWindow,
 } from "../delta-sync";
-import { dataEnvelope, defineBudgetEndpoint } from "../endpoint";
+import {
+	changesSomething,
+	dataEnvelope,
+	defineBudgetEndpoint,
+} from "../endpoint";
 import {
 	budgetCurrency,
 	currencyFields,
@@ -219,6 +223,7 @@ const updateBody = z
 				"The `next_date` you last read. Required with `next_date`, so a change that raced yours answers 409 instead of being overwritten",
 			),
 	})
+	.refine(...changesSomething())
 	.refine(
 		({ next_date, expected_next_date }) =>
 			(next_date === undefined) === (expected_next_date === undefined),
@@ -342,7 +347,7 @@ export const updateScheduledTransaction = defineBudgetEndpoint(
 		operationId: "updateScheduledTransaction",
 		summary: "Update a Scheduled Transaction",
 		description:
-			"Send only the fields to change. Changing `next_date` needs `expected_next_date`, the value you last read; if the schedule has moved since, it answers 409 `conflict`. A breach of a schedule rule answers 400; a transfer between a Budget Account and a Tracking Account that needs a Category answers 422.",
+			"Send only the fields to change. Changing `next_date` needs `expected_next_date`, the value you last read; if the schedule has moved since, it answers 409 `conflict`. Setting `status` to `active` on a paused or ended schedule without `next_date` moves `next_date` past occurrences already posted, skipped or linked, and answers 409 `conflict` when none is left before `end_date`. A breach of a schedule rule answers 400; a transfer between a Budget Account and a Tracking Account that needs a Category answers 422.",
 		tag: "Scheduled Transactions",
 		access: "write",
 		params: scheduleIdParams,
@@ -350,7 +355,7 @@ export const updateScheduledTransaction = defineBudgetEndpoint(
 		response: dataEnvelope(apiV1ScheduledTransactionSchema),
 		errors: {
 			404: "The Scheduled Transaction, or something it names, doesn't exist in this Budget",
-			409: "`expected_next_date` is not the schedule's current `next_date`",
+			409: "`expected_next_date` is not the schedule's current `next_date`, or resuming found no occurrence left",
 			422: "The change breaks a ledger rule, such as a transfer that needs a Category",
 		},
 	},

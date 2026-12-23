@@ -2,8 +2,12 @@ import { describe, expect, it } from "vitest";
 import {
 	amortizeLoan,
 	comparePayoffStrategies,
+	comparePayoffs,
+	compareStrategies,
+	type ExtraPayments,
 	type PayoffDebt,
 	type PayoffPlan,
+	solveExtraMonthly,
 } from "@/lib/planning/loan-planner";
 
 const MONTH = "2026-01";
@@ -156,6 +160,114 @@ describe("amortizeLoan", () => {
 			payoffMonth: null,
 			negativeAmortization: false,
 		});
+	});
+});
+
+/** The issue's worked example: $12,000.00 at 6.00%, $400.00 with $50.00 escrow. */
+describe("What-If payments on top of the minimum", () => {
+	const baseline = amortizeLoan(AUTO, MONTH);
+	const compare = (extras: ExtraPayments) => {
+		const simulated = amortizeLoan(AUTO, MONTH, extras);
+		return {
+			payoffMonth: simulated.payoffMonth,
+			...comparePayoffs(baseline, simulated),
+		};
+	};
+
+	it("adds an extra amount every month", () => {
+		expect(compare({ extraMonthly: 10_000 })).toEqual({
+			payoffMonth: "2028-06",
+			monthsSaved: 9,
+			interestSaved: 28_528,
+		});
+	});
+
+	it("adds a lump sum in one month only", () => {
+		const lumpSum = { month: "2026-07", amount: 200_000 };
+		expect(compare({ lumpSum })).toEqual({
+			payoffMonth: "2028-09",
+			monthsSaved: 6,
+			interestSaved: 31_016,
+		});
+		const { schedule } = amortizeLoan(AUTO, MONTH, { lumpSum });
+		expect(schedule.slice(4, 7).map(({ payment }) => payment)).toEqual([
+			40_000, 240_000, 40_000,
+		]);
+	});
+
+	it("never takes more than what is owed", () => {
+		const { schedule, payoffMonth, totalPaid } = amortizeLoan(AUTO, MONTH, {
+			lumpSum: { month: "2026-02", amount: 5_000_000 },
+		});
+		expect(payoffMonth).toBe("2026-02");
+		expect(schedule[0]).toMatchObject({
+			payment: 1_211_000,
+			endingBalance: 0,
+		});
+		expect(totalPaid).toBe(1_211_000);
+	});
+
+	it("covers escrow before principal when the minimum doesn't", () => {
+		const loan = debt({ minimumPayment: 3_000, monthlyEscrowFees: 5_000 });
+		expect(
+			amortizeLoan(loan, MONTH, { extraMonthly: 10_000 }).schedule[0],
+		).toMatchObject({ payment: 13_000, escrow: 5_000, principal: 8_000 });
+	});
+
+	it("has nothing to compare with when the minimum never pays the loan off", () => {
+		const loan = debt({
+			debtBalance: 10_000_000,
+			aprBasisPoints: 1200,
+			minimumPayment: 100_000,
+		});
+		const simulated = amortizeLoan(loan, MONTH, { extraMonthly: 100_000 });
+		expect(simulated.payoffMonth).not.toBeNull();
+		expect(comparePayoffs(amortizeLoan(loan, MONTH), simulated)).toBeNull();
+	});
+});
+
+describe("solveExtraMonthly", () => {
+	const payoffMonth = (loan: PayoffDebt, extraMonthly: number) =>
+		amortizeLoan(loan, MONTH, { extraMonthly }).payoffMonth;
+
+	it("finds the smallest extra that pays off by the target month", () => {
+		expect(solveExtraMonthly(AUTO, MONTH, "2028-01")).toBe(18_185);
+		expect(payoffMonth(AUTO, 18_185)).toBe("2028-01");
+		expect(payoffMonth(AUTO, 18_184)).toBe("2028-02");
+	});
+
+	it("needs nothing when the loan already meets the target", () => {
+		expect(solveExtraMonthly(AUTO, MONTH, "2029-03")).toBe(0);
+		expect(solveExtraMonthly(AUTO, MONTH, "2040-01")).toBe(0);
+		expect(solveExtraMonthly(debt({ debtBalance: 0 }), MONTH, "2026-02")).toBe(
+			0,
+		);
+	});
+
+	it("splits a 0% APR balance over the months, rounding up", () => {
+		const loan = debt({ debtBalance: 100_000, minimumPayment: 5_000 });
+		// $1,000.00 over 3 months is $333.34, less the $50.00 minimum.
+		expect(solveExtraMonthly(loan, MONTH, "2026-04")).toBe(28_334);
+	});
+
+	it("pays off in the first month, interest and escrow included", () => {
+		// $12,000.00 + $60.00 interest + $50.00 escrow, less the $400.00 minimum.
+		expect(solveExtraMonthly(AUTO, MONTH, "2026-02")).toBe(1_171_000);
+	});
+
+	it("solves a loan its minimum never pays off", () => {
+		const loan = debt({
+			debtBalance: 10_000_000,
+			aprBasisPoints: 1200,
+			minimumPayment: 100_000,
+		});
+		const extra = solveExtraMonthly(loan, MONTH, "2036-01");
+		expect(payoffMonth(loan, extra)).toBe("2036-01");
+		expect(payoffMonth(loan, extra - 1)).not.toBe("2036-01");
+	});
+
+	it("rejects a target that leaves no month to pay in", () => {
+		expect(() => solveExtraMonthly(AUTO, MONTH, MONTH)).toThrow(RangeError);
 	});
 });
 
@@ -355,5 +467,50 @@ describe("comparePayoffStrategies", () => {
 				currentMonth: MONTH,
 			}).avalanche.payoffMonth;
 		expect(plan([AUTO, { ...MEDICAL, debtBalance: 0 }])).toBe("2029-03");
+	});
+});
+
+describe("compareStrategies", () => {
+	const compare = (debts: PayoffDebt[], extraMonthly = 20_000) =>
+		compareStrategies(
+			comparePayoffStrategies({ debts, extraMonthly, currentMonth: MONTH }),
+		);
+
+	it("measures each strategy against Minimums Only and each other", () => {
+		expect(compare([CARD, AUTO, MEDICAL])).toEqual({
+			interestSaved: { avalanche: 188_745, snowball: 174_909 },
+			interestDifference: { cheaper: "avalanche", amount: 13_836 },
+			snowballFirstPayoffLead: 11,
+		});
+	});
+
+	it("names Snowball when it is the cheaper plan", () => {
+		expect(compare([CARD, AUTO, MEDICAL, MORTGAGE]).interestDifference).toEqual(
+			{ cheaper: "snowball", amount: 40_760 },
+		);
+	});
+
+	it("names neither when both cost the same", () => {
+		expect(compare([AUTO])).toMatchObject({
+			interestDifference: { cheaper: null, amount: 0 },
+			snowballFirstPayoffLead: 0,
+		});
+	});
+
+	it("has no figure to give for a plan that is never debt-free", () => {
+		const stuck = debt({
+			debtBalance: 1_000_000,
+			aprBasisPoints: 2400,
+			minimumPayment: 10_000,
+		});
+		expect(compare([stuck], 0)).toEqual({
+			interestSaved: { avalanche: null, snowball: null },
+			interestDifference: null,
+			snowballFirstPayoffLead: null,
+		});
+		expect(compare([stuck], 20_000).interestSaved).toEqual({
+			avalanche: null,
+			snowball: null,
+		});
 	});
 });

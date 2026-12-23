@@ -45,12 +45,25 @@ import type {
 	UpdateAccountInput,
 } from "@/lib/contracts/ledger";
 import {
+	type LoanPairing,
+	loanPairingModeRefusal,
+	loanPairingSchema,
+	pairedAccountRefusal,
+} from "@/lib/contracts/loan-pairing";
+import {
+	type CardTerms,
+	type CardTermsColumns,
+	cardTermsFromColumns,
+	cardTermsRefusal,
+	cardTermsSchema,
+	cardTermsToColumns,
 	DEFAULT_AUTO_INTEREST_ENABLED,
 	DEFAULT_LOAN_TERMS,
 	type LoanTerms,
 	type LoanTermsPatch,
 	loanTermsPatchSchema,
 	loanTermsRefusal,
+	takesCardTerms,
 } from "@/lib/contracts/loans";
 import { generateId } from "@/lib/id";
 import type { InvestmentValuationResolvers } from "@/lib/investments/resolvers";
@@ -63,13 +76,21 @@ import { createInvestmentValuationResolvers } from "@/lib/market-data/fx-cache";
 import type { FxRateRefresher } from "@/lib/market-data/fx-rate-service";
 import { createFxRateService } from "@/lib/market-data/fx-runtime";
 import { ruleReferenceIds } from "@/lib/transaction-rule-references";
+import { requireModeAllows } from "./budget-mode-guard";
+import { CategoryService, requireCategoryInBudget } from "./category-service";
 import { catchUpDuePostings } from "./due-postings";
 import {
+	changeLoanProfile,
 	deleteLoanProfile,
 	loanTermsColumns,
+	openLoanProfile,
 	readLoanProfile,
-	saveLoanProfile,
 } from "./loan-account-profile";
+import {
+	pairLoan,
+	savePairedCategory,
+	syncPairedTarget,
+} from "./loan-category-pairing";
 import { requireAttributionMember } from "./member-attribution";
 import {
 	type DbExecutor,
@@ -92,6 +113,8 @@ const accountFields = z.object({
 	/** Member Attribution: a member's user ID, or null for Shared. */
 	attributedUserId: z.string().min(1).nullable().optional(),
 	loanTerms: loanTermsPatchSchema.optional(),
+	cardTerms: cardTermsSchema.nullable().optional(),
+	pairing: loanPairingSchema.nullable().optional(),
 });
 const createInput = accountFields.extend({
 	valuationMode: z.enum(INVESTMENT_VALUATION_MODES).optional(),
@@ -149,6 +172,9 @@ function accountSummaries(
 			linkedCategoryId: category.id,
 			loanTerms: loanTermsColumns,
 			autoInterestEnabled: loanAccountProfile.autoInterestEnabled,
+			pairedCategoryId: loanAccountProfile.pairedCategoryId,
+			cardAprBasisPoints: financialAccount.cardAprBasisPoints,
+			cardMinimumPayment: financialAccount.cardMinimumPayment,
 		})
 		.from(financialAccount)
 		.leftJoin(transaction, eq(transaction.accountId, financialAccount.id))
@@ -170,6 +196,20 @@ function accountSummaries(
 		)
 		.groupBy(financialAccount.id, category.id)
 		.orderBy(financialAccount.sortOrder, financialAccount.id);
+}
+
+function toAccountSummary({
+	cardAprBasisPoints,
+	cardMinimumPayment,
+	...row
+}: Omit<AccountSummary, "cardTerms"> & CardTermsColumns): AccountSummary {
+	return {
+		...row,
+		cardTerms: cardTermsFromColumns({
+			cardAprBasisPoints,
+			cardMinimumPayment,
+		}),
+	};
 }
 
 function validateAccountSummary(summary: AccountSummary): AccountSummary {
@@ -230,12 +270,12 @@ function getAccountSummary(
 	accountId: string,
 	resolvers: InvestmentValuationResolvers,
 ): AccountSummary {
-	const summary = accountSummaries(db, budgetId, accountId).get();
-	if (!summary) throw new ServiceError(404, "Account not found");
+	const row = accountSummaries(db, budgetId, accountId).get();
+	if (!row) throw new ServiceError(404, "Account not found");
 	const [valued] = applyInvestmentValuations(
 		db,
 		budgetId,
-		[summary],
+		[toAccountSummary(row)],
 		resolvers,
 	);
 	return validateAccountSummary(valued);
@@ -416,6 +456,42 @@ function resolveLoanTerms(
 	return terms;
 }
 
+/** 422s when an account can't have the card `terms`. */
+function requireCardTermsAllowed(
+	type: AccountType,
+	onBudget: boolean,
+	terms: CardTerms | null,
+): void {
+	const refusal = cardTermsRefusal(type, onBudget, terms);
+	if (refusal) throw new ServiceError(422, refusal);
+}
+
+/**
+ * Pairs an account, whose terms are saved, with an existing Category or one it
+ * creates. 422s in Forecast Mode, or when the account isn't an open loan.
+ */
+function applyLoanPairing(
+	tx: DbExecutor,
+	budgetId: string,
+	account: { id: string; type: AccountType; closed: boolean },
+	pairing: LoanPairing,
+): void {
+	requireModeAllows(tx, budgetId, loanPairingModeRefusal, {
+		createError: (message, status) => new ServiceError(status, message),
+	});
+	const refusal = pairedAccountRefusal(account.type, account.closed);
+	if (refusal) throw new ServiceError(422, refusal);
+	const { id: categoryId } =
+		"newCategory" in pairing
+			? new CategoryService(tx).createCategory(
+					budgetId,
+					pairing.newCategory.groupId,
+					{ name: pairing.newCategory.name },
+				)
+			: requireCategoryInBudget(tx, budgetId, pairing.categoryId);
+	pairLoan(tx, account.id, categoryId, pairing.targetAmount);
+}
+
 /**
  * Inserts an account at the end of the Budget's order inside the caller's
  * open DB transaction, with its Credit Card Payment category when a Zero-Based
@@ -427,6 +503,7 @@ export function insertAccount(
 	budgetId: string,
 	{
 		loanTerms,
+		cardTerms = null,
 		today,
 		...values
 	}: {
@@ -438,12 +515,14 @@ export function insertAccount(
 		valuationMode?: InvestmentValuationMode;
 		cashSettlementBalance?: Minor;
 		loanTerms?: LoanTermsPatch;
+		cardTerms?: CardTerms | null;
 		/** The day the account is added, in the Budget's timezone. */
 		today: Day;
 	},
 ): string {
 	const budgetRow = requireBudget(tx, budgetId);
 	const terms = resolveLoanTerms(values.type, loanTerms);
+	requireCardTermsAllowed(values.type, values.onBudget, cardTerms);
 	const id = generateId();
 	const last = tx
 		.select({ order: max(financialAccount.sortOrder) })
@@ -455,11 +534,12 @@ export function insertAccount(
 			id,
 			budgetId,
 			...values,
+			...cardTermsToColumns(cardTerms),
 			sortOrder: (last?.order ?? -1) + 1,
 		})
 		.run();
 	if (terms)
-		saveLoanProfile(tx, id, {
+		openLoanProfile(tx, id, {
 			terms,
 			autoInterestEnabled: DEFAULT_AUTO_INTEREST_ENABLED,
 			today,
@@ -620,7 +700,7 @@ export class AccountService {
 		return applyInvestmentValuations(
 			this.db,
 			budgetId,
-			rows,
+			rows.map(toAccountSummary),
 			this.resolvers,
 		).map(validateAccountSummary);
 	}
@@ -672,8 +752,16 @@ export class AccountService {
 					? { cashSettlementBalance }
 					: {}),
 				loanTerms: parsed.loanTerms,
+				cardTerms: parsed.cardTerms,
 				today: budgetValuationDate(tx, budgetId, this.now()),
 			});
+			if (parsed.pairing)
+				applyLoanPairing(
+					tx,
+					budgetId,
+					{ id, type, closed: false },
+					parsed.pairing,
+				);
 			if (openingBalance !== 0) {
 				postSystemBalanceEntry(tx, budgetId, {
 					accountId: id,
@@ -702,7 +790,9 @@ export class AccountService {
 				const today = budgetValuationDate(tx, budgetId, this.now());
 				const loanProfile = readLoanProfile(tx, accountId);
 				// What came due before this edit posts on the loan as it was.
-				if (loanProfile) catchUpDuePostings(tx, budgetId, this.now());
+				const ledger = loanProfile
+					? catchUpDuePostings(tx, budgetId, this.now())
+					: null;
 				const nextType = input.type ?? current.type;
 				const nextIsTracking = isTrackingAccountType(nextType);
 				const nextIsInvestment = isInvestmentAccountType(nextType);
@@ -789,8 +879,11 @@ export class AccountService {
 					applyAttributionToExisting,
 					loanTerms,
 					autoInterestEnabled,
+					cardTerms,
+					pairing,
 					...accountInput
 				} = input;
+				requireCardTermsAllowed(nextType, nextOnBudget, cardTerms ?? null);
 				const nextLoanTerms = resolveLoanTerms(
 					nextType,
 					loanTerms,
@@ -813,6 +906,12 @@ export class AccountService {
 				const updateValues: Partial<typeof financialAccount.$inferInsert> = {
 					...accountInput,
 					onBudget: nextOnBudget,
+					// An account that stops being a card drops its terms.
+					...(!takesCardTerms(nextType, nextOnBudget)
+						? cardTermsToColumns(null)
+						: cardTerms !== undefined
+							? cardTermsToColumns(cardTerms)
+							: {}),
 					// Editing an account that is already closed keeps its date.
 					...(input.closed === undefined || input.closed === current.closed
 						? {}
@@ -835,16 +934,30 @@ export class AccountService {
 					.where(eq(financialAccount.id, accountId))
 					.run();
 				if (nextLoanTerms) {
-					saveLoanProfile(tx, accountId, {
+					const profile = {
 						terms: nextLoanTerms,
 						autoInterestEnabled:
 							autoInterestEnabled ??
 							loanProfile?.autoInterestEnabled ??
 							(DEFAULT_AUTO_INTEREST_ENABLED && !isLinked(tx, accountId)),
-						today,
-					});
+					};
+					if (ledger) changeLoanProfile(tx, ledger, accountId, profile);
+					else openLoanProfile(tx, accountId, { ...profile, today });
 				} else if (loanProfile) {
 					deleteLoanProfile(tx, accountId);
+				}
+				const nextClosed = input.closed ?? current.closed;
+				if (pairing) {
+					applyLoanPairing(
+						tx,
+						budgetId,
+						{ id: accountId, type: nextType, closed: nextClosed },
+						pairing,
+					);
+				} else if (pairing === null || nextClosed) {
+					savePairedCategory(tx, accountId, null);
+				} else {
+					syncPairedTarget(tx, accountId);
 				}
 				// A closed account no longer syncs, so its Pending Transactions go.
 				if (input.closed && !current.closed) {

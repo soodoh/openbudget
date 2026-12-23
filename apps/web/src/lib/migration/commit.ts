@@ -205,26 +205,11 @@ export function commitNormalizedImport(
 						account.valuationMode ?? DEFAULT_INVESTMENT_VALUATION_MODE,
 					cashSettlementBalance:
 						account.cashSettlementBalance ?? DEFAULT_CASH_SETTLEMENT_BALANCE,
+					// Validation left both terms or neither.
+					cardAprBasisPoints: account.cardTerms?.aprBasisPoints,
+					cardMinimumPayment: account.cardTerms?.minimumPayment,
 					sortOrder: account.sortOrder,
 				})),
-			);
-			insertAll(
-				tx,
-				loanAccountProfile,
-				data.accounts.flatMap(({ ref, loanTerms, autoInterest }) =>
-					loanTerms
-						? [
-								{
-									accountId: accountId(ref),
-									...loanTerms,
-									autoInterestEnabled:
-										autoInterest?.enabled ?? DEFAULT_AUTO_INTEREST_ENABLED,
-									interestStartsAfter: autoInterest?.startsAfter ?? today,
-									lastInterestPostedMonth: autoInterest?.lastPostedMonth,
-								},
-							]
-						: [],
-				),
 			);
 			insertAll(
 				tx,
@@ -255,6 +240,27 @@ export function commitNormalizedImport(
 					linkedAccountId: optional(accountId)(cat.linkedAccountRef),
 					...cat.rollover,
 				})),
+			);
+			// After Categories: a loan points at its Paired Category.
+			insertAll(
+				tx,
+				loanAccountProfile,
+				data.accounts.flatMap(
+					({ ref, loanTerms, autoInterest, pairedCategoryRef = null }) =>
+						loanTerms
+							? [
+									{
+										accountId: accountId(ref),
+										...loanTerms,
+										autoInterestEnabled:
+											autoInterest?.enabled ?? DEFAULT_AUTO_INTEREST_ENABLED,
+										interestStartsAfter: autoInterest?.startsAfter ?? today,
+										lastInterestPostedMonth: autoInterest?.lastPostedMonth,
+										pairedCategoryId: optional(categoryId)(pairedCategoryRef),
+									},
+								]
+							: [],
+				),
 			);
 			insertAll(
 				tx,
