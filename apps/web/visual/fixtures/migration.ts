@@ -13,6 +13,14 @@ export const MONARCH_BALANCE_HISTORY_FILE = "monarch-balances.csv";
 
 export const MONARCH_BUDGET_FILE = "monarch-budget.csv";
 
+function category(group: string, name: string) {
+	return {
+		ref: `category:${JSON.stringify([`group:${group}`, name.toLowerCase()])}`,
+		name,
+		flexBucket: "flex" as const,
+	};
+}
+
 export const MONARCH_PREVIEW: MigrationPreview = {
 	source: "monarch",
 	canCommit: true,
@@ -121,25 +129,28 @@ export const MONARCH_PREVIEW: MigrationPreview = {
 	],
 	categoryGroups: [
 		{
+			ref: "group:income",
 			name: "Income",
 			kind: "income",
-			categories: [{ name: "Paychecks", flexBucket: "flex" }],
+			categories: [category("income", "Paychecks")],
 		},
 		{
+			ref: "group:bills & utilities",
 			name: "Bills & Utilities",
 			kind: "expense",
 			categories: [
-				{ name: "Rent", flexBucket: "flex" },
-				{ name: "Internet & Cable", flexBucket: "flex" },
-				{ name: "Car Insurance", flexBucket: "flex" },
+				category("bills & utilities", "Rent"),
+				category("bills & utilities", "Internet & Cable"),
+				category("bills & utilities", "Car Insurance"),
 			],
 		},
 		{
+			ref: "group:food & dining",
 			name: "Food & Dining",
 			kind: "expense",
 			categories: [
-				{ name: "Groceries", flexBucket: "flex" },
-				{ name: "Restaurants & Bars", flexBucket: "flex" },
+				category("food & dining", "Groceries"),
+				category("food & dining", "Restaurants & Bars"),
 			],
 		},
 	],

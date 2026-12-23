@@ -7,6 +7,7 @@ import {
 	X,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { BudgetModeSelector } from "@/components/budget-mode-selector";
 import { TagPill } from "@/components/tags/tag-pill";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -25,10 +26,8 @@ import {
 	ACCOUNT_TYPE_LABELS,
 	BUDGET_MODE_LABELS,
 	CATEGORY_GROUP_KIND_LABELS,
-	FLEX_BUCKET_LABELS,
 	TAG_COLOR_LABELS,
 } from "@/lib/contracts/common";
-import { isForecastExpenseGroup } from "@/lib/contracts/forecast";
 import {
 	MIGRATION_SOURCE_ACCOUNT_TYPE_LABELS,
 	MIGRATION_SOURCES,
@@ -38,6 +37,7 @@ import {
 	type MigrationPreviewCounts,
 	type MigrationSourceId,
 	type MonarchBundlePayload,
+	type MonarchImportOverrides,
 	YNAB_IMPORT_TARGET_MODES,
 	type YnabImportOptions,
 	type YnabPlanSummary,
@@ -49,6 +49,11 @@ import {
 	useMigrationPreview,
 } from "@/lib/hooks/use-migration-import";
 import { cn } from "@/lib/utils";
+import {
+	MonarchAccountType,
+	MonarchCategoryGroup,
+	type MonarchClassificationControl,
+} from "./monarch-preview-controls";
 import {
 	type CurrentBalances,
 	type OpeningAnchorControl,
@@ -110,8 +115,11 @@ function arrayBufferToBase64(buffer: ArrayBuffer): string {
 	return btoa(parts.join(""));
 }
 
-/** What a Monarch import can add to its Transactions CSVs. */
-interface MonarchOptions {
+/**
+ * What a Monarch import can add to its Transactions CSVs: optional files and
+ * the Preview overrides, defaults spelled out.
+ */
+interface MonarchOptions extends Required<MonarchImportOverrides> {
 	balanceHistoryFile: MigrationNamedFile | null;
 	budgetFile: MigrationNamedFile | null;
 	/** Anchor balances the user entered or cleared in Preview. */
@@ -122,7 +130,31 @@ const NO_MONARCH_OPTIONS: MonarchOptions = {
 	balanceHistoryFile: null,
 	budgetFile: null,
 	currentBalances: {},
+	accountTypes: {},
+	groupKinds: {},
+	flexBuckets: {},
+	targetMode: "forecast",
 };
+
+/** The overrides to send: only those the user changed. */
+function changedMonarchOverrides({
+	currentBalances,
+	accountTypes,
+	groupKinds,
+	flexBuckets,
+	targetMode,
+}: MonarchOptions): MonarchImportOverrides {
+	const changed = <T extends object>(choices: T) =>
+		Object.keys(choices).length > 0 ? choices : undefined;
+	return {
+		currentBalances: changed(currentBalances),
+		accountTypes: changed(accountTypes),
+		groupKinds: changed(groupKinds),
+		flexBuckets: changed(flexBuckets),
+		targetMode:
+			targetMode === NO_MONARCH_OPTIONS.targetMode ? undefined : targetMode,
+	};
+}
 
 interface LoadedMonarchFile extends MigrationNamedFile {
 	id: string;
@@ -272,11 +304,9 @@ export function MigrationImportWizard({
 	}
 
 	/** The payload the preview, every re-stage and the commit all send. */
-	function monarchBundle({
-		balanceHistoryFile,
-		budgetFile,
-		currentBalances,
-	}: MonarchOptions): MonarchBundlePayload {
+	function monarchBundle(options: MonarchOptions): MonarchBundlePayload {
+		const { balanceHistoryFile, budgetFile } = options;
+		const overrides = changedMonarchOverrides(options);
 		return {
 			transactionsFiles: monarchFiles.map(({ fileName, contents }) => ({
 				fileName,
@@ -284,8 +314,8 @@ export function MigrationImportWizard({
 			})),
 			...(balanceHistoryFile && { balanceHistoryFile }),
 			...(budgetFile && { budgetFile }),
-			...(Object.keys(currentBalances).length > 0 && {
-				overrides: { currentBalances },
+			...(Object.values(overrides).some((value) => value !== undefined) && {
+				overrides,
 			}),
 		};
 	}
@@ -571,6 +601,15 @@ export function MigrationImportWizard({
 								value: ynabOverrides,
 								onChange: changeYnabOverrides,
 								restaging: preview.isPending,
+							}
+						: null
+				}
+				monarchClassification={
+					source === "monarch"
+						? {
+								value: monarchOptions,
+								onChange: changeMonarchOptions,
+								disabled: commit.isPending,
 							}
 						: null
 				}
@@ -1143,6 +1182,7 @@ function MigrationPreviewStep({
 	committing,
 	commitError,
 	ynabOverrides,
+	monarchClassification,
 	optionalFiles,
 	openingAnchors,
 	restaging,
@@ -1160,6 +1200,8 @@ function MigrationPreviewStep({
 	commitError: string | null;
 	/** The YNAB Preview overrides; null for other sources. */
 	ynabOverrides: YnabOverridesControl | null;
+	/** The Monarch Preview classification; null for other sources. */
+	monarchClassification: MonarchClassificationControl | null;
 	/** Slots for optional files the user can add or remove from the preview. */
 	optionalFiles: React.ReactNode;
 	/** Used for accounts whose preview has an `openingAnchor`. */
@@ -1176,6 +1218,9 @@ function MigrationPreviewStep({
 	const canAnchor = preview.accounts.some(
 		({ openingAnchor }) => openingAnchor !== null,
 	);
+	/** Only Forecast Mode has income groups and Flex Buckets to choose. */
+	const groupControl =
+		preview.budget?.mode === "forecast" ? monarchClassification : null;
 	const transferPairing = preview.transferPairing;
 	const hasTransfers =
 		transferPairing !== null &&
@@ -1225,6 +1270,19 @@ function MigrationPreviewStep({
 						</CardHeader>
 						{ynabOverrides && (
 							<YnabBudgetModeOverride control={ynabOverrides} />
+						)}
+						{monarchClassification && (
+							<CardContent>
+								<BudgetModeSelector
+									name="monarch-target-mode"
+									legend="Import as"
+									value={monarchClassification.value.targetMode}
+									disabled={monarchClassification.disabled}
+									onChange={(targetMode) =>
+										monarchClassification.onChange({ targetMode })
+									}
+								/>
+							</CardContent>
 						)}
 					</Card>
 				</>
@@ -1329,7 +1387,14 @@ function MigrationPreviewStep({
 												)}
 											</td>
 											<td className="py-1 pl-3">
-												<span>{targetLabel}</span>
+												{monarchClassification ? (
+													<MonarchAccountType
+														account={account}
+														control={monarchClassification}
+													/>
+												) : (
+													<span>{targetLabel}</span>
+												)}
 												{showSourceType && (
 													<span className="ml-1.5 text-xs text-muted-foreground">
 														({sourceTypeLabel})
@@ -1427,6 +1492,13 @@ function MigrationPreviewStep({
 				<Card>
 					<CardHeader>
 						<CardTitle>Category Groups &amp; Categories</CardTitle>
+						{monarchClassification && (
+							<CardDescription>
+								{groupControl
+									? "Set each Category Group to Income or Expense, and each expense Category's Flex Bucket."
+									: "Switch to Forecast Mode to change which Category Groups are Income. Zero-Based Mode leaves those out."}
+							</CardDescription>
+						)}
 					</CardHeader>
 					<CardContent>
 						<ul
@@ -1436,26 +1508,29 @@ function MigrationPreviewStep({
 							{preview.categoryGroups.map((group, groupIndex) => (
 								// biome-ignore lint/suspicious/noArrayIndexKey: names can repeat
 								<li key={groupIndex} className="space-y-2">
-									<div className="flex items-center gap-2 text-sm font-medium">
-										<span>{group.name}</span>
-										<Badge variant="secondary">
-											{CATEGORY_GROUP_KIND_LABELS[group.kind]}
-										</Badge>
-									</div>
-									<div className="flex flex-wrap gap-1.5">
-										{group.categories.map((cat, categoryIndex) => (
-											// biome-ignore lint/suspicious/noArrayIndexKey: names can repeat
-											<Badge key={categoryIndex} variant="outline">
-												<span>{cat.name}</span>
-												{isMonarch && isForecastExpenseGroup(group.kind) && (
-													<span className="font-normal text-muted-foreground">
-														{" "}
-														· {FLEX_BUCKET_LABELS[cat.flexBucket]}
-													</span>
-												)}
-											</Badge>
-										))}
-									</div>
+									{groupControl ? (
+										<MonarchCategoryGroup
+											group={group}
+											control={groupControl}
+										/>
+									) : (
+										<>
+											<div className="flex items-center gap-2 text-sm font-medium">
+												<span>{group.name}</span>
+												<Badge variant="secondary">
+													{CATEGORY_GROUP_KIND_LABELS[group.kind]}
+												</Badge>
+											</div>
+											<div className="flex flex-wrap gap-1.5">
+												{group.categories.map((cat, categoryIndex) => (
+													// biome-ignore lint/suspicious/noArrayIndexKey: names can repeat
+													<Badge key={categoryIndex} variant="outline">
+														{cat.name}
+													</Badge>
+												))}
+											</div>
+										</>
+									)}
 								</li>
 							))}
 						</ul>

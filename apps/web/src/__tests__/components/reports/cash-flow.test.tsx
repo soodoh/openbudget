@@ -655,6 +655,8 @@ it.each([
 	[1280, 600, 120],
 	// Too short for a drawer of 45% to reach its least height.
 	[1280, 440, 80],
+	// A landscape phone wide enough for the diagram.
+	[844, 390, 80],
 ])(
 	"keeps the diagram between the command bar and the drawer at %ix%i, whatever is clicked",
 	async (width, height, leastCanvas) => {
@@ -684,7 +686,10 @@ it.each([
 				.getByRole("region", { name: "Report controls" })
 				.element()
 				.getBoundingClientRect();
-			expect(canvas().top, name).toBeGreaterThanOrEqual(bar.bottom);
+			// A short viewport scrolls the bar away, so the window's top counts too.
+			expect(canvas().top, name).toBeGreaterThanOrEqual(
+				Math.max(0, bar.bottom),
+			);
 			expect(canvas().bottom, name).toBeLessThanOrEqual(
 				drawer.element().getBoundingClientRect().top,
 			);

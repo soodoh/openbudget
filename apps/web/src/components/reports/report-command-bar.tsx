@@ -38,7 +38,7 @@ const presetGroups = [
 	{ label: "Rolling windows", presets: REPORT_ROLLING_PRESETS },
 ] as const;
 
-/** Tells the page around the bar its height, for `CLEAR_OF_DRAWER` to leave. */
+/** Tells the page around the bar its height, for `BAR_CLEARANCE` to read. */
 function shareBarHeight(bar: HTMLElement | null) {
 	if (!bar) return;
 	const observer = new ResizeObserver(() =>
@@ -52,7 +52,8 @@ function shareBarHeight(bar: HTMLElement | null) {
 }
 
 /**
- * The controls every report shares, kept in view while the report scrolls. The
+ * The controls every report shares, kept in view while the report scrolls,
+ * except on a short viewport, where the wrapped bar would cover the report. The
  * app shell looks for this `data-slot` to let the bar stick to the window.
  */
 export function ReportCommandBar({
@@ -90,7 +91,7 @@ export function ReportCommandBar({
 			ref={shareBarHeight}
 			data-slot="report-command-bar"
 			aria-label="Report controls"
-			className="sticky top-2 z-20 flex flex-wrap items-center gap-2 rounded-xl border bg-card/95 p-2 shadow-sm backdrop-blur"
+			className="sticky short-viewport:static top-2 z-20 flex flex-wrap items-center gap-2 rounded-xl border bg-card/95 p-2 shadow-sm backdrop-blur"
 		>
 			{savedReports}
 			{saveReport}

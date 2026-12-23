@@ -4,6 +4,8 @@
 @import "@fontsource-variable/geist";
 
 @custom-variant dark (&:is(.dark *));
+/* Too short to keep a bar stuck to the window, such as a landscape phone. */
+@custom-variant short-viewport (@media (max-height: 500px));
 
 :root {
 	--background: oklch(1 0 0);

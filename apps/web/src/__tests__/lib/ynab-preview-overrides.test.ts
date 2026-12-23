@@ -408,7 +408,7 @@ describe("YNAB Preview overrides", () => {
 		});
 		expect(
 			preview.categoryGroups.find(({ kind }) => kind === "cc_payment"),
-		).toEqual({
+		).toMatchObject({
 			name: "Credit Card Payments",
 			kind: "cc_payment",
 			categories: [{ name: "Chase", flexBucket: "flex" }],
@@ -445,7 +445,7 @@ describe("YNAB Preview overrides", () => {
 		expect(
 			preview.categoryGroups.find(({ kind }) => kind === "cc_payment")
 				?.categories,
-		).toEqual([
+		).toMatchObject([
 			{ name: "Chase", flexBucket: "flex" },
 			{ name: "HELOC", flexBucket: "flex" },
 		]);
@@ -585,7 +585,7 @@ describe("YNAB Preview overrides", () => {
 		expect(
 			zeroBased.categoryGroups.find(({ kind }) => kind === "cc_payment")
 				?.categories,
-		).toEqual([{ name: "Chase", flexBucket: "flex" }]);
+		).toMatchObject([{ name: "Chase", flexBucket: "flex" }]);
 		expect(zeroBased.counts?.assignedMonths).toBe(2);
 
 		const committed = await service.commit(userId, {

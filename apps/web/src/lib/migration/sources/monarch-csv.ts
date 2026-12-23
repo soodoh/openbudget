@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import {
 	type Day,
 	dayDistance,
+	type FlexBucket,
 	foldPayeeName,
 	isCrossBoundaryTransfer,
 	isValidMinor,
@@ -12,8 +13,10 @@ import {
 import {
 	BUDGETING_SCOPE_NOT_CONFIGURED,
 	FLEX_BUCKET_NOT_CONFIGURED,
+	isForecastExpenseGroup,
 	type PlanningGroupKind,
 	ROLLOVER_NOT_CONFIGURED,
+	type RolloverColumns,
 } from "@/lib/contracts/forecast";
 import type {
 	MigrationPreviewMemberAttribution,
@@ -23,6 +26,8 @@ import type {
 	MigrationWarning,
 	MonarchBundlePayload,
 } from "@/lib/contracts/migration";
+import { currentBudgetMonth } from "@/lib/planning/budget-month";
+import { defaultRolloverForBucket } from "@/lib/planning/forecast-rollover";
 import {
 	ImportServiceError,
 	parseCsv,
@@ -46,6 +51,10 @@ import type {
 	MigrationParseResult,
 	MigrationSourceAdapter,
 } from "../source-adapter";
+import {
+	defaultMonarchAccountType,
+	monarchAccountClassification,
+} from "./monarch-account-type";
 import { parseMonarchBalanceHistoryCsv } from "./monarch-balance-history-csv";
 import { parseMonarchBudgetCsv } from "./monarch-budget-csv";
 import { anchorOpeningBalance } from "./monarch-opening-balance";
@@ -55,6 +64,7 @@ import {
 	MONARCH_CURRENCY,
 	normalizeKeyPart,
 } from "./monarch-shared";
+import { convertMonarchToZeroBased } from "./monarch-target-mode";
 
 const DEFAULT_BUDGET_NAME = "Monarch Money";
 const DEFAULT_TIMEZONE = "UTC";
@@ -189,6 +199,16 @@ function resolveColumns(
 	};
 }
 
+/** The Rollover a Category gets when its **Flex Bucket** is chosen in the app. */
+function rolloverForBucket(bucket: FlexBucket): RolloverColumns {
+	if (!defaultRolloverForBucket(bucket)) return { ...ROLLOVER_NOT_CONFIGURED };
+	return {
+		...ROLLOVER_NOT_CONFIGURED,
+		rolloverEnabled: true,
+		rolloverStartMonth: currentBudgetMonth(DEFAULT_TIMEZONE),
+	};
+}
+
 function computeContentHashImportId(
 	baseKey: string,
 	occurrenceIndex: number,
@@ -261,29 +281,31 @@ interface TransferCandidatePair {
 	maxStableIndex: number;
 }
 
+function isTransferRow({ rawCategory, amount }: ParsedMonarchRow): boolean {
+	return isMonarchTransferCategory(rawCategory) && amount !== 0;
+}
+
+/** Links reciprocal transfer rows. `transactions[i]` must be `rows[i]`'s. */
 function pairMonarchTransfers(
 	rows: readonly ParsedMonarchRow[],
 	transactions: NormalizedTransaction[],
 	accountsByRef: ReadonlyMap<string, NormalizedAccount>,
 	warnings: MigrationWarning[],
-): MigrationPreviewTransferPairing | null {
+): void {
 	const outflowsByAbsAmount = new Map<number, number[]>();
 	const inflowsByAbsAmount = new Map<number, number[]>();
-	const candidateIndexes: number[] = [];
+	let candidateCount = 0;
 
 	for (let i = 0; i < rows.length; i++) {
 		const row = rows[i];
-		if (!row || !isMonarchTransferCategory(row.rawCategory) || row.amount === 0)
-			continue;
-		candidateIndexes.push(i);
+		if (!row || !isTransferRow(row)) continue;
+		candidateCount += 1;
 		const absAmount = Math.abs(row.amount);
 		const bucket = row.amount < 0 ? outflowsByAbsAmount : inflowsByAbsAmount;
 		const list = bucket.get(absAmount) ?? [];
 		list.push(i);
 		bucket.set(absAmount, list);
 	}
-
-	if (candidateIndexes.length === 0) return null;
 
 	const candidatePairs: TransferCandidatePair[] = [];
 	for (const [absAmount, outflowIndexes] of outflowsByAbsAmount) {
@@ -331,7 +353,6 @@ function pairMonarchTransfers(
 	);
 
 	const pairedIndexes = new Set<number>();
-	const paired: MigrationPreviewPairedTransfer[] = [];
 
 	for (const pair of candidatePairs) {
 		if (
@@ -341,9 +362,7 @@ function pairMonarchTransfers(
 			continue;
 		const outTx = transactions[pair.outflowIndex];
 		const inTx = transactions[pair.inflowIndex];
-		const outRow = rows[pair.outflowIndex];
-		const inRow = rows[pair.inflowIndex];
-		if (!outTx || !inTx || !outRow || !inRow) continue;
+		if (!outTx || !inTx) continue;
 
 		pairedIndexes.add(pair.outflowIndex);
 		pairedIndexes.add(pair.inflowIndex);
@@ -361,17 +380,61 @@ function pairMonarchTransfers(
 			outTx.categoryRef = null;
 			inTx.categoryRef = null;
 		}
+	}
 
-		paired.push({
-			fromAccount: outAccount?.name ?? outRow.accountName,
-			toAccount: inAccount?.name ?? inRow.accountName,
-			outflowDate: outRow.date,
-			inflowDate: inRow.date,
-			amount: inRow.amount,
-			dayDistance: pair.distance,
-			categoryLabel: outRow.rawCategory ?? inRow.rawCategory ?? "Transfer",
+	const unpairedCount = candidateCount - pairedIndexes.size;
+	if (unpairedCount > 0) {
+		warnings.push({
+			code: "monarch_unpaired_transfers",
+			message: `${unpairedCount} Transfer / Credit Card Payment ${unpairedCount === 1 ? "row could" : "rows could"} not be paired within ±${MONARCH_TRANSFER_PAIRING_WINDOW_DAYS} days and will import as uncategorized.`,
 		});
 	}
+}
+
+/**
+ * Which transfer rows the final `transactions` link and which they don't, or
+ * null without transfer rows. `transactions[i]` must be `rows[i]`'s.
+ */
+function summarizeTransferPairing(
+	rows: readonly ParsedMonarchRow[],
+	transactions: readonly NormalizedTransaction[],
+	accountsByRef: ReadonlyMap<string, NormalizedAccount>,
+): MigrationPreviewTransferPairing | null {
+	const paired: MigrationPreviewPairedTransfer[] = [];
+	const unpaired: MigrationPreviewUnpairedTransfer[] = [];
+	const indexByRef = new Map(transactions.map(({ ref }, i) => [ref, i]));
+
+	for (const [index, row] of rows.entries()) {
+		const tx = transactions[index];
+		if (!tx || !isTransferRow(row)) continue;
+		const account = accountsByRef.get(tx.accountRef)?.name ?? row.accountName;
+		if (tx.transferRef === null) {
+			unpaired.push({
+				account,
+				date: row.date,
+				amount: row.amount,
+				payee: row.merchant,
+				categoryLabel: row.rawCategory ?? "Transfer",
+			});
+			continue;
+		}
+		// Each pair is listed once, from its outflow.
+		if (row.amount > 0) continue;
+		const inIndex = indexByRef.get(tx.transferRef) ?? -1;
+		const inRow = rows[inIndex];
+		const inTx = transactions[inIndex];
+		if (!inRow || !inTx) continue;
+		paired.push({
+			fromAccount: account,
+			toAccount: accountsByRef.get(inTx.accountRef)?.name ?? inRow.accountName,
+			outflowDate: row.date,
+			inflowDate: inRow.date,
+			amount: inRow.amount,
+			dayDistance: dayDistance(row.date, inRow.date),
+			categoryLabel: row.rawCategory ?? inRow.rawCategory ?? "Transfer",
+		});
+	}
+	if (paired.length === 0 && unpaired.length === 0) return null;
 
 	paired.sort(
 		(a, b) =>
@@ -381,29 +444,6 @@ function pairMonarchTransfers(
 			a.toAccount.localeCompare(b.toAccount) ||
 			a.amount - b.amount,
 	);
-
-	const unpaired: MigrationPreviewUnpairedTransfer[] = [];
-	for (const index of candidateIndexes) {
-		if (pairedIndexes.has(index)) continue;
-		const row = rows[index];
-		const tx = transactions[index];
-		if (!row || !tx) continue;
-		unpaired.push({
-			account: accountsByRef.get(tx.accountRef)?.name ?? row.accountName,
-			date: row.date,
-			amount: row.amount,
-			payee: row.merchant,
-			categoryLabel: row.rawCategory ?? "Transfer",
-		});
-	}
-
-	if (unpaired.length > 0) {
-		warnings.push({
-			code: "monarch_unpaired_transfers",
-			message: `${unpaired.length} Transfer / Credit Card Payment ${unpaired.length === 1 ? "row could" : "rows could"} not be paired within ±${MONARCH_TRANSFER_PAIRING_WINDOW_DAYS} days and will import as uncategorized.`,
-		});
-	}
-
 	return { paired, unpaired };
 }
 
@@ -554,22 +594,27 @@ function parseMonarchBundle(
 		};
 	}
 
+	const { overrides } = bundle;
+	const accountTypes = new Map(Object.entries(overrides?.accountTypes ?? {}));
+	const groupKinds = new Map(Object.entries(overrides?.groupKinds ?? {}));
+	const flexBuckets = new Map(Object.entries(overrides?.flexBuckets ?? {}));
+
+	// Preview overrides name accounts, groups and Categories by ref, so refs
+	// come from names and can't depend on file order.
 	const accounts: NormalizedAccount[] = [];
 	const accountRefs = new Set<string>();
 	const ensureAccount = (name: string): string => {
-		const key = normalizeKeyPart(name);
-		// Preview overrides name accounts by ref, so it can't depend on file order.
-		const ref = `account:${key}`;
+		const ref = `account:${normalizeKeyPart(name)}`;
 		if (accountRefs.has(ref)) return ref;
 		accountRefs.add(ref);
 		accounts.push({
 			ref,
 			name,
-			type: "checking",
-			onBudget: true,
+			...monarchAccountClassification(
+				accountTypes.get(ref) ?? defaultMonarchAccountType(name),
+			),
 			closed: false,
 			notes: null,
-			loanTerms: null,
 			sortOrder: accounts.length,
 			sourceBalance: null,
 		});
@@ -577,27 +622,26 @@ function parseMonarchBundle(
 	};
 
 	const categoryGroups: NormalizedCategoryGroup[] = [];
-	const groupRefByKey = new Map<string, string>();
+	const groupsByRef = new Map<string, NormalizedCategoryGroup>();
 	const ensureGroup = (
 		name: string,
 		kind: PlanningGroupKind,
 		sortOrder: number,
 	): string => {
-		const key = normalizeKeyPart(name);
-		const existing = groupRefByKey.get(key);
-		if (existing) return existing;
-		const ref = `group-${categoryGroups.length + 1}`;
-		groupRefByKey.set(key, ref);
-		categoryGroups.push({
+		const ref = `group:${normalizeKeyPart(name)}`;
+		if (groupsByRef.has(ref)) return ref;
+		const group: NormalizedCategoryGroup = {
 			ref,
 			name,
-			kind,
+			kind: groupKinds.get(ref) ?? kind,
 			sortOrder,
 			isHidden: false,
 			budgetingScope: BUDGETING_SCOPE_NOT_CONFIGURED,
 			flexBucket: FLEX_BUCKET_NOT_CONFIGURED,
 			rollover: { ...ROLLOVER_NOT_CONFIGURED },
-		});
+		};
+		groupsByRef.set(ref, group);
+		categoryGroups.push(group);
 		return ref;
 	};
 
@@ -606,7 +650,12 @@ function parseMonarchBundle(
 	const addCategory = (name: string, groupRef: string): string => {
 		const sortOrder = categoryCountByGroup.get(groupRef) ?? 0;
 		categoryCountByGroup.set(groupRef, sortOrder + 1);
-		const ref = `category-${categories.length + 1}`;
+		const ref = `category:${JSON.stringify([groupRef, normalizeKeyPart(name)])}`;
+		const group = groupsByRef.get(groupRef);
+		const flexBucket =
+			(group && isForecastExpenseGroup(group.kind)
+				? flexBuckets.get(ref)
+				: undefined) ?? FLEX_BUCKET_NOT_CONFIGURED;
 		categories.push({
 			ref,
 			groupRef,
@@ -614,8 +663,8 @@ function parseMonarchBundle(
 			sortOrder,
 			isHidden: false,
 			notes: null,
-			flexBucket: FLEX_BUCKET_NOT_CONFIGURED,
-			rollover: { ...ROLLOVER_NOT_CONFIGURED },
+			flexBucket,
+			rollover: rolloverForBucket(flexBucket),
 			linkedAccountRef: null,
 		});
 		return ref;
@@ -759,23 +808,18 @@ function parseMonarchBundle(
 	if (transactionOnlyCategories.length > 0) {
 		warnings.push({
 			code: "monarch_transaction_only_categories",
-			message: `${transactionOnlyCategories.length === 1 ? "This Category isn't" : "These Categories aren't"} in the Budget CSV, so ${transactionOnlyCategories.length === 1 ? "it goes" : "they go"} in the "${EXPENSE_GROUP_NAME}" expense group without Planned amounts: ${transactionOnlyCategories.join(", ")}.`,
+			message: `${transactionOnlyCategories.length === 1 ? "This Category isn't" : "These Categories aren't"} in the Budget CSV, so ${transactionOnlyCategories.length === 1 ? "it goes" : "they go"} in the "${EXPENSE_GROUP_NAME}" Category Group without Planned amounts: ${transactionOnlyCategories.join(", ")}.`,
 		});
 	}
 
 	const accountsByRef = new Map(accounts.map((a) => [a.ref, a]));
-	const transferPairing = pairMonarchTransfers(
-		dedupedRows,
-		transactions,
-		accountsByRef,
-		warnings,
-	);
+	pairMonarchTransfers(dedupedRows, transactions, accountsByRef, warnings);
 	const memberAttribution = buildMemberAttribution(dedupedRows, warnings);
 
 	const transactionsByAccount = groupBy(transactions, (t) => t.accountRef);
 	const snapshotsByAccount = groupBy(balanceSnapshots, (s) => s.accountRef);
 	const currentBalances = new Map(
-		Object.entries(bundle.overrides?.currentBalances ?? {}),
+		Object.entries(overrides?.currentBalances ?? {}),
 	);
 	const accountMetadata = new Map<string, MigrationAccountPreviewMetadata>();
 	for (const account of accounts) {
@@ -814,7 +858,7 @@ function parseMonarchBundle(
 	}
 	if (errors.length > 0) return { ok: false, errors: capErrors(errors) };
 
-	const data: NormalizedBudgetImport = {
+	const forecast: NormalizedBudgetImport = {
 		budget: {
 			name: DEFAULT_BUDGET_NAME,
 			currency: MONARCH_CURRENCY,
@@ -846,26 +890,36 @@ function parseMonarchBundle(
 		focusedViews: [],
 		importMappings: [],
 	};
+	const { data, warnings: modeWarnings } =
+		overrides?.targetMode === "zero_based"
+			? convertMonarchToZeroBased(forecast)
+			: { data: forecast, warnings: [] };
 
 	return {
 		ok: true,
 		data,
-		warnings,
+		warnings: [...modeWarnings, ...warnings],
 		sourceFormat: null,
 		previewMetadata: {
 			accounts: accountMetadata,
 			memberAttribution,
-			transferPairing,
+			transferPairing: summarizeTransferPairing(
+				dedupedRows,
+				data.transactions,
+				accountsByRef,
+			),
 		},
 	};
 }
 
 /**
- * Parses a multi-file Monarch Money CSV bundle into a **Forecast Mode**
- * `NormalizedBudgetImport`. With a Budget CSV, that file defines the
- * **Category Groups** and **Planned** amounts, and transactions attach to its
- * Categories by name. A Balance History CSV adds **Account Balance Snapshots**,
- * and accounts anchored to a known balance get an `opening` entry.
+ * Parses a multi-file Monarch Money CSV bundle into a `NormalizedBudgetImport`,
+ * in **Forecast Mode** unless `overrides.targetMode` says otherwise. With a
+ * Budget CSV, that file defines the **Category Groups** and **Planned** amounts,
+ * and transactions attach to its Categories by name. A Balance History CSV adds
+ * **Account Balance Snapshots**, and accounts anchored to a known balance get an
+ * `opening` entry. Preview and Commit both stage through here, so every override
+ * Preview shows is what Commit writes.
  */
 export const monarchCsvAdapter: MigrationSourceAdapter<"monarch"> = {
 	id: "monarch",

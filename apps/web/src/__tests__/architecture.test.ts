@@ -204,6 +204,17 @@ function findUnsafeCaptures(sources: Record<string, string>): string[] {
 	return found;
 }
 
+// A screenshot taken to look at a component's layout is temporary (TESTING.md):
+// nothing asserts on the PNG it writes. Visual specs capture from `visual/`.
+function findScreenshotCalls(sources: Record<string, string>): string[] {
+	return Object.entries(sources)
+		.filter(([, source]) => /\.\s*screenshot\s*\(/.test(source))
+		.map(
+			([path]) =>
+				`${path}: remove the temporary screenshot call (see TESTING.md)`,
+		);
+}
+
 function fromRecord(sources: Record<string, string>) {
 	return (path: string) => sources[path];
 }
@@ -617,6 +628,42 @@ console.log(z);`,
 		expect(
 			findUnsafeCaptures(sources),
 			"These captures can keep a hover or clipped content in a baseline",
+		).toEqual([]);
+	});
+
+	it("finds screenshot calls, also when split across lines", () => {
+		expect(
+			findScreenshotCalls({
+				"one-line.test.tsx": `await page.screenshot({ path: "x.png" });`,
+				"split-arguments.test.tsx": `await page.screenshot({
+	path: "x.png",
+});`,
+				"split-member.test.tsx": `await page
+	.screenshot
+	({ path: "x.png" });`,
+				"none.test.tsx": `await page.viewport(1280, 800);
+await expect(root).toMatchScreenshot("x");`,
+			}),
+		).toEqual([
+			"one-line.test.tsx: remove the temporary screenshot call (see TESTING.md)",
+			"split-arguments.test.tsx: remove the temporary screenshot call (see TESTING.md)",
+			"split-member.test.tsx: remove the temporary screenshot call (see TESTING.md)",
+		]);
+	});
+
+	it("commits no screenshot call in component tests", () => {
+		const componentsDir = join(srcRoot, "__tests__/components");
+		const sources: Record<string, string> = {};
+		for (const file of readdirSync(componentsDir, { recursive: true })) {
+			const path = String(file).replaceAll("\\", "/");
+			const full = join(componentsDir, path);
+			// Screenshot directories are named after the test file.
+			if (!/\.tsx?$/.test(path) || !statSync(full).isFile()) continue;
+			sources[`__tests__/components/${path}`] = readFileSync(full, "utf8");
+		}
+		expect(
+			findScreenshotCalls(sources),
+			"Remove the temporary page.screenshot call before committing; see the layout-screenshot paragraph in apps/web/TESTING.md",
 		).toEqual([]);
 	});
 });
