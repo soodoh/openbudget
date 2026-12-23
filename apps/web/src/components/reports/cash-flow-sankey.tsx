@@ -3,6 +3,8 @@ import {
 	layOutCashFlow,
 	type PlacedLink,
 	type PlacedNode,
+	SANKEY_LABEL_HEIGHT,
+	SANKEY_LABEL_WIDTH,
 	SANKEY_NODE_WIDTH,
 	SANKEY_WIDTH,
 } from "@/components/reports/cash-flow-layout";
@@ -227,22 +229,35 @@ function NodeLabel({
 			textAnchor: "middle" as const,
 		},
 	}[side];
+	const hitHeight = Math.max(height, SANKEY_LABEL_HEIGHT);
 	return (
-		<text textAnchor={place.textAnchor} className="tabular-nums">
-			<tspan
-				x={place.x}
-				y={place.y - 3}
-				className="fill-foreground text-[12px] font-medium"
-			>
-				{shortLabel(label)}
-			</tspan>
-			<tspan
-				x={place.x}
-				y={place.y + 11}
-				className="fill-muted-foreground text-[11px]"
-			>
-				{figure}
-			</tspan>
-		</text>
+		<>
+			<text textAnchor={place.textAnchor} className="tabular-nums">
+				<tspan
+					x={place.x}
+					y={place.y - 3}
+					className="fill-foreground text-[12px] font-medium"
+				>
+					{shortLabel(label)}
+				</tspan>
+				<tspan
+					x={place.x}
+					y={place.y + 11}
+					className="fill-muted-foreground text-[11px]"
+				>
+					{figure}
+				</tspan>
+			</text>
+			{/* Pointing anywhere beside the band counts, so a thin one is easy to hit. */}
+			{side !== "above" && (
+				<rect
+					x={side === "left" ? 0 : x}
+					y={middle - hitHeight / 2}
+					width={SANKEY_LABEL_WIDTH + SANKEY_NODE_WIDTH}
+					height={hitHeight}
+					fill="transparent"
+				/>
+			)}
+		</>
 	);
 }

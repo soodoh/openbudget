@@ -131,10 +131,12 @@ it("dims what a hovered node or ribbon isn't part of, and describes it", async (
 	await openCashFlow();
 	await node("Living").hover();
 	await expect.poll(() => opacity(node("Food"))).toBeLessThan(0.5);
-	expect(opacity(node("Salary"))).toBeLessThan(0.5);
-	expect(opacity(node("Salary → Cash Pool"))).toBeLessThan(0.5);
+	await expect.poll(() => opacity(node("Salary"))).toBeLessThan(0.5);
+	await expect
+		.poll(() => opacity(node("Salary → Cash Pool")))
+		.toBeLessThan(0.5);
 	for (const name of ["Living", "Cash Pool → Living", "Cash Pool"]) {
-		expect(opacity(node(name)), name).toBe(1);
+		await expect.poll(() => opacity(node(name)), { message: name }).toBe(1);
 	}
 	await expect
 		.element(tooltip)

@@ -3,7 +3,7 @@ import type { CashFlowLink, CashFlowNode } from "@/lib/contracts/cash-flow";
 export const SANKEY_WIDTH = 720;
 export const SANKEY_NODE_WIDTH = 14;
 /** Room beside the outer columns for their labels. */
-const LABEL_WIDTH = 190;
+export const SANKEY_LABEL_WIDTH = 190;
 /** Room above the columns for their headings and the pool's label. */
 const TOP = 48;
 const BOTTOM = 12;
@@ -11,7 +11,7 @@ const BOTTOM = 12;
 const FLOW_HEIGHT = 320;
 const GAP = 10;
 /** Fits a node's two lines of text, so small neighbors' labels stay apart. */
-const LABEL_HEIGHT = 32;
+export const SANKEY_LABEL_HEIGHT = 32;
 /** Keeps a tiny node visible. */
 const MIN_NODE_HEIGHT = 2;
 
@@ -37,8 +37,8 @@ export function layOutCashFlow(
 ): { nodes: PlacedNode[]; links: PlacedLink[]; height: number } {
 	const lastColumn = Math.max(...nodes.map(({ column }) => column));
 	const xOf = (column: number) =>
-		LABEL_WIDTH +
-		((SANKEY_WIDTH - 2 * LABEL_WIDTH - SANKEY_NODE_WIDTH) * column) /
+		SANKEY_LABEL_WIDTH +
+		((SANKEY_WIDTH - 2 * SANKEY_LABEL_WIDTH - SANKEY_NODE_WIDTH) * column) /
 			lastColumn;
 	const columns = Array.from({ length: lastColumn + 1 }, (_, column) => {
 		const slots = nodes
@@ -48,7 +48,7 @@ export function layOutCashFlow(
 					MIN_NODE_HEIGHT,
 					(node.percentOfFlow / 100) * FLOW_HEIGHT,
 				);
-				return { node, height, slot: Math.max(height, LABEL_HEIGHT) };
+				return { node, height, slot: Math.max(height, SANKEY_LABEL_HEIGHT) };
 			});
 		const height =
 			slots.reduce((sum, { slot }) => sum + slot, 0) + GAP * (slots.length - 1);
