@@ -1,5 +1,11 @@
 # web
 
+## 0.80.1
+
+### Patch Changes
+
+- d39f8d3: On landscape phones and other short windows, the Reports controls now scroll away with the page instead of covering the figure you tapped above its transactions.
+
 ## 0.80.0
 
 ### Minor Changes
