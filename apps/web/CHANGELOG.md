@@ -1,5 +1,11 @@
 # web
 
+## 0.81.4
+
+### Patch Changes
+
+- 68f1c6f: Import a Monarch Money transaction once when one export has its `Id` and an older, overlapping export has no `Id` column.
+
 ## 0.81.3
 
 ### Patch Changes
