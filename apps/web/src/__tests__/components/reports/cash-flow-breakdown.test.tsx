@@ -313,9 +313,6 @@ it.each([1280, 768])(
 				expect(overlaps, `${label} over a bar`).toBe(false);
 			}
 		}
-		await page.screenshot({
-			path: `../../../../.vitest/layout-${width}.png`,
-		});
 		expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
 	},
 );
