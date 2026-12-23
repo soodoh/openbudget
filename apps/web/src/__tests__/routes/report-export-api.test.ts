@@ -88,7 +88,23 @@ describe("report export route", () => {
 		expect(response.headers.get("Cache-Control")).toBe("no-store");
 	});
 
+	it("exports Cash Flow by the grouping asked for, in the Budget Modes that have it", async () => {
+		const query = (grouping: string) =>
+			`report=cash_flow&format=csv&cashFlowGrouping=${grouping}&${JANUARY}`;
+
+		const response = await get(query("group_to_category"));
+		expect(response.status).toBe(200);
+		expect(response.headers.get("Content-Disposition")).toBe(
+			'attachment; filename="cash-flow-2026-01-01-to-2026-01-31.csv"',
+		);
+
+		// This Budget is Zero-Based.
+		expect((await get(query("flex_bucket"))).status).toBe(422);
+	});
+
 	it.each([
+		`report=cash_flow&format=csv&${JANUARY}`,
+		`report=cash_flow&format=tsv&cashFlowGrouping=category&${JANUARY}`,
 		`report=income_expense&format=csv&${JANUARY}`,
 		`report=net_worth&format=tsv&${JANUARY}`,
 		"report=nonsense&format=xlsx&preset=never&filters={&grouping=nope",
@@ -111,7 +127,11 @@ describe("report export route", () => {
 	it.each([
 		[
 			`report=cash&format=csv&${JANUARY}`,
-			"report must be one of: spending_breakdown, spending_trends, income_expense, net_worth",
+			"report must be one of: cash_flow, spending_breakdown, spending_trends, income_expense, net_worth",
+		],
+		[
+			`report=cash_flow&format=csv&cashFlowGrouping=payee&${JANUARY}`,
+			"Invalid report grouping",
 		],
 		[
 			`report=net_worth&format=json&${JANUARY}`,

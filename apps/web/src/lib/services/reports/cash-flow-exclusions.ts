@@ -10,14 +10,10 @@ import {
 import { listPendingTransactions } from "@/lib/bank-sync/pending-transactions";
 import type { CashFlowExcludedCounts } from "@/lib/contracts/cash-flow";
 import type { ReportDateRange } from "@/lib/contracts/report-period";
-import {
-	type EffectiveLedgerLineItem,
-	type LedgerReadDb,
-	loadBudgetLedgerContext,
-	loadOnBudgetVisibleNormalLineItems,
-} from "../ledger-line-items";
+import type { LedgerReadDb } from "../ledger-line-items";
 import { classifyReportLine } from "./classify-report-line";
 import type { ReportFilter } from "./report-filter";
+import { loadReportLines, type ReportLine } from "./report-lines";
 
 /**
  * How many Budget Account entries dated in the range Cash Flow leaves out, and
@@ -30,7 +26,12 @@ export function countCashFlowExclusions(
 	filter: ReportFilter,
 	now: Date,
 ): CashFlowExcludedCounts {
-	const { mode, categoryById } = loadBudgetLedgerContext(db, budgetId);
+	const { mode, categoryById, spendFromGoalLeftOut } = loadReportLines(
+		db,
+		budgetId,
+		{ startDate, endDate },
+		filter,
+	);
 	const lines = loadExcludableLines(db, budgetId, {
 		startDate,
 		endDate,
@@ -75,7 +76,7 @@ export function countCashFlowExclusions(
 		creditCardPayments: creditCardPayments.size,
 		pending: countPending(db, budgetId, { startDate, endDate }, filter, now),
 		hidden: countHidden(hiddenLines),
-		...countSpendFromGoal(db, budgetId, { startDate, endDate }, filter),
+		...countSpendFromGoal(spendFromGoalLeftOut),
 	};
 }
 
@@ -108,27 +109,8 @@ function countHidden(lines: ExcludableLine[]): number {
 
 /** The purchases that Include Spend from Goal would add to the report. */
 function countSpendFromGoal(
-	db: LedgerReadDb,
-	budgetId: string,
-	{ startDate, endDate }: ReportDateRange,
-	filter: ReportFilter,
+	purchases: readonly ReportLine[],
 ): Pick<CashFlowExcludedCounts, "spendFromGoal" | "spendFromGoalAmount"> {
-	const { mode, categoryById } = loadBudgetLedgerContext(db, budgetId);
-	const isLeftOut =
-		(includeSpendFromGoal: boolean) => (line: EffectiveLedgerLineItem) =>
-			classifyReportLine(line, mode, categoryById, { includeSpendFromGoal }) ===
-			"excluded";
-	const purchases = loadOnBudgetVisibleNormalLineItems(
-		db,
-		budgetId,
-		startDate,
-		endDate,
-	).filter(
-		(line) =>
-			filter.matchesLine(line) &&
-			isLeftOut(filter.includeSpendFromGoal)(line) &&
-			!isLeftOut(true)(line),
-	);
 	return {
 		spendFromGoal: purchases.length,
 		spendFromGoalAmount: purchases.reduce(

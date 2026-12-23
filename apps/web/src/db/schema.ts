@@ -65,12 +65,14 @@ import {
 } from "@/lib/contracts/common";
 import type { RolloverPeriod } from "@/lib/contracts/forecast";
 import type { ReportFilters } from "@/lib/contracts/report-filters";
-import { REPORT_GROUPING_MODES } from "@/lib/contracts/report-grouping";
 import {
 	REPORT_DATE_PRESETS,
 	REPORT_PERIOD_KINDS,
 } from "@/lib/contracts/report-period";
-import { REPORT_TYPES } from "@/lib/contracts/report-types";
+import {
+	REPORT_TYPES,
+	SAVED_GROUPING_MODES,
+} from "@/lib/contracts/report-types";
 import type {
 	RuleActions,
 	RuleApplyBatchSnapshot,
@@ -472,7 +474,7 @@ export const savedReport = sqliteTable(
 		name: text("name").notNull(),
 		reportType: text("report_type", { enum: REPORT_TYPES }).notNull(),
 		/** Null for a report that has no grouping. */
-		groupingMode: text("grouping_mode", { enum: REPORT_GROUPING_MODES }),
+		groupingMode: text("grouping_mode", { enum: SAVED_GROUPING_MODES }),
 		dateRangeKind: text("date_range_kind", {
 			enum: REPORT_PERIOD_KINDS,
 		}).notNull(),

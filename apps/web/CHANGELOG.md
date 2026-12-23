@@ -1,5 +1,35 @@
 # web
 
+## 0.80.0
+
+### Minor Changes
+
+- fd7c33c: The Public API has a Cash Flow report: `GET /api/v1/budgets/{budgetId}/reports/cash-flow` returns the same flows and totals as the in-app report, in integer minor units. It takes `preset` or `start_date` and `end_date`, `grouping`, and the report's `filters` as JSON.
+
+## 0.79.0
+
+### Minor Changes
+
+- 283ae92: On phones, Cash Flow is now a top-to-bottom funnel instead of a sideways-scrolling Sankey diagram and Flow Breakdown table: the inflows and any Deficit, the pool they fill, spending as bars of their share of it, and Net Savings. Tapping any figure opens its transactions.
+
+## 0.78.0
+
+### Minor Changes
+
+- 6328be4: Clicking any band or ribbon of the Cash Flow diagram opens its transactions in the drawer below, and the diagram shrinks to stay in view above them. Cash Flow can be saved as a Saved Report, with its grouping, dates, filters and Include Spend from Goal, and exported as CSV or TSV.
+
+## 0.77.0
+
+### Minor Changes
+
+- 057fbce: Cash Flow can group spending by Group → Category, drawing each Category Group and then its Categories. Isolate Group narrows the diagram to one Category Group, with Reset Zoom to go back. A Flow Breakdown table beneath the diagram lists each flow's amount, share and transaction count, lights up with the diagram as you point at either, and opens a row's transactions.
+
+## 0.76.1
+
+### Patch Changes
+
+- b3cca96: The Amortization Schedule in the Loan Planner now keeps the Ending Balance column in view on phones. The other columns scroll sideways beneath it.
+
 ## 0.76.0
 
 ### Minor Changes

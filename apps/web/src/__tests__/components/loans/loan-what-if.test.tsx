@@ -435,3 +435,21 @@ describe("Loan Planner What-If", () => {
 		expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(390);
 	});
 });
+
+describe("Amortization Schedule on a phone", () => {
+	it("shows the Ending Balance without scrolling sideways", async () => {
+		await renderPlanner({ width: 390 });
+		await page.getByRole("button", { name: /^Home Mortgage/ }).click();
+		await expect.element(schedule()).toBeVisible();
+
+		const [header, firstBalance] = [
+			schedule().getByRole("columnheader", { name: "Ending Balance" }),
+			schedule().getByRole("row").nth(1).getByRole("cell").last(),
+		];
+		// Down the page only, so nothing scrolls the table sideways.
+		window.scrollBy(0, header.element().getBoundingClientRect().top - 100);
+
+		await expect.element(header).toBeInViewport({ ratio: 0.99 });
+		await expect.element(firstBalance).toBeInViewport({ ratio: 0.99 });
+	});
+});

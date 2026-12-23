@@ -182,7 +182,7 @@ export const queryKeys = {
 		budgetId: string,
 		period: ReportPeriod,
 		filters: ReportFilters,
-		target: ReportDrillDownTargetInput,
+		target: ReportDrillDownTargetInput | null,
 		search: string,
 	) =>
 		[

@@ -6,12 +6,14 @@ import type { ReportDrillDownTargetInput } from "./report-drill-down";
 import type { ReportDateRange } from "./report-period";
 
 /**
- * What the outflow side of the Cash Flow Report shows a band for. `flex_bucket`
- * puts a column of Flex Buckets ahead of the Category Groups.
+ * What the outflow side of the Cash Flow Report shows a band for.
+ * `group_to_category` splits each Category Group into its Categories, and
+ * `flex_bucket` puts a column of Flex Buckets ahead of the Category Groups.
  */
 export const CASH_FLOW_GROUPINGS = [
 	"category_group",
 	"category",
+	"group_to_category",
 	"flex_bucket",
 ] as const;
 export type CashFlowGrouping = (typeof CASH_FLOW_GROUPINGS)[number];
@@ -19,6 +21,7 @@ export const DEFAULT_CASH_FLOW_GROUPING: CashFlowGrouping = "category_group";
 export const CASH_FLOW_GROUPING_LABELS: Record<CashFlowGrouping, string> = {
 	category_group: "Category Group",
 	category: "Category",
+	group_to_category: "Group → Category",
 	flex_bucket: "Flex Bucket",
 };
 
@@ -87,6 +90,16 @@ export interface CashFlowLink extends CashFlowBand {
 	targetId: string;
 }
 
+/** One expense Category Group apart from the rest, as isolating it draws it. */
+export interface CashFlowGroupBreakdown {
+	/** In the third column. */
+	group: CashFlowNode;
+	/** Its Categories with net spending, largest first, in the fourth column. */
+	categories: CashFlowNode[];
+	/** From the Cash Pool to the group, and from the group to each Category. */
+	links: CashFlowLink[];
+}
+
 /**
  * What the period left out, by reason. The report's filters apply to them too.
  * The two sides of a transfer count once, under one reason.
@@ -138,6 +151,8 @@ export interface CashFlowReport extends ReportDateRange {
 	/** By column, then in display order. Empty when nothing flowed. */
 	nodes: CashFlowNode[];
 	links: CashFlowLink[];
+	/** Every expense Category Group with net spending, largest first. */
+	groups: CashFlowGroupBreakdown[];
 	/** Largest first. None of them is in a band or a total. */
 	positiveInflowCategories: CashFlowPositiveInflow[];
 	excludedCounts: CashFlowExcludedCounts;

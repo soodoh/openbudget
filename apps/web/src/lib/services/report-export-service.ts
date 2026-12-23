@@ -2,6 +2,11 @@ import { eq } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import type * as schema from "@/db/schema";
 import { budget } from "@/db/schema";
+import type {
+	CashFlowGrouping,
+	CashFlowNode,
+	CashFlowReport,
+} from "@/lib/contracts/cash-flow";
 import {
 	DASHBOARD_ACCOUNT_FAMILY_LABELS,
 	type Minor,
@@ -18,7 +23,6 @@ import {
 	reportAverage,
 } from "@/lib/contracts/report-average";
 import type {
-	ExportableReportType,
 	ReportExportFormat,
 	ReportExportOptions,
 } from "@/lib/contracts/report-export";
@@ -26,11 +30,13 @@ import type { ReportFilters } from "@/lib/contracts/report-filters";
 import type { ReportGroupingMode } from "@/lib/contracts/report-grouping";
 import type { ReportPeriod } from "@/lib/contracts/report-period";
 import {
+	cashFlowBreakdownNodes,
 	formatReportPercent,
 	incomeRowName,
 	netWorthFamilies,
 	netWorthFamilyAmount,
 } from "@/lib/contracts/report-presentation";
+import type { ReportType } from "@/lib/contracts/report-types";
 import {
 	type CellDelimiter,
 	ExportService,
@@ -75,7 +81,8 @@ const FORMATS: Record<
 	},
 };
 
-const FILE_PREFIXES: Record<ExportableReportType, string> = {
+const FILE_PREFIXES: Record<ReportType, string> = {
+	cash_flow: "cash-flow",
 	spending_breakdown: "spending-breakdown",
 	spending_trends: "spending-trends",
 	income_expense: "income-vs-expense",
@@ -148,10 +155,23 @@ export class ReportExportService {
 			filters,
 			grouping,
 			includeCurrentMonth,
+			cashFlowGrouping,
 		}: ReportExportRequest,
 		amount: (minor: Minor) => Cell,
 	) {
 		switch (type) {
+			case "cash_flow": {
+				const report = this.reports.getCashFlow(
+					budgetId,
+					period,
+					filters,
+					cashFlowGrouping,
+				);
+				return {
+					report,
+					table: cashFlowTable(report, cashFlowGrouping, amount),
+				};
+			}
 			case "spending_breakdown": {
 				const report = this.reports.getSpendingBreakdown(
 					budgetId,
@@ -347,6 +367,115 @@ function incomeExpenseTable(
 		totalLine("Total Expenses", "expenses"),
 		totalLine("Net", "net"),
 	];
+}
+
+/**
+ * Where the money came from, then where it went. In the groupings with two
+ * steps, each Flex Bucket or Category Group is followed by what it is made of.
+ */
+function cashFlowTable(
+	report: CashFlowReport,
+	grouping: CashFlowGrouping,
+	amount: (minor: Minor) => Cell,
+): Table {
+	const { nodes, links, totalFlow, totalIncome, totalExpenses } = report;
+	const hasBuckets = grouping === "flex_bucket";
+	const line = (
+		section: string,
+		{ bucket = "", group = "", name = "" }: CashFlowPlace,
+		flow: Pick<CashFlowNode, "amount" | "transactionCount">,
+		share: Cell = { figure: formatReportPercent(flow.amount / totalFlow) },
+	) => [
+		text(section),
+		...(hasBuckets ? [text(bucket)] : []),
+		text(group),
+		text(name),
+		{ figure: String(flow.transactionCount) },
+		share,
+		amount(flow.amount),
+	];
+	const totalLine = (section: string, total: Minor, parts: CashFlowNode[]) =>
+		line(
+			section,
+			{},
+			{
+				amount: total,
+				transactionCount: sum(
+					parts.map(({ transactionCount }) => transactionCount),
+				),
+			},
+		);
+	/** The Deficit or Net Savings, whichever there is. */
+	const balance = (kind: "deficit" | "savings") =>
+		nodes
+			.filter((node) => node.kind === kind)
+			.map((node) => line(node.label, {}, node));
+
+	const placeById = new Map(
+		nodes.map((node) => [node.id, cashFlowPlace(node)]),
+	);
+	const income = nodes.filter(({ kind }) => kind === "income");
+	const uses = cashFlowBreakdownNodes(report).filter(
+		({ kind }) => kind !== "deficit" && kind !== "savings",
+	);
+	const flows = [
+		...income.map((node) => line("Income", cashFlowPlace(node), node)),
+		totalLine("Total Income", totalIncome, income),
+		...balance("deficit"),
+		...uses.flatMap((use) => [
+			line("Expenses", cashFlowPlace(use), use),
+			...links
+				.filter(({ sourceId }) => sourceId === use.id)
+				.map((link) =>
+					line(
+						"Expenses",
+						{ ...cashFlowPlace(use), ...placeById.get(link.targetId) },
+						link,
+					),
+				),
+		]),
+		totalLine("Total Expenses", totalExpenses, uses),
+		...balance("savings"),
+	];
+	return [
+		header(
+			"Section",
+			...(hasBuckets ? ["Flex Bucket"] : []),
+			"Category Group",
+			"Name",
+			"Transactions",
+			"Share",
+			"Amount",
+		),
+		...(totalFlow === 0 ? [] : flows),
+		...report.positiveInflowCategories.map((inflow) =>
+			line(
+				"Positive Inflow Categories",
+				{ group: inflow.groupName, name: inflow.categoryName },
+				inflow,
+				BLANK,
+			),
+		),
+	];
+}
+
+/** The columns that say what a Cash Flow row is. */
+interface CashFlowPlace {
+	bucket?: string;
+	group?: string;
+	name?: string;
+}
+
+function cashFlowPlace({
+	kind,
+	label,
+	sublabel,
+	groupId,
+}: CashFlowNode): CashFlowPlace {
+	if (kind === "bucket") return { bucket: label };
+	if (kind === "group") return { group: label };
+	// Other Income's sublabel is no Category Group.
+	return { name: label, ...(groupId && { group: sublabel }) };
 }
 
 function netWorthTable(

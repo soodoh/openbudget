@@ -1,5 +1,6 @@
 import { and, desc, eq } from "drizzle-orm";
 import { savedReport } from "@/db/schema";
+import { DEFAULT_CASH_FLOW_GROUPING } from "@/lib/contracts/cash-flow";
 import type { BudgetMode, BudgetRole } from "@/lib/contracts/common";
 import {
 	mapReportFilterReferences,
@@ -56,7 +57,10 @@ function toStoredReport(row: SavedReportRow) {
 		id: row.id,
 		name: row.name,
 		reportType: row.reportType,
-		groupingMode: row.groupingMode,
+		// Cash Flow rows from before its groupings could be saved have none.
+		groupingMode:
+			row.groupingMode ??
+			(row.reportType === "cash_flow" ? DEFAULT_CASH_FLOW_GROUPING : null),
 		period: reportPeriodInput.parse({
 			kind: row.dateRangeKind,
 			preset: row.datePreset,

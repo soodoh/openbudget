@@ -1,5 +1,17 @@
-import { useId } from "react";
+import { useId, useState } from "react";
+import {
+	CashFlowBreakdown,
+	highlightedRowIds,
+} from "@/components/reports/cash-flow-breakdown";
+import { inflowFigure } from "@/components/reports/cash-flow-figures";
+import { CashFlowFunnel } from "@/components/reports/cash-flow-funnel";
 import { CashFlowSankey } from "@/components/reports/cash-flow-sankey";
+import {
+	IsolateGroupPills,
+	isolatableGroups,
+	isolateGroup,
+	ZoomBreadcrumb,
+} from "@/components/reports/cash-flow-zoom";
 import { useReportFigureButton } from "@/components/reports/report-figure";
 import {
 	ReportBody,
@@ -12,9 +24,11 @@ import {
 	SpendFromGoalCheckbox,
 	useReportAmount,
 } from "@/components/reports/report-layout";
+import { useIsMobile } from "@/hooks/use-mobile";
 import {
 	CASH_FLOW_GROUPING_LABELS,
 	type CashFlowExcludedCounts,
+	type CashFlowGroupBreakdown,
 	type CashFlowGrouping,
 	type CashFlowPositiveInflow,
 	type CashFlowReport,
@@ -22,7 +36,10 @@ import {
 } from "@/lib/contracts/cash-flow";
 import type { BudgetMode } from "@/lib/contracts/common";
 import { reportSavingsRate } from "@/lib/contracts/report-comparison";
-import { formatReportPercent } from "@/lib/contracts/report-presentation";
+import {
+	cashFlowBreakdownNodes,
+	formatReportPercent,
+} from "@/lib/contracts/report-presentation";
 import { useCashFlow } from "@/lib/hooks/use-reports";
 import { cn } from "@/lib/utils";
 
@@ -46,7 +63,13 @@ export function CashFlow({
 		comparison,
 	);
 	const money = useReportAmount(currency);
+	const isMobile = useIsMobile();
 	const report = error ? undefined : data;
+	const [isolatedId, setIsolatedId] = useState<string | null>(null);
+	const groups = report ? isolatableGroups(report) : [];
+	const isolated = groups.find(({ group }) => group.groupId === isolatedId);
+	// Forgotten once a report lacks the group, so it can't zoom in again by itself.
+	if (report && isolatedId !== null && !isolated) setIsolatedId(null);
 	const hasRail =
 		mode === "forecast" ||
 		(report !== undefined &&
@@ -67,25 +90,25 @@ export function CashFlow({
 					: "No income or expenses in this date range."}
 			</ReportEmpty>
 		);
+	// A phone has no room to draw the flow sideways.
+	else if (isMobile) content = <CashFlowFunnel report={data} money={money} />;
 	else
 		content = (
-			<ReportChart title="Cash flow">
-				<CashFlowSankey
-					report={data}
-					headings={{
-						first: `Income by ${mode === "forecast" ? "Category" : "Payee"}`,
-						// Flex Buckets come before their Category Groups.
-						last: `Spending by ${
-							CASH_FLOW_GROUPING_LABELS[
-								cashFlowGrouping === "flex_bucket"
-									? "category_group"
-									: cashFlowGrouping
-							]
-						}`,
-					}}
-					money={money}
-				/>
-			</ReportChart>
+			<FlowDeck
+				report={data}
+				groups={groups}
+				isolated={isolated}
+				onIsolate={setIsolatedId}
+				headings={{
+					first: `Income by ${mode === "forecast" ? "Category" : "Payee"}`,
+					last: `Spending by ${
+						CASH_FLOW_GROUPING_LABELS[
+							isolated ? "category" : LAST_COLUMN[cashFlowGrouping]
+						]
+					}`,
+				}}
+				money={money}
+			/>
 		);
 
 	return (
@@ -117,6 +140,75 @@ export function CashFlow({
 				)}
 			</div>
 		</ReportBody>
+	);
+}
+
+/** The grouping whose bands the diagram's last column shows. */
+const LAST_COLUMN: Record<CashFlowGrouping, CashFlowGrouping> = {
+	category_group: "category_group",
+	category: "category",
+	group_to_category: "category",
+	// Flex Buckets come before their Category Groups.
+	flex_bucket: "category_group",
+};
+
+/** The diagram, and the table beneath it that lights up with it. */
+function FlowDeck({
+	report,
+	groups,
+	isolated,
+	onIsolate,
+	headings,
+	money,
+}: {
+	report: CashFlowReport;
+	groups: CashFlowGroupBreakdown[];
+	isolated: CashFlowGroupBreakdown | undefined;
+	onIsolate: (groupId: string | null) => void;
+	headings: { first: string; last: string };
+	money: (amount: number) => string;
+}) {
+	const [activeId, setActiveId] = useState<string | null>(null);
+	const shown = isolated ? isolateGroup(report, isolated) : report;
+	const rows = isolated ? isolated.categories : cashFlowBreakdownNodes(report);
+	function isolate(groupId: string | null) {
+		// What was pointed at may not be drawn any more.
+		setActiveId(null);
+		onIsolate(groupId);
+	}
+	return (
+		<>
+			<ReportChart title="Cash flow">
+				<div className="space-y-3">
+					{groups.length > 0 && (
+						<IsolateGroupPills
+							groups={groups}
+							isolatedId={isolated?.group.groupId ?? null}
+							onIsolate={isolate}
+						/>
+					)}
+					{isolated && (
+						<ZoomBreadcrumb
+							group={isolated.group}
+							onReset={() => isolate(null)}
+						/>
+					)}
+					<CashFlowSankey
+						report={shown}
+						headings={headings}
+						money={money}
+						activeId={activeId}
+						onActiveChange={setActiveId}
+					/>
+				</div>
+			</ReportChart>
+			<CashFlowBreakdown
+				rows={rows}
+				highlighted={highlightedRowIds(rows, shown, activeId)}
+				onActiveChange={setActiveId}
+				money={money}
+			/>
+		</>
 	);
 }
 
@@ -337,36 +429,31 @@ function PositiveInflowPills({
 				expenses.
 			</p>
 			<ul aria-labelledby={headingId} className="flex flex-wrap gap-2">
-				{categories.map(
-					({ categoryId, categoryName, groupName, amount, drillDown }) => {
-						const {
-							description,
-							props: { className, ...props },
-						} = figureButton({
-							id: `cash-flow-inflow-${categoryId}`,
-							title: categoryName,
-							target: drillDown,
-						});
-						return (
-							<li key={categoryId} className="max-w-full">
-								<button
-									type="button"
-									title={`${groupName}: ${categoryName}. ${description}`}
-									{...props}
-									className={cn(
-										"flex max-w-full cursor-pointer flex-wrap gap-x-2 rounded-2xl border border-emerald-600/40 bg-emerald-500/10 px-3 py-1 text-left text-sm outline-offset-2 hover:bg-emerald-500/20 focus-visible:outline-2 focus-visible:outline-ring aria-[current=true]:border-emerald-600",
-										className,
-									)}
-								>
-									<span className="min-w-0 wrap-anywhere">{categoryName}</span>{" "}
-									<span className="font-medium text-emerald-700 tabular-nums dark:text-emerald-300">
-										+{money(amount)}
-									</span>
-								</button>
-							</li>
-						);
-					},
-				)}
+				{categories.map((category) => {
+					const { categoryId, categoryName, groupName, amount } = category;
+					const {
+						description,
+						props: { className, ...props },
+					} = figureButton(inflowFigure(category));
+					return (
+						<li key={categoryId} className="max-w-full">
+							<button
+								type="button"
+								title={`${groupName}: ${categoryName}. ${description}`}
+								{...props}
+								className={cn(
+									"flex max-w-full cursor-pointer flex-wrap gap-x-2 rounded-2xl border border-emerald-600/40 bg-emerald-500/10 px-3 py-1 text-left text-sm outline-offset-2 hover:bg-emerald-500/20 focus-visible:outline-2 focus-visible:outline-ring aria-[current=true]:border-emerald-600",
+									className,
+								)}
+							>
+								<span className="min-w-0 wrap-anywhere">{categoryName}</span>{" "}
+								<span className="font-medium text-emerald-700 tabular-nums dark:text-emerald-300">
+									+{money(amount)}
+								</span>
+							</button>
+						</li>
+					);
+				})}
 			</ul>
 		</div>
 	);
