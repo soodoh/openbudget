@@ -1,3 +1,4 @@
+import { availableParallelism } from "node:os";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { playwright } from "@vitest/browser-playwright";
@@ -53,6 +54,8 @@ export default defineConfig({
 	},
 	test: {
 		name: "visual-components",
+		// Several agent worktrees run suites on one host at once.
+		maxWorkers: Math.max(1, Math.min(availableParallelism() - 1, 6)),
 		api: { port: 0 },
 		include: ["visual/**/*.visual.test.{ts,tsx}"],
 		attachmentsDir: "./visual-results/components",
