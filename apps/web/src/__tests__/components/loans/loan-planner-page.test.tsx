@@ -209,6 +209,7 @@ describe("Loan Planner", () => {
 		vi.stubGlobal(
 			"fetch",
 			vi.fn(async (input: RequestInfo | URL) => {
+				if (String(input) === "/api/budgets") return Response.json([]);
 				if (String(input) !== ACCOUNTS_URL) {
 					return Response.json({ connections: [], links: [] });
 				}
@@ -476,5 +477,94 @@ describe("Loan Planner credit cards", () => {
 		await expect
 			.element(page.getByText(/4,000|120\.00/))
 			.not.toBeInTheDocument();
+	});
+});
+
+describe("Paired Category footer", () => {
+	const footer = () =>
+		detail().getByRole("region", { name: "Paired Category" });
+	const pairedLoan = () => carLoan({ pairedCategoryId: "car-payment" });
+
+	it("shows the Category and its Target, and unpairs", async () => {
+		const { patches } = await renderPlanner({
+			accounts: [pairedLoan()],
+			pairing: { carTarget: 50_000 },
+		});
+
+		await expect.element(footer()).toMatchTextContent("Car Payment");
+		await expect.element(footer()).toMatchTextContent("Monthly Debt Payment");
+		await expect
+			.element(footer().getByTestId("loan-paired-target"))
+			.toHaveTextContent("$500.00");
+		await expect.element(footer()).toMatchTextContent("Due day 15");
+
+		await footer().getByRole("button", { name: "Unpair" }).click();
+
+		await expect.poll(() => patches).toHaveLength(1);
+		expect(patches[0]).toEqual({
+			url: `${ACCOUNTS_URL}/car`,
+			body: { pairing: null },
+		});
+	});
+
+	it("offers to pair a loan that has none", async () => {
+		const { patches } = await renderPlanner({
+			accounts: [carLoan()],
+			pairing: {},
+		});
+
+		await footer().getByRole("button", { name: "Pair a Category" }).click();
+		const dialog = page.getByRole("dialog", { name: "Edit Account" });
+		await dialog.getByRole("combobox", { name: "Category" }).click();
+		await page.getByRole("option", { name: "Car Payment" }).click();
+		await dialog.getByRole("button", { name: "Save Changes" }).click();
+
+		await expect.poll(() => patches).toHaveLength(1);
+		expect(patches[0].body).toMatchObject({
+			pairing: { categoryId: "car-payment" },
+		});
+	});
+
+	it("shows a Viewer the pairing without controls", async () => {
+		await renderPlanner({
+			accounts: [pairedLoan()],
+			pairing: {},
+			readOnly: true,
+		});
+
+		await expect.element(footer()).toMatchTextContent("Car Payment");
+		await expect
+			.element(footer())
+			.toMatchTextContent("Only Owners and Editors");
+		await expect.element(footer().getByRole("button")).not.toBeInTheDocument();
+	});
+
+	it("masks the Target amount and locks pairing under Hide Amounts", async () => {
+		await renderPlanner({
+			accounts: [pairedLoan()],
+			pairing: {},
+			hideAmounts: true,
+		});
+
+		await expect
+			.element(footer().getByTestId("loan-paired-target"))
+			.toHaveTextContent("••••••");
+		await expect
+			.element(footer().getByRole("button", { name: "Change pairing" }))
+			.toBeDisabled();
+		await expect
+			.element(footer().getByRole("button", { name: "Unpair" }))
+			.toBeEnabled();
+	});
+
+	it("isn't there in Forecast Mode", async () => {
+		await renderPlanner({
+			accounts: [carLoan()],
+			pairing: { mode: "forecast" },
+		});
+
+		await expect.element(detail()).toMatchTextContent("Interest and Escrow");
+		await vi.waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/budgets"));
+		await expect.element(footer()).not.toBeInTheDocument();
 	});
 });

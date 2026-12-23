@@ -36,6 +36,7 @@ const REPOINTED_COLUMNS: Record<RepointableKind, SQLiteColumn[]> = {
 		schema.scheduledTransaction.categoryId,
 		schema.scheduledTransactionSplit.categoryId,
 		schema.goalLiabilityLink.expenseCategoryId,
+		schema.loanAccountProfile.pairedCategoryId,
 		schema.transactionRule.conditions,
 		schema.transactionRule.actions,
 		schema.savedReport.filters,
@@ -333,6 +334,21 @@ describe("repointReferences", () => {
 				expenseCategoryId: names.categoryId,
 			})
 			.run();
+		db.insert(schema.financialAccount)
+			.values({
+				id: `loan-${name}`,
+				budgetId: "budget",
+				name,
+				type: "loan_auto",
+				onBudget: false,
+			})
+			.run();
+		db.insert(schema.loanAccountProfile)
+			.values({
+				accountId: `loan-${name}`,
+				pairedCategoryId: names.categoryId,
+			})
+			.run();
 	}
 
 	const autoSplit = (
@@ -561,6 +577,11 @@ describe("repointReferences", () => {
 					"goal_liability_link.expense_category_id": [
 						"category-new",
 						"category-new",
+					],
+					// A Category pairs with one loan, so the second stays behind.
+					"loan_account_profile.paired_category_id": [
+						"category-new",
+						"category-older",
 					],
 				}),
 				"transaction_rule.conditions": [`${kind}-new`, `${kind}-other`],

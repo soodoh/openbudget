@@ -91,6 +91,9 @@ function group(
 	return {
 		id: name.toLowerCase().replaceAll(" ", "-"),
 		name,
+		kind: categories.some((item) => item.linkedAccountId !== null)
+			? "cc_payment"
+			: "expense",
 		sortOrder,
 		isHidden: false,
 		assigned: sum(categories, (item) => item.assigned),

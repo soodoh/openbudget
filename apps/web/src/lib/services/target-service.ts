@@ -27,7 +27,12 @@ import {
 } from "../planning/target-definition";
 import { requireZeroBasedMode } from "./budget-mode-guard";
 import { requireCategoryInBudget } from "./category-service";
+import {
+	requirePairedTargetAllowed,
+	requireTargetDeletable,
+} from "./loan-category-pairing";
 import { requireWriteRole, ServiceError } from "./payee-service";
+import { saveCategoryTarget } from "./target-store";
 
 const TARGETS_MODE_ERROR = "Targets are only available in Zero-Based Mode";
 
@@ -61,7 +66,8 @@ function readTarget(
 /**
  * Validates and saves the Target of `categoryId`, replacing any it has. A
  * Yearly or Custom Target keeps its stored start month, unless
- * `startMonthFromInput` makes the input's win (an explicit update).
+ * `startMonthFromInput` makes the input's win (an explicit update). 422s when
+ * a loan paired with the Category doesn't allow the Target.
  */
 function writeTarget(
 	tx: Tx,
@@ -93,7 +99,11 @@ function writeTarget(
 			throw new ServiceError(400, "Invalid target");
 		}
 	}
-	const values = targetDefinitionFromInput(input, startMonth);
+	const values = requirePairedTargetAllowed(
+		tx,
+		categoryId,
+		targetDefinitionFromInput(input, startMonth),
+	);
 	if (values.rolloverBehavior === "cc_payoff_by_date") {
 		const card =
 			linkedAccountId !== null &&
@@ -116,12 +126,7 @@ function writeTarget(
 				"Payoff Targets require a Credit Card Payment Category",
 			);
 	}
-	const row = tx
-		.insert(target)
-		.values({ id: generateId(), categoryId, ...values })
-		.onConflictDoUpdate({ target: target.categoryId, set: values })
-		.returning()
-		.get();
+	const row = saveCategoryTarget(tx, categoryId, values);
 	return { id: row.id, categoryId: row.categoryId, ...toTargetSpec(row) };
 }
 
@@ -285,6 +290,7 @@ export class TargetService {
 				createError: (message, status) => new ServiceError(status, message),
 			});
 			requireCategoryInBudget(tx, budgetId, categoryId);
+			requireTargetDeletable(tx, categoryId);
 			tx.delete(target).where(eq(target.categoryId, categoryId)).run();
 		});
 	}

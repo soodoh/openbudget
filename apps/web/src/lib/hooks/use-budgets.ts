@@ -17,8 +17,9 @@ import {
 	queryKeys,
 } from "../contracts/query-keys";
 
-export function useBudgets() {
+export function useBudgets(options?: { enabled: boolean }) {
 	return useQuery({
+		...options,
 		queryKey: queryKeys.budgets(),
 		queryFn: async () => {
 			const res = await fetch("/api/budgets");

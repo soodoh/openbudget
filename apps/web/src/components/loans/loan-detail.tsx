@@ -8,14 +8,16 @@ import {
 import { AddTermsButton } from "./add-terms-button";
 import { formatApr } from "./format-apr";
 import { LoanInterestCard } from "./loan-interest-card";
+import { LoanPairingFooter } from "./loan-pairing-footer";
 import { LoanWhatIf } from "./loan-what-if";
 import { payoffDateLabel } from "./payoff-date-label";
 import { hasTerms, type PlannerLoan, payoffTerms } from "./use-planner-loans";
 
 /**
  * One debt at its current terms: payoff, What-If plans with their
- * **Amortization Schedule** and, for a **Loan Account**, interest and escrow.
- * Give it the account ID as its `key`, so switching debts starts it over.
+ * **Amortization Schedule** and, for a **Loan Account**, interest, escrow and
+ * its **Paired Category**. Give it the account ID as its `key`, so switching
+ * debts starts it over.
  */
 export function LoanDetail({
 	budgetId,
@@ -108,12 +110,20 @@ export function LoanDetail({
 			)}
 
 			{loan.kind === "loan" && (
-				<LoanInterestCard
-					budgetId={budgetId}
-					loan={loan}
-					currency={currency}
-					readOnly={readOnly}
-				/>
+				<>
+					<LoanInterestCard
+						budgetId={budgetId}
+						loan={loan}
+						currency={currency}
+						readOnly={readOnly}
+					/>
+					<LoanPairingFooter
+						budgetId={budgetId}
+						loan={loan}
+						currency={currency}
+						readOnly={readOnly}
+					/>
+				</>
 			)}
 		</div>
 	);

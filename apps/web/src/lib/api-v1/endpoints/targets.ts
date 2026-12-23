@@ -176,7 +176,7 @@ function toTargetInput(fields: DefinitionFields): UpsertTargetInput {
 const TARGET_ERRORS = {
 	400: "The fields don't make a valid Target for its cadence",
 	404: "The Category or Target doesn't exist in this Budget",
-	422: "The Budget is in Forecast Mode, or a payoff Target is not on a Credit Card Payment Category",
+	422: "The Budget is in Forecast Mode, a payoff Target is not on a Credit Card Payment Category, or a loan paired with the Category doesn't allow the Target",
 } as const;
 
 export const listTargets = defineBudgetEndpoint(
@@ -191,7 +191,7 @@ export const listTargets = defineBudgetEndpoint(
 		access: "read",
 		query: z.object(deltaSyncQuery),
 		response: deltaSyncEnvelope(apiV1TargetSchema),
-		errors: { ...DELTA_SYNC_ERRORS, 422: TARGET_ERRORS[422] },
+		errors: { ...DELTA_SYNC_ERRORS, 422: "The Budget is in Forecast Mode" },
 	},
 	({ db, budget, query }) => {
 		const targets = new TargetService(db).listZeroBased(
@@ -248,7 +248,7 @@ export const updateTarget = defineBudgetEndpoint(
 		operationId: "updateTarget",
 		summary: "Update a Target",
 		description:
-			"Zero-Based Budgets only. Send only the fields to change; `null` clears an optional one, and clearing `start_month` restarts it at the current month. The result must be a valid Target for its cadence.",
+			"Zero-Based Budgets only. Send only the fields to change; `null` clears an optional one, and clearing `start_month` restarts it at the current month. The result must be a valid Target for its cadence. While a loan is paired with the Category, its Target must stay a monthly `set_aside` one of at least the loan's minimum payment, due on the loan's payment day.",
 		tag: "Targets",
 		access: "write",
 		params: targetIdParams,

@@ -5,6 +5,7 @@ import {
 	invalidateBudgetFinancialQueries,
 	queryKeys,
 } from "../contracts/query-keys";
+import { readErrorMessage } from "./read-error-message";
 
 export function useTargets(budgetId: string) {
 	return useQuery({
@@ -32,7 +33,8 @@ export function useUpsertTarget(budgetId: string) {
 					body: JSON.stringify(input),
 				},
 			);
-			if (!res.ok) throw new Error("Failed to save target");
+			if (!res.ok)
+				throw new Error(await readErrorMessage(res, "Failed to save target"));
 			return res.json() as Promise<TargetDto>;
 		},
 		onSuccess: () => invalidateBudgetFinancialQueries(queryClient, budgetId),
@@ -75,7 +77,8 @@ export function useDeleteTarget(budgetId: string) {
 				`/api/budgets/${budgetId}/targets/${categoryId}`,
 				{ method: "DELETE" },
 			);
-			if (!res.ok) throw new Error("Failed to delete target");
+			if (!res.ok)
+				throw new Error(await readErrorMessage(res, "Failed to delete target"));
 		},
 		onSuccess: () => invalidateBudgetFinancialQueries(queryClient, budgetId),
 	});
