@@ -1,5 +1,11 @@
 # web
 
+## 0.76.1
+
+### Patch Changes
+
+- b3cca96: The Amortization Schedule in the Loan Planner now keeps the Ending Balance column in view on phones. The other columns scroll sideways beneath it.
+
 ## 0.76.0
 
 ### Minor Changes
