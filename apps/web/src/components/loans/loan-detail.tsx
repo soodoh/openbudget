@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { formatGoalMonth } from "@/components/goals/goal-projection-chart";
 import { EditAccountDialog } from "@/components/register/edit-account-dialog";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -9,15 +8,16 @@ import {
 	amortizeLoan,
 	type LoanAmortization,
 } from "@/lib/planning/loan-planner";
-import { AmortizationSchedule } from "./amortization-schedule";
 import { formatApr } from "./format-apr";
 import { LoanInterestCard } from "./loan-interest-card";
+import { LoanWhatIf } from "./loan-what-if";
+import { payoffDateLabel } from "./payoff-date-label";
 import { hasTerms, type PlannerLoan } from "./use-planner-loans";
 
 /**
- * One debt at its current terms: payoff, **Amortization Schedule** and, for a
- * **Loan Account**, interest and escrow. Give it the account ID as its `key`,
- * so switching debts starts it over.
+ * One debt at its current terms: payoff, What-If plans with their
+ * **Amortization Schedule** and, for a **Loan Account**, interest and escrow.
+ * Give it the account ID as its `key`, so switching debts starts it over.
  */
 export function LoanDetail({
 	budgetId,
@@ -36,14 +36,16 @@ export function LoanDetail({
 	const formatAmount = useFormatAmount();
 	const { account, debtBalance } = loan;
 	const isCard = loan.kind === "card";
+	const debtName = isCard ? "card balance" : "loan";
 	// A card has no escrow or fees.
 	const terms =
 		loan.kind === "loan"
 			? loan.terms
 			: loan.terms && { ...loan.terms, monthlyEscrowFees: 0 };
+	const debt = terms && { id: account.id, debtBalance, ...terms };
 	const payoff =
-		terms && debtBalance > 0 && terms.minimumPayment > 0
-			? amortizeLoan({ id: account.id, debtBalance, ...terms }, currentMonth)
+		debt && debtBalance > 0 && debt.minimumPayment > 0
+			? amortizeLoan(debt, currentMonth)
 			: null;
 
 	return (
@@ -85,7 +87,7 @@ export function LoanDetail({
 							payoff={payoff}
 							minimumPayment={terms.minimumPayment}
 							monthlyEscrowFees={terms.monthlyEscrowFees}
-							debtName={isCard ? "card balance" : "loan"}
+							debtName={debtName}
 							currency={currency}
 						/>
 					) : (
@@ -99,10 +101,13 @@ export function LoanDetail({
 				</CardContent>
 			</Card>
 
-			{payoff && payoff.payoffMonths !== null && (
-				<AmortizationSchedule
+			{debt && payoff && (
+				<LoanWhatIf
 					loanName={account.name}
-					schedule={payoff.schedule}
+					debt={debt}
+					debtName={debtName}
+					baseline={payoff}
+					currentMonth={currentMonth}
 					currency={currency}
 					showEscrow={!isCard}
 				/>
@@ -136,12 +141,6 @@ function PayoffSummary({
 	const formatAmount = useFormatAmount();
 	const costs =
 		monthlyEscrowFees > 0 ? "interest, escrow and fees" : "interest";
-	const payoffDate = payoff.payoffMonth
-		? formatGoalMonth(payoff.payoffMonth)
-		: payoff.negativeAmortization
-			? "No payoff date"
-			: "More than 50 years";
-
 	return (
 		<>
 			<dl className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -151,7 +150,7 @@ function PayoffSummary({
 						data-testid="loan-payoff-date"
 						className="text-base font-semibold"
 					>
-						{payoffDate}
+						{payoffDateLabel(payoff)}
 					</dd>
 				</div>
 				<div className="space-y-0.5">

@@ -2938,10 +2938,6 @@ describe("Migration Import: Scheduled Transactions and Account Balance Snapshots
 	it("restores a formatVersion 7 backup without valuationMode or cashSettlementBalance and round-trips formatVersion 8 Investment Accounts", async () => {
 		const source = seedWorkedExample(db, ownerId);
 		const v7 = backupAtVersion(JSON.parse(backupOf(source.budget.id)), 7);
-		for (const row of v7.accounts as Record<string, unknown>[]) {
-			delete row.valuationMode;
-			delete row.cashSettlementBalance;
-		}
 		const v7Preview = await service.preview({
 			source: SOURCE,
 			contents: JSON.stringify(v7),
@@ -3334,16 +3330,6 @@ describe("Migration Import: Scheduled Transactions and Account Balance Snapshots
 
 			it("restores a formatVersion 12 backup with it on, starting after the restore day", async () => {
 				const v12 = backupAtVersion(backUpLoans(), 12);
-				v12.loanAccountProfiles = (
-					v12.loanAccountProfiles as Record<string, unknown>[]
-				).map(
-					({
-						autoInterestEnabled: _enabled,
-						interestStartsAfter: _startsAfter,
-						lastInterestPostedMonth: _month,
-						...row
-					}) => row,
-				);
 
 				expect(await restoreLoans(v12)).toEqual({
 					restored: [
@@ -3408,13 +3394,6 @@ describe("Migration Import: Scheduled Transactions and Account Balance Snapshots
 
 			it("restores a formatVersion 13 backup, which has none", async () => {
 				const v13 = backupAtVersion(backUpCard(), 13);
-				v13.accounts = (v13.accounts as Record<string, unknown>[]).map(
-					({
-						cardAprBasisPoints: _apr,
-						cardMinimumPayment: _minimum,
-						...row
-					}) => row,
-				);
 
 				expect(await restoredCardTerms(v13)).toMatchObject({ Visa: null });
 			});

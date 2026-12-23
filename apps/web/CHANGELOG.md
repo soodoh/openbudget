@@ -1,5 +1,12 @@
 # web
 
+## 0.68.1
+
+### Patch Changes
+
+- 6d8efee: Links styled as outline buttons, such as the ones at the top of each Dashboard band, now show their border.
+- 4500f62: The Register draws a paperclip only on rows that have Attachments. The row action now shows an "add attachment" icon, and Viewers no longer see it.
+
 ## 0.68.0
 
 ### Minor Changes
