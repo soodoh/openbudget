@@ -2,6 +2,7 @@ import { eq, getTableColumns } from "drizzle-orm";
 import { financialAccount, loanAccountProfile } from "@/db/schema";
 import type { Day } from "@/lib/contracts/common";
 import type { LoanTerms } from "@/lib/contracts/loans";
+import type { CaughtUpLedger } from "./due-postings";
 import type { DbExecutor } from "./payee-service";
 
 const { aprBasisPoints, minimumPayment, monthlyEscrowFees, paymentDueDay } =
@@ -48,14 +49,11 @@ export function readLoanProfile(db: DbExecutor, accountId: string) {
 }
 
 /**
- * Saves the account's loan profile. Auto-interest then starts from the first
- * due date after `today`, so adding a loan, reopening it, turning auto-interest
- * on or changing its due day never posts for `today` or earlier. It keeps the
- * month catch-up last handled, so that month never posts twice. An open loan
- * first needs what is already due posted (`catchUpDuePostings`), or it is
- * skipped. Callers check `loanTermsRefusal` first.
+ * Gives an account that becomes a **Loan Account** its profile. A new loan has
+ * nothing due yet: auto-interest starts from the first due date after `today`.
+ * Callers check `loanTermsRefusal` first.
  */
-export function saveLoanProfile(
+export function openLoanProfile(
 	db: DbExecutor,
 	accountId: string,
 	{
@@ -64,17 +62,40 @@ export function saveLoanProfile(
 		today,
 	}: { terms: LoanTerms; autoInterestEnabled: boolean; today: Day },
 ): void {
-	const values = {
-		...terms,
-		autoInterestEnabled,
-		interestStartsAfter: today,
-	};
 	db.insert(loanAccountProfile)
-		.values({ accountId, ...values })
-		.onConflictDoUpdate({
-			target: loanAccountProfile.accountId,
-			set: { ...values, updatedAt: new Date() },
+		.values({
+			accountId,
+			...terms,
+			autoInterestEnabled,
+			interestStartsAfter: today,
 		})
+		.run();
+}
+
+/**
+ * Changes a **Loan Account**'s profile. Auto-interest then starts from the
+ * first due date after `ledger.today`, so reopening a loan, turning
+ * auto-interest on or changing its due day never posts for that day or earlier;
+ * what was already due posted with the `ledger`. It keeps the month catch-up
+ * last handled, so that month never posts twice. Callers check
+ * `loanTermsRefusal` first.
+ */
+export function changeLoanProfile(
+	db: DbExecutor,
+	ledger: CaughtUpLedger,
+	accountId: string,
+	{
+		terms,
+		autoInterestEnabled,
+	}: { terms: LoanTerms; autoInterestEnabled: boolean },
+): void {
+	db.update(loanAccountProfile)
+		.set({
+			...terms,
+			autoInterestEnabled,
+			interestStartsAfter: ledger.today,
+		})
+		.where(eq(loanAccountProfile.accountId, accountId))
 		.run();
 }
 
@@ -87,10 +108,15 @@ export function deleteLoanProfile(db: DbExecutor, accountId: string): void {
 
 /**
  * Turns auto-interest off for an account being linked to a **Bank
- * Connection**, because the lender may report its own interest. Does nothing
- * for an account that isn't a **Loan Account**.
+ * Connection**, because the lender may report its own interest. Months already
+ * due would then never post, so it takes proof that they did. Does nothing for
+ * an account that isn't a **Loan Account**.
  */
-export function disableAutoInterest(db: DbExecutor, accountId: string): void {
+export function disableAutoInterest(
+	db: DbExecutor,
+	_ledger: CaughtUpLedger,
+	accountId: string,
+): void {
 	db.update(loanAccountProfile)
 		.set({ autoInterestEnabled: false })
 		.where(eq(loanAccountProfile.accountId, accountId))

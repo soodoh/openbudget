@@ -1079,10 +1079,7 @@ function sameSplitDrafts(
 function saveSplits(
 	db: DbExecutor,
 	budgetId: string,
-	parent: Pick<
-		Entry,
-		"id" | "accountId" | "date" | "scheduledTransactionId"
-	> & {
+	parent: Pick<Entry, "id" | "accountId" | "date"> & {
 		/** Before this save; absent for a new row. */
 		previous?: { accountId: string; date: string };
 		/** The parent's Member Attribution before this save. */
@@ -1191,7 +1188,6 @@ function saveSplits(
 				newLeg: {
 					memo: line.memo,
 					cleared: destination.type === "cash",
-					scheduledTransactionId: parent.scheduledTransactionId,
 				},
 				allowReconciled,
 			});
@@ -1556,7 +1552,6 @@ function saveEntry(
 				accountId,
 				previous: current,
 				date,
-				scheduledTransactionId: current?.scheduledTransactionId ?? null,
 				previousAttributedUserId: current?.attributedUserId ?? null,
 				goalLink: requestedGoalLink,
 			},

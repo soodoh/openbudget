@@ -1,11 +1,11 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { db } from "@/db";
-import { requireBudgetAccess } from "@/lib/auth-middleware";
+import { requireCaughtUpBudget } from "@/lib/caught-up-budget";
 import { forecastCalendarParams } from "@/lib/contracts/forecast";
-import { BudgetLoadService } from "@/lib/services/budget-load-service";
+import { ForecastPlanningService } from "@/lib/services/forecast-planning-service";
 import { ledgerInput, ledgerResponse } from "@/lib/services/payee-service";
 
-const loadService = new BudgetLoadService(db);
+const service = new ForecastPlanningService(db);
 
 /** The Yearly Budget Calendar (`YYYY-01` through `YYYY-12`) of a Forecast. */
 export const Route = createFileRoute(
@@ -14,13 +14,13 @@ export const Route = createFileRoute(
 	server: {
 		handlers: {
 			GET: async ({ request, params: { budgetId } }) => {
-				await requireBudgetAccess(request, budgetId);
+				await requireCaughtUpBudget(request, budgetId);
 				const url = new URL(request.url);
 				return ledgerResponse(() => {
 					const { year } = ledgerInput(forecastCalendarParams, {
 						year: url.searchParams.get("year"),
 					});
-					return loadService.loadForecastCalendar(budgetId, year);
+					return service.getYearlyCalendar(budgetId, year);
 				});
 			},
 		},

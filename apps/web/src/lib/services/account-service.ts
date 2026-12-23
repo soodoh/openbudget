@@ -72,10 +72,11 @@ import { createFxRateService } from "@/lib/market-data/fx-runtime";
 import { ruleReferenceIds } from "@/lib/transaction-rule-references";
 import { catchUpDuePostings } from "./due-postings";
 import {
+	changeLoanProfile,
 	deleteLoanProfile,
 	loanTermsColumns,
+	openLoanProfile,
 	readLoanProfile,
-	saveLoanProfile,
 } from "./loan-account-profile";
 import { requireAttributionMember } from "./member-attribution";
 import {
@@ -497,7 +498,7 @@ export function insertAccount(
 		})
 		.run();
 	if (terms)
-		saveLoanProfile(tx, id, {
+		openLoanProfile(tx, id, {
 			terms,
 			autoInterestEnabled: DEFAULT_AUTO_INTEREST_ENABLED,
 			today,
@@ -741,7 +742,9 @@ export class AccountService {
 				const today = budgetValuationDate(tx, budgetId, this.now());
 				const loanProfile = readLoanProfile(tx, accountId);
 				// What came due before this edit posts on the loan as it was.
-				if (loanProfile) catchUpDuePostings(tx, budgetId, this.now());
+				const ledger = loanProfile
+					? catchUpDuePostings(tx, budgetId, this.now())
+					: null;
 				const nextType = input.type ?? current.type;
 				const nextIsTracking = isTrackingAccountType(nextType);
 				const nextIsInvestment = isInvestmentAccountType(nextType);
@@ -882,14 +885,15 @@ export class AccountService {
 					.where(eq(financialAccount.id, accountId))
 					.run();
 				if (nextLoanTerms) {
-					saveLoanProfile(tx, accountId, {
+					const profile = {
 						terms: nextLoanTerms,
 						autoInterestEnabled:
 							autoInterestEnabled ??
 							loanProfile?.autoInterestEnabled ??
 							(DEFAULT_AUTO_INTEREST_ENABLED && !isLinked(tx, accountId)),
-						today,
-					});
+					};
+					if (ledger) changeLoanProfile(tx, ledger, accountId, profile);
+					else openLoanProfile(tx, accountId, { ...profile, today });
 				} else if (loanProfile) {
 					deleteLoanProfile(tx, accountId);
 				}

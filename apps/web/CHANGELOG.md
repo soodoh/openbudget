@@ -1,5 +1,25 @@
 # web
 
+## 0.69.2
+
+### Patch Changes
+
+- 60ce758: Reports, exports, investments and the Review Queue count now include Scheduled Transactions and loan interest that are due, even when nothing else has opened the Budget since. A Fresh Start keeps loan interest already due, and linking a loan to a Bank Connection posts what was due first.
+
+## 0.69.1
+
+### Patch Changes
+
+- e6718f6: Recurring occurrences that already posted stay paid, in the month view and in a schedule's history, after you change the Scheduled Transaction's account or move the posted transaction to another account. They used to show as Missed or drop out, and could be skipped, linked or entered a second time.
+
+  Only the main transaction of a posted transfer or split is now tied to its Scheduled Transaction, so in the public API `scheduled_transaction_id` is `null` on the other side of the transfer. Upgrading clears it from existing ones, and restoring an older backup does the same.
+
+## 0.69.0
+
+### Minor Changes
+
+- 7fdf523: The Loan Planner now tests payoff ideas on one loan or card balance without changing any data: an extra amount every month, a one-time lump sum, or a target payoff month that finds the extra payment needed. Each shows the payoff date, time saved and interest saved, compares both balance curves on a chart, and updates the Amortization Schedule.
+
 ## 0.68.1
 
 ### Patch Changes
