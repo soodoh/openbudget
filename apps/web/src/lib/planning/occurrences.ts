@@ -60,6 +60,23 @@ function monthInterval(frequency: ScheduleFrequency): number | null {
 	}
 }
 
+const DAYS_PER_MONTH = 365.25 / 12;
+
+/**
+ * The average number of days between a schedule's occurrences, or null when
+ * it doesn't repeat (`once`, or `custom_days` without a valid interval).
+ */
+export function averageIntervalDays(
+	frequency: ScheduleFrequency,
+	intervalDays?: number | null,
+): number | null {
+	if (frequency === "twice_a_month") return DAYS_PER_MONTH / 2;
+	const months = monthInterval(frequency);
+	return months !== null
+		? months * DAYS_PER_MONTH
+		: dayInterval(frequency, intervalDays);
+}
+
 function resolveAnchorDay(date: Day, anchorDay?: number | null): number {
 	if (anchorDay != null && isValidDayOfMonth(anchorDay)) {
 		return anchorDay;

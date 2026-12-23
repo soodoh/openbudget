@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 import * as schema from "@/db/schema";
-import { addMonths } from "@/lib/contracts/common";
+import { addMonths, type ScheduleFrequency } from "@/lib/contracts/common";
 import type { CreateScheduledInput } from "@/lib/contracts/planning";
 import { generateId } from "@/lib/id";
 import { RecurringDetectionService } from "@/lib/services/recurring-detection-service";
@@ -517,7 +517,395 @@ describe("RecurringDetectionService", () => {
 		});
 	});
 
+	describe("one-off rows in a varying stream", () => {
+		/** City Power bills on the 5th for the `count` months up to March 2026. */
+		function seedBills(count: number): string[] {
+			const dates = Array.from(
+				{ length: count },
+				(_, index) => `${addMonths("2026-03", index + 1 - count)}-05`,
+			);
+			dates.forEach((date, index) => {
+				ledgerRow({ payeeId: "power", date, amount: -9_000 - index * 100 });
+			});
+			return dates;
+		}
+
+		function fee(date: string, amount = -2_500): void {
+			ledgerRow({ payeeId: "power", date, amount });
+		}
+
+		it("skips one off-cadence row, leaving it out of the dates and amounts", () => {
+			const dates = seedBills(6);
+			fee("2025-12-18");
+			expect(detect()).toEqual([
+				expect.objectContaining({
+					patternKey: '["city power","monthly","-*"]',
+					frequency: "monthly",
+					amount: -9_500,
+					minAmount: -9_500,
+					maxAmount: -9_000,
+					history: dates.map((date) => expect.objectContaining({ date })),
+				}),
+			]);
+		});
+
+		it.each([
+			{ bills: 5, fees: ["2025-12-18"], proposed: false },
+			{ bills: 11, fees: ["2025-08-18", "2025-12-18"], proposed: false },
+			{ bills: 12, fees: ["2025-08-18", "2025-12-18"], proposed: true },
+		])(
+			"allows one skipped row per 6 on the cadence: $bills bills, fees $fees",
+			({ bills, fees, proposed }) => {
+				const dates = seedBills(bills);
+				for (const [index, date] of fees.entries()) fee(date, -2_500 - index);
+				expect(
+					detect().map(({ history }) => history.map(({ date }) => date)),
+				).toEqual(proposed ? [dates] : []);
+			},
+		);
+
+		it("does not skip two off-cadence rows in a row", () => {
+			seedBills(12);
+			fee("2025-12-15", -2_500);
+			fee("2025-12-20", -2_600);
+			expect(detect()).toEqual([]);
+		});
+
+		it("does not bridge a missed period", () => {
+			seedBills(12);
+			db.delete(schema.transaction)
+				.where(eq(schema.transaction.date, "2025-10-05"))
+				.run();
+			expect(detect()).toEqual([]);
+		});
+
+		it.each(["2025-10-02", "2025-12-07", "2026-03-07", "2026-03-12"])(
+			"keeps the bill, not a one-off row close to it on %s",
+			(date) => {
+				const dates = seedBills(6);
+				fee(date);
+				expect(detect()[0].history.map((row) => row.date)).toEqual(dates);
+			},
+		);
+
+		const BILLS_ON_THE_5TH = [
+			"2025-12-05",
+			"2026-01-05",
+			"2026-02-05",
+			"2026-03-05",
+			"2026-04-06",
+			"2026-05-05",
+		];
+		const BILLS_ON_THE_1ST = [
+			"2026-03-02",
+			"2026-04-01",
+			"2026-05-01",
+			"2026-06-01",
+			"2026-07-01",
+			"2026-08-03",
+			"2026-09-01",
+		];
+		it.each([
+			{
+				name: "bills on the 31st",
+				bills: [
+					"2025-10-31",
+					"2025-11-30",
+					"2025-12-31",
+					"2026-01-31",
+					"2026-02-28",
+					"2026-03-31",
+				],
+				oneOff: "2026-03-28",
+				today: "2026-04-01",
+			},
+			{
+				name: "bills on the 31st, once the next one arrived",
+				bills: [
+					"2025-10-31",
+					"2025-11-30",
+					"2025-12-31",
+					"2026-01-31",
+					"2026-02-28",
+					"2026-03-31",
+					"2026-04-30",
+				],
+				oneOff: "2026-03-28",
+				today: "2026-05-01",
+			},
+			{
+				name: "bills on the 30th",
+				bills: [
+					"2025-10-30",
+					"2025-11-30",
+					"2025-12-30",
+					"2026-01-30",
+					"2026-02-28",
+					"2026-03-30",
+				],
+				oneOff: "2026-03-28",
+				today: "2026-04-01",
+			},
+			{
+				name: "bills on the 31st, the first in a short month",
+				bills: [
+					"2025-02-28",
+					"2025-03-31",
+					"2025-04-30",
+					"2025-05-31",
+					"2025-06-30",
+					"2025-07-31",
+				],
+				oneOff: "2025-03-28",
+				today: "2025-08-05",
+			},
+			{
+				name: "bills on the 5th, one moved by a weekend",
+				bills: BILLS_ON_THE_5TH,
+				oneOff: "2026-05-06",
+				today: "2026-05-07",
+			},
+			{
+				name: "bills on the 1st, two moved by weekends",
+				bills: BILLS_ON_THE_1ST,
+				oneOff: "2026-09-02",
+				today: "2026-09-05",
+			},
+			{
+				name: "bills on the 1st, two moved by weekends",
+				bills: BILLS_ON_THE_1ST,
+				oneOff: "2026-09-03",
+				today: "2026-09-05",
+			},
+			{
+				name: "bills every 28 days",
+				bills: [
+					"2026-01-05",
+					"2026-02-02",
+					"2026-03-02",
+					"2026-03-30",
+					"2026-04-27",
+					"2026-05-25",
+				],
+				oneOff: "2026-06-01",
+				today: "2026-06-02",
+			},
+			{
+				name: "bills every 29 days",
+				bills: [
+					"2026-01-05",
+					"2026-02-03",
+					"2026-03-04",
+					"2026-04-02",
+					"2026-05-01",
+					"2026-05-30",
+				],
+				oneOff: "2026-06-01",
+				today: "2026-06-02",
+			},
+			{
+				name: "bills every 30 days",
+				bills: [
+					"2026-05-01",
+					"2026-05-31",
+					"2026-06-30",
+					"2026-07-30",
+					"2026-08-29",
+					"2026-09-28",
+					"2026-10-28",
+				],
+				oneOff: "2026-10-30",
+				today: "2026-10-31",
+			},
+			{
+				name: "bills every 90 days",
+				bills: [
+					"2025-01-05",
+					"2025-04-05",
+					"2025-07-04",
+					"2025-10-02",
+					"2025-12-31",
+					"2026-03-31",
+				],
+				oneOff: "2026-04-03",
+				today: "2026-04-04",
+			},
+			{
+				name: "weekly bills, one moved by a holiday",
+				bills: [
+					"2026-04-20",
+					"2026-04-27",
+					"2026-05-04",
+					"2026-05-11",
+					"2026-05-18",
+					"2026-05-26",
+					"2026-06-01",
+				],
+				oneOff: "2026-06-02",
+				today: "2026-06-03",
+			},
+		])(
+			"keeps every bill, not a one-off row on $oneOff: $name",
+			({ bills, oneOff, today }) => {
+				for (const [index, date] of bills.entries()) {
+					ledgerRow({ payeeId: "power", date, amount: -9_000 - index * 100 });
+				}
+				fee(oneOff);
+				const [candidate] = detect(new Date(`${today}T12:00:00Z`));
+				expect(candidate.history.map(({ date }) => date)).toEqual(bills);
+				expect(candidate.maxAmount).toBe(-9_000);
+			},
+		);
+
+		it("keeps the bill on the stream's day even when a one-off row's amount is closer to the next bill", () => {
+			const bills: [string, number][] = [
+				["2026-01-31", -20_000],
+				["2026-02-28", -10_000],
+				["2026-03-31", -11_000],
+				["2026-04-30", -12_000],
+				["2026-05-31", -13_000],
+				["2026-06-30", -14_000],
+			];
+			for (const [date, amount] of bills) {
+				ledgerRow({ payeeId: "power", date, amount });
+			}
+			fee("2026-01-28", -5_000);
+			const [candidate] = detect(new Date("2026-07-01T12:00:00Z"));
+			expect(
+				candidate.history.map(({ date, amount }) => [date, amount]),
+			).toEqual(bills);
+		});
+
+		it.each([
+			{ billId: "a", feeId: "b" },
+			{ billId: "b", feeId: "a" },
+		])(
+			"keeps the bill whose amount fits, not a one-off row of the same date (ids $billId, $feeId)",
+			({ billId, feeId }) => {
+				seedBills(6);
+				db.update(schema.transaction)
+					.set({ id: billId })
+					.where(eq(schema.transaction.date, "2026-03-05"))
+					.run();
+				ledgerRow({
+					id: feeId,
+					payeeId: "power",
+					date: "2026-03-05",
+					amount: -2_500,
+				});
+				expect(detect()).toMatchObject([
+					{ amount: -9_500, minAmount: -9_500, maxAmount: -9_000 },
+				]);
+			},
+		);
+
+		it.each([
+			{ largerId: "a", smallerId: "b" },
+			{ largerId: "b", smallerId: "a" },
+		])(
+			"keeps the larger of two same-date rows that fit equally well (ids $largerId, $smallerId)",
+			({ largerId, smallerId }) => {
+				// The five bills before it end at -9,400: both rows are 100 away.
+				seedBills(6);
+				db.delete(schema.transaction)
+					.where(eq(schema.transaction.date, "2026-03-05"))
+					.run();
+				for (const [id, amount] of [
+					[largerId, -9_500],
+					[smallerId, -9_300],
+				] as const) {
+					ledgerRow({ id, payeeId: "power", date: "2026-03-05", amount });
+				}
+				expect(detect()).toMatchObject([{ amount: -9_500 }]);
+			},
+		);
+
+		it("stops proposing the stream once overdue, even after a later one-off row", () => {
+			seedBills(6);
+			fee("2026-04-14");
+			expect(detect(new Date("2026-04-15T12:00:00Z"))).toEqual([]);
+		});
+
+		it("keeps an exact amount strict: an extra charge of it proposes nothing", () => {
+			rows(
+				["2025-10", "2025-11", "2025-12", "2026-01", "2026-02", "2026-03"].map(
+					(month) => `${month}-10`,
+				),
+				{ amount: -999 },
+			);
+			rows(["2025-12-22"], { amount: -999 });
+			expect(detect()).toEqual([]);
+		});
+
+		it("does not let a schedule for the skipped row's amount cover the stream", () => {
+			seedBills(6);
+			fee("2025-12-18");
+			schedule({ payeeId: "power", amount: -2_500, nextDate: "2026-04-05" });
+			expect(detect()).toHaveLength(1);
+			schedule({ payeeId: "power", amount: -9_250, nextDate: "2026-04-05" });
+			expect(detect()).toEqual([]);
+		});
+	});
+
 	describe("scheduled patterns", () => {
+		it("keeps a monthly stream proposed beside a yearly schedule of the same amount", () => {
+			seedApple();
+			schedule({ frequency: "yearly", amount: -999 });
+			expect(detect().map(({ patternKey }) => patternKey)).toEqual([
+				'["apple","monthly","-299"]',
+				'["apple","monthly","-999"]',
+			]);
+		});
+
+		it("covers a varying stream only on the stream's cadence", () => {
+			rows(["2026-01-05"], { payeeId: "power", amount: -4_500 });
+			rows(["2026-02-05"], { payeeId: "power", amount: -9_000 });
+			rows(["2026-03-05"], { payeeId: "power", amount: -12_000 });
+			schedule({ payeeId: "power", frequency: "yearly", amount: -8_000 });
+			expect(detect()).toHaveLength(1);
+			schedule({ payeeId: "power", frequency: "monthly", amount: -8_000 });
+			expect(detect()).toEqual([]);
+		});
+
+		it.each<[ScheduleFrequency, number | null, string | null]>([
+			["once", null, null],
+			["daily", null, null],
+			["weekly", null, "weekly"],
+			["biweekly", null, "biweekly"],
+			["twice_a_month", null, "biweekly"],
+			["every_4_weeks", null, "monthly"],
+			["monthly", null, "monthly"],
+			["every_other_month", null, null],
+			["every_3_months", null, "every_3_months"],
+			["every_4_months", null, null],
+			["twice_a_year", null, null],
+			["yearly", null, "yearly"],
+			["every_other_year", null, null],
+			["custom_days", 7, "weekly"],
+			["custom_days", 10, null],
+			["custom_days", 30, "monthly"],
+			["custom_days", 90, "every_3_months"],
+			["custom_days", 365, "yearly"],
+		])(
+			"matches a %s schedule (interval %s) to the %s cadence",
+			(frequency, intervalDays, covered) => {
+				const streams: [string, number, string[]][] = [
+					["weekly", -100, ["2026-03-01", "2026-03-08", "2026-03-15"]],
+					["biweekly", -200, ["2026-02-13", "2026-02-27", "2026-03-13"]],
+					["monthly", -300, ["2026-01-10", "2026-02-10", "2026-03-10"]],
+					["every_3_months", -400, ["2025-09-15", "2025-12-15", "2026-03-15"]],
+					["yearly", -500, ["2024-03-14", "2025-03-14", "2026-03-14"]],
+				];
+				for (const [, amount, dates] of streams) {
+					rows(dates, { amount });
+					schedule({ amount, frequency, intervalDays });
+				}
+				expect(detect().map((candidate) => candidate.frequency)).toEqual(
+					streams.map(([cadence]) => cadence).filter((c) => c !== covered),
+				);
+			},
+		);
+
 		it.each(["active", "paused", "ended"] as const)(
 			"leaves out a stream a %s schedule covers",
 			(status) => {
