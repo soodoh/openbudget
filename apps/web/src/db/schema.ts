@@ -703,7 +703,7 @@ export const financialAccount = sqliteTable(
 
 /**
  * A **Loan Account**'s terms and auto-interest state, 1:1 with its `loan_*`
- * account: every one has a row and no other account does (`saveLoanProfile`).
+ * account: every one has a row and no other account does (`openLoanProfile`).
  */
 export const loanAccountProfile = sqliteTable("loan_account_profile", {
 	accountId: text("account_id")
