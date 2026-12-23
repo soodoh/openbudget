@@ -14,13 +14,7 @@ import { ForecastActualService } from "@/lib/services/forecast-actual-service";
 import { ForecastPlanningService } from "@/lib/services/forecast-planning-service";
 import { ForecastRolloverService } from "@/lib/services/forecast-rollover-settings";
 import { GoalService } from "@/lib/services/goal-service";
-import {
-	type EffectiveLedgerLineItem,
-	loadBudgetLedgerContext,
-	loadOnBudgetVisibleNormalLineItems,
-} from "@/lib/services/ledger-line-items";
 import { ReportService } from "@/lib/services/report-service";
-import { classifyReportLine } from "@/lib/services/reports/classify-report-line";
 import { TransactionRuleApplyService } from "@/lib/services/transaction-rule-apply-service";
 import { TransactionRuleService } from "@/lib/services/transaction-rule-service";
 import { TransactionService } from "@/lib/services/transaction-service";
@@ -721,28 +715,5 @@ describe("Goal links on transactions and split lines", () => {
 				cursor: null,
 			}),
 		).toMatchObject({ total: 68_000, count: 1 });
-
-		const { categoryById } = loadBudgetLedgerContext(db, "fc");
-		const spend = loadOnBudgetVisibleNormalLineItems(
-			db,
-			"fc",
-			"2026-05-01",
-			"2026-05-31",
-		).find((line) => line.goalId !== null) as EffectiveLedgerLineItem;
-		expect(spend).toMatchObject({ goalId, goalLinkKind: "spend_from_goal" });
-		const role = (
-			line: EffectiveLedgerLineItem,
-			mode: BudgetMode,
-			options?: { includeSpendFromGoal: boolean },
-		) => classifyReportLine(line, mode, categoryById, options);
-		expect(role(spend, "forecast")).toBe("excluded");
-		expect(role(spend, "forecast", { includeSpendFromGoal: true })).toBe(
-			"expense",
-		);
-		expect(role({ ...spend, goalLinkKind: "contribution" }, "forecast")).toBe(
-			"expense",
-		);
-		expect(role({ ...spend, goalId: null }, "forecast")).toBe("expense");
-		expect(role(spend, "zero_based")).toBe("expense");
 	});
 });

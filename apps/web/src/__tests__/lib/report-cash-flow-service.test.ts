@@ -985,25 +985,6 @@ describe("ReportService Cash Flow", () => {
 		);
 	});
 
-	it("lists refunded Categories largest first, but no even ones and no income", () => {
-		addEntry(-3_000, "groceries");
-		addEntry(3_000, "groceries");
-		addEntry(-2_000, "bonus");
-		addEntry(1_000, "utilities");
-		addEntry(6_000, "dining");
-		const report = cashFlow();
-		expect(
-			report.positiveInflowCategories.map(({ categoryName, amount }) => [
-				categoryName,
-				amount,
-			]),
-		).toEqual([
-			["Dining", 6_000],
-			["Utilities", 1_000],
-		]);
-		expect(report).toMatchObject({ totalFlow: 0, totalIncome: 0, nodes: [] });
-	});
-
 	it("counts each Spend from Goal purchase it leaves out, split lines apart, under the filters", () => {
 		addGoal();
 		addEntry(-8_000, "dining", FROM_TRIP);

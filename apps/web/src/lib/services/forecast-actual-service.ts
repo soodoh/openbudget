@@ -97,7 +97,9 @@ export function computeForecastActuals(
 
 	for (const line of lines) {
 		// Callers have checked Forecast Mode, where income Categories count.
-		const role = classifyReportLine(line, "forecast", categoryById);
+		const role = classifyReportLine(line, "forecast", categoryById, {
+			includeSpendFromGoal: false,
+		});
 		if (role === "excluded") continue;
 		const bucket = buckets.get(monthFromDay(line.date));
 		if (!bucket) continue;

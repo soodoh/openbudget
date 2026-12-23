@@ -5,14 +5,9 @@ import type {
 	SpendingTrendsSeries,
 } from "@/lib/contracts/planning";
 import type { ReportDateRange } from "@/lib/contracts/report-period";
-import {
-	type LedgerReadDb,
-	loadBudgetLedgerContext,
-	loadExpenseGroups,
-	loadOnBudgetVisibleNormalLineItems,
-} from "../ledger-line-items";
-import { classifyReportLine } from "./classify-report-line";
+import { type LedgerReadDb, loadExpenseGroups } from "../ledger-line-items";
 import type { ReportFilter } from "./report-filter";
+import { loadReportLines } from "./report-lines";
 
 /**
  * Monthly net spending by Category Group and Category over an already-resolved
@@ -25,24 +20,19 @@ export function computeSpendingTrends(
 	{ startDate, endDate }: ReportDateRange,
 	filter: ReportFilter,
 ): SpendingTrendsReport {
-	const { mode, categories, categoryById } = loadBudgetLedgerContext(
+	const { categories, lines } = loadReportLines(
 		db,
 		budgetId,
+		{ startDate, endDate },
+		filter,
 	);
 	const months = monthRange(monthFromDay(startDate), monthFromDay(endDate));
 	const monthIndex = new Map(months.map((month, index) => [month, index]));
 	const noSpending = () => months.map(() => 0);
 
 	const spending = new Map<string | null, number[]>();
-	for (const line of loadOnBudgetVisibleNormalLineItems(
-		db,
-		budgetId,
-		startDate,
-		endDate,
-	).filter(filter.matchesLine)) {
-		if (classifyReportLine(line, mode, categoryById, filter) !== "expense") {
-			continue;
-		}
+	for (const line of lines) {
+		if (line.role !== "expense") continue;
 		const index = monthIndex.get(monthFromDay(line.date));
 		if (index === undefined) continue;
 		const amounts = spending.get(line.categoryId) ?? noSpending();
