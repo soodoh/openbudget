@@ -26,6 +26,7 @@ import { AppShell } from "@/components/app-shell";
 import { Reports } from "@/components/reports/reports";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import type { BudgetMode, BudgetRole } from "@/lib/contracts/common";
+import type { ReportType } from "@/lib/contracts/report-types";
 import { ThemeProvider } from "@/lib/theme";
 import { Route as ReportsRoute } from "@/routes/_authenticated/budgets/$budgetId/reports";
 
@@ -145,9 +146,20 @@ export async function renderReportsPage(search = "") {
 }
 
 /** The report as the app lays it out, to test scrolling. */
-export async function renderReportsInShell(width: number) {
-	await page.viewport(width, 600);
-	const { requests } = stubReports();
+export async function renderReportsInShell(
+	width: number,
+	{
+		height = 600,
+		reportType,
+		overrides,
+	}: {
+		height?: number;
+		reportType?: ReportType;
+		overrides?: ReportOverrides;
+	} = {},
+) {
+	await page.viewport(width, height);
+	const { requests } = stubReports(overrides);
 	vi.stubGlobal(
 		"fetch",
 		vi.fn(async (url: string) =>
@@ -172,6 +184,7 @@ export async function renderReportsInShell(width: number) {
 									timezone="America/Los_Angeles"
 									mode="zero_based"
 									readOnly={false}
+									initialReportType={reportType}
 								/>
 							</AppShell>
 						</TooltipProvider>
@@ -182,6 +195,7 @@ export async function renderReportsInShell(width: number) {
 		history: createMemoryHistory(),
 	});
 	await render(<RouterProvider router={router} />);
+	if (reportType) return;
 	await expect
 		.element(page.getByRole("table", { name: "Ranked spending categories" }))
 		.toBeVisible();

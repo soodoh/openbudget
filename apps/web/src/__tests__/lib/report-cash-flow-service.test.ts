@@ -808,6 +808,61 @@ describe("ReportService Cash Flow", () => {
 		},
 	);
 
+	it("worked example: lists only the smaller Payees behind Other Income, and both sides of a refund", () => {
+		setMode("zero_based");
+		for (const [name, income] of [
+			["Acme", 300_000],
+			["Beta", 90_000],
+			["Coda", 50_000],
+			["Delta", 25_000],
+			["Echo", 15_000],
+			["Garage Sale", 12_000],
+		] as const) {
+			addPayee(name, income);
+		}
+		addEntry(8_000);
+		addEntry(-200_000, "rent");
+		addEntry(-4_000, "supplies");
+		addEntry(10_000, "supplies");
+		const report = cashFlow({ grouping: "group_to_category" });
+		const behind = (target: ReportDrillDownTargetInput | undefined) => {
+			const { rows, total } = reports().getDrillDown(
+				"budget",
+				MARCH,
+				reportFiltersInput.parse({}),
+				{
+					target: reportDrillDownTargetInput.parse(target),
+					search: "",
+					cursor: null,
+				},
+			);
+			return {
+				total,
+				rows: rows
+					.map(({ payeeName, amount }) => [payeeName, amount])
+					.sort(([, a], [, b]) => Number(b) - Number(a)),
+			};
+		};
+
+		const other = report.nodes.find(({ label }) => label === "Other Income");
+		expect(other?.amount).toBe(20_000);
+		expect(behind(other?.drillDown)).toEqual({
+			total: 20_000,
+			rows: [
+				["Garage Sale", 12_000],
+				[null, 8_000],
+			],
+		});
+		const [refunded] = report.positiveInflowCategories;
+		expect(behind(refunded.drillDown)).toEqual({
+			total: 6_000,
+			rows: [
+				[null, 10_000],
+				[null, -4_000],
+			],
+		});
+	});
+
 	it("compares income, expenses and net with an earlier period, under the same filters", () => {
 		addEntry(100_000, "salary", { date: "2026-02-10" });
 		addEntry(-90_000, "rent", { date: "2026-02-11" });

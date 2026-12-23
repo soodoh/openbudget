@@ -1,9 +1,9 @@
 import { useId, useState } from "react";
 import {
 	CashFlowBreakdown,
-	cashFlowBreakdownNodes,
 	highlightedRowIds,
 } from "@/components/reports/cash-flow-breakdown";
+import { inflowFigure } from "@/components/reports/cash-flow-figures";
 import { CashFlowSankey } from "@/components/reports/cash-flow-sankey";
 import {
 	IsolateGroupPills,
@@ -34,7 +34,10 @@ import {
 } from "@/lib/contracts/cash-flow";
 import type { BudgetMode } from "@/lib/contracts/common";
 import { reportSavingsRate } from "@/lib/contracts/report-comparison";
-import { formatReportPercent } from "@/lib/contracts/report-presentation";
+import {
+	cashFlowBreakdownNodes,
+	formatReportPercent,
+} from "@/lib/contracts/report-presentation";
 import { useCashFlow } from "@/lib/hooks/use-reports";
 import { cn } from "@/lib/utils";
 
@@ -421,36 +424,31 @@ function PositiveInflowPills({
 				expenses.
 			</p>
 			<ul aria-labelledby={headingId} className="flex flex-wrap gap-2">
-				{categories.map(
-					({ categoryId, categoryName, groupName, amount, drillDown }) => {
-						const {
-							description,
-							props: { className, ...props },
-						} = figureButton({
-							id: `cash-flow-inflow-${categoryId}`,
-							title: categoryName,
-							target: drillDown,
-						});
-						return (
-							<li key={categoryId} className="max-w-full">
-								<button
-									type="button"
-									title={`${groupName}: ${categoryName}. ${description}`}
-									{...props}
-									className={cn(
-										"flex max-w-full cursor-pointer flex-wrap gap-x-2 rounded-2xl border border-emerald-600/40 bg-emerald-500/10 px-3 py-1 text-left text-sm outline-offset-2 hover:bg-emerald-500/20 focus-visible:outline-2 focus-visible:outline-ring aria-[current=true]:border-emerald-600",
-										className,
-									)}
-								>
-									<span className="min-w-0 wrap-anywhere">{categoryName}</span>{" "}
-									<span className="font-medium text-emerald-700 tabular-nums dark:text-emerald-300">
-										+{money(amount)}
-									</span>
-								</button>
-							</li>
-						);
-					},
-				)}
+				{categories.map((category) => {
+					const { categoryId, categoryName, groupName, amount } = category;
+					const {
+						description,
+						props: { className, ...props },
+					} = figureButton(inflowFigure(category));
+					return (
+						<li key={categoryId} className="max-w-full">
+							<button
+								type="button"
+								title={`${groupName}: ${categoryName}. ${description}`}
+								{...props}
+								className={cn(
+									"flex max-w-full cursor-pointer flex-wrap gap-x-2 rounded-2xl border border-emerald-600/40 bg-emerald-500/10 px-3 py-1 text-left text-sm outline-offset-2 hover:bg-emerald-500/20 focus-visible:outline-2 focus-visible:outline-ring aria-[current=true]:border-emerald-600",
+									className,
+								)}
+							>
+								<span className="min-w-0 wrap-anywhere">{categoryName}</span>{" "}
+								<span className="font-medium text-emerald-700 tabular-nums dark:text-emerald-300">
+									+{money(amount)}
+								</span>
+							</button>
+						</li>
+					);
+				})}
 			</ul>
 		</div>
 	);

@@ -6,16 +6,14 @@ import {
 	type ReportFilters,
 	reportFiltersInput,
 } from "./report-filters";
-import {
-	REPORT_GROUPING_LABELS,
-	REPORT_GROUPING_MODES,
-} from "./report-grouping";
 import { reportPeriodInput, reportPeriodParams } from "./report-period";
 import {
 	REPORT_TYPE_FILTER_DIMENSIONS,
 	REPORT_TYPE_LABELS,
 	REPORT_TYPES,
 	reportGroupingModes,
+	SAVED_GROUPING_LABELS,
+	SAVED_GROUPING_MODES,
 } from "./report-types";
 
 export const SAVED_REPORT_NAME_MAX_LENGTH = 100;
@@ -24,7 +22,7 @@ export const SAVED_REPORT_NAME_MAX_LENGTH = 100;
 const reportSetupInput = z.strictObject({
 	reportType: z.enum(REPORT_TYPES),
 	/** `null` for a report that has no grouping; see `reportGroupingModes`. */
-	groupingMode: z.enum(REPORT_GROUPING_MODES).nullable(),
+	groupingMode: z.enum(SAVED_GROUPING_MODES).nullable(),
 	period: reportPeriodInput,
 	filters: reportFiltersInput,
 });
@@ -77,7 +75,7 @@ export function reportSetupRefusal(
 	} else if (groupings.length === 0) {
 		return `${label} has no grouping`;
 	} else if (!groupings.includes(groupingMode)) {
-		return `${label} can't group by ${REPORT_GROUPING_LABELS[groupingMode]} in ${BUDGET_MODE_LABELS[mode]}`;
+		return `${label} can't group by ${SAVED_GROUPING_LABELS[groupingMode]} in ${BUDGET_MODE_LABELS[mode]}`;
 	}
 	const dimensions = REPORT_TYPE_FILTER_DIMENSIONS[reportType];
 	const supported =

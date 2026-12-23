@@ -18,7 +18,7 @@ const table = page.getByRole("table", { name: "Flow Breakdown" });
 const pills = page.getByRole("group", { name: "Isolate Group" });
 const breadcrumb = page.getByTestId("cash-flow-zoom");
 const node = (name: string) =>
-	diagram.getByRole("img", { name: new RegExp(`^${name}: `) });
+	diagram.getByRole("button", { name: new RegExp(`^${name}: `) });
 const opacity = (locator: Locator) =>
 	Number(getComputedStyle(locator.element()).opacity);
 const row = (name: string) =>

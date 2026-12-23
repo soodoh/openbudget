@@ -46,7 +46,7 @@ export function makeCashFlow(
 		amount: outer.amount,
 		color: outer.color ?? "var(--series-1)",
 		transactionCount: outer.transactionCount ?? 1,
-		drillDown: {},
+		drillDown: outer.drillDown ?? {},
 	});
 	return {
 		...MAY,

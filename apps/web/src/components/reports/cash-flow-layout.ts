@@ -9,6 +9,8 @@ const TOP = 48;
 const BOTTOM = 12;
 /** The height of everything that flowed; each band is its share of this. */
 const FLOW_HEIGHT = 320;
+/** The same while the drill-down drawer takes the bottom of the page. */
+const COMPACT_FLOW_HEIGHT = 140;
 const GAP = 10;
 /** Fits a node's two lines of text, so small neighbors' labels stay apart. */
 export const SANKEY_LABEL_HEIGHT = 32;
@@ -45,11 +47,13 @@ export interface PlacedLink extends CashFlowLink {
 export function layOutCashFlow(
 	nodes: CashFlowNode[],
 	links: CashFlowLink[],
+	{ compact = false }: { compact?: boolean } = {},
 ): { nodes: PlacedNode[]; links: PlacedLink[]; height: number } {
+	const flowHeight = compact ? COMPACT_FLOW_HEIGHT : FLOW_HEIGHT;
 	const lastColumn = Math.max(...nodes.map(({ column }) => column));
 	const nodeById = new Map(nodes.map((node) => [node.id, node]));
 	const heightOf = ({ percentOfFlow }: CashFlowNode) =>
-		Math.max(MIN_NODE_HEIGHT, (percentOfFlow / 100) * FLOW_HEIGHT);
+		Math.max(MIN_NODE_HEIGHT, (percentOfFlow / 100) * flowHeight);
 	/** The links that pass `column` by, without a node in it. */
 	const passing = (column: number) =>
 		links.flatMap((link) => {

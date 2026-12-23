@@ -6,9 +6,11 @@ import {
 	makeFlexCashFlow,
 } from "@/__tests__/components/reports/cash-flow-stub";
 import {
+	renderReportsInShell,
 	renderReportsPage,
 	stubReports,
 } from "@/__tests__/components/reports/reports-harness";
+import type { CashFlowNode, CashFlowReport } from "@/lib/contracts/cash-flow";
 import type { BudgetMode } from "@/lib/contracts/common";
 
 beforeEach(() => page.viewport(1280, 800));
@@ -17,7 +19,7 @@ afterEach(() => vi.unstubAllGlobals());
 const diagram = page.getByRole("group", { name: "Cash flow diagram" });
 const rail = page.getByRole("region", { name: "Flow Conservation" });
 const node = (name: string) =>
-	diagram.getByRole("img", { name: new RegExp(`^${name}: `) });
+	diagram.getByRole("button", { name: new RegExp(`^${name}: `) });
 const tooltip = page.getByTestId("cash-flow-tooltip");
 
 const SURPLUS = makeCashFlow(
@@ -122,7 +124,7 @@ it("draws three columns of bands in proportion to their amounts", async () => {
 	expect(bar("Living").left).toBe(bar("Net Savings").left);
 	// A ribbon meets both of its nodes, with no gap.
 	const ribbon = diagram
-		.getByRole("img", { name: /^Salary → Cash Pool: / })
+		.getByRole("button", { name: /^Salary → Cash Pool: / })
 		.element()
 		.getBoundingClientRect();
 	expect(ribbon.left).toBeCloseTo(bar("Salary").right, 0);
@@ -370,6 +372,379 @@ it("includes Spend from Goal from the rail, keeping the focus there", async () =
 	await expect.element(strip).not.toMatchTextContent("Spend from Goal");
 });
 
+const drawer = page.getByRole("dialog", { name: /^Transactions for / });
+/** The target of every drill-down request, oldest first. */
+const drillDownTargets = (urls: string[]) =>
+	urls
+		.filter((url) => url.includes("/reports/drill-down?"))
+		.map((url) =>
+			JSON.parse(new URLSearchParams(url.split("?")[1]).get("target") ?? ""),
+		);
+const otherIncome = {
+	role: "income" as const,
+	filters: { exclude: { payeeIds: ["acme"] } },
+};
+const booksInflow = {
+	role: "net_inflow" as const,
+	filters: { include: { categoryIds: ["books"] } },
+};
+/** The ticket's March, with a band for the rest of its Payees. */
+const WORKED_EXAMPLE = makeCashFlow(
+	[
+		{
+			id: "income:acme",
+			label: "Acme",
+			amount: 480_000,
+			kind: "income",
+			drillDown: {
+				role: "income",
+				filters: { include: { payeeIds: ["acme"] } },
+			},
+		},
+		{
+			id: "income:other",
+			label: "Other Income",
+			amount: 20_000,
+			kind: "income",
+			transactionCount: 2,
+			drillDown: otherIncome,
+		},
+	],
+	[
+		{ id: "group:home", label: "Home", amount: 200_000, kind: "group" },
+		{ id: "savings", label: "Net Savings", amount: 300_000, kind: "savings" },
+	],
+	{
+		positiveInflowCategories: [
+			{
+				categoryId: "books",
+				categoryName: "Books",
+				groupName: "Fun",
+				amount: 6_000,
+				transactionCount: 2,
+				drillDown: booksInflow,
+			},
+		],
+	},
+);
+const pill = (name: string) =>
+	rail
+		.getByRole("list", { name: "Positive Inflow Categories" })
+		.getByRole("button", { name });
+
+it("worked example: opens a node's, a ribbon's and a pill's transactions under the diagram", async () => {
+	const { urls } = await openCashFlow(WORKED_EXAMPLE, "zero_based");
+	await expect
+		.element(node("Other Income"))
+		.toHaveAccessibleDescription("Show transactions for Other Income");
+	const height = diagram.element().getBoundingClientRect().height;
+
+	await node("Other Income").click();
+	await expect
+		.element(drawer)
+		.toHaveAccessibleName("Transactions for Other Income");
+	await expect
+		.element(node("Other Income"))
+		.toHaveAttribute("aria-current", "true");
+	await expect.element(diagram).toBeInViewport();
+	expect(diagram.element().getBoundingClientRect().height).toBeLessThan(height);
+
+	await pill("Books +$60.00").click();
+	await expect.element(drawer).toHaveAccessibleName("Transactions for Books");
+	await expect
+		.element(node("Other Income"))
+		.not.toHaveAttribute("aria-current");
+	await expect.element(diagram).toBeInViewport();
+
+	await node("Other Income → Cash Pool").click();
+	await expect
+		.element(drawer)
+		.toHaveAccessibleName("Transactions for Other Income → Cash Pool");
+	expect(drillDownTargets(urls())).toEqual([
+		otherIncome,
+		booksInflow,
+		otherIncome,
+	]);
+
+	await page.getByRole("button", { name: "Close transactions" }).click();
+	await expect
+		.poll(() => diagram.element().getBoundingClientRect().height)
+		.toBe(height);
+});
+
+it("opens nodes and ribbons from the keyboard, and returns the focus", async () => {
+	await openCashFlow(WORKED_EXAMPLE);
+	for (const [name, key] of [
+		["Other Income", "{Enter}"],
+		["Cash Pool → Home", " "],
+	]) {
+		await expect.element(node(name)).toBeVisible();
+		(node(name).element() as SVGElement).focus();
+		await userEvent.keyboard(key);
+		await expect.element(drawer).toHaveFocus();
+		await userEvent.keyboard("{Escape}");
+		await expect.element(drawer).not.toBeInTheDocument();
+		await expect.element(node(name)).toHaveFocus();
+	}
+});
+
+it("asks for transactions under the report's filters, with Spend from Goal", async () => {
+	const { urls } = await openCashFlow(flexExample);
+	await spendFromGoal.click();
+	await expect.element(node("Non-Monthly")).toBeVisible();
+	await node("Non-Monthly → Lifestyle").click();
+	await expect
+		.element(drawer)
+		.toHaveAccessibleName("Transactions for Non-Monthly → Lifestyle");
+	const query = new URLSearchParams(
+		urls()
+			.find((url) => url.includes("/reports/drill-down?"))
+			?.split("?")[1],
+	);
+	expect(JSON.parse(query.get("filters") ?? "")).toMatchObject({
+		includeSpendFromGoal: true,
+	});
+});
+
+/** Each drill-down request's filters, dates and target, oldest first. */
+const drillDownQueries = (urls: string[]) =>
+	urls
+		.filter((url) => url.includes("/reports/drill-down?"))
+		.map((url) => {
+			const params = new URLSearchParams(url.split("?")[1]);
+			return {
+				preset: params.get("preset"),
+				filters: JSON.parse(params.get("filters") ?? "null"),
+				target: JSON.parse(params.get("target") ?? "null"),
+			};
+		});
+/** `report` with the drill-down target of the node called `id` replaced. */
+const withTarget = (
+	report: CashFlowReport,
+	id: string,
+	drillDown: CashFlowNode["drillDown"],
+): CashFlowReport => ({
+	...report,
+	nodes: report.nodes.map((node) =>
+		node.id === id ? { ...node, drillDown } : node,
+	),
+});
+async function excludeStoreB(filters = "Filters") {
+	await page.getByRole("button", { name: filters, exact: true }).click();
+	await page.getByRole("button", { name: /^Payees/ }).click();
+	await page.getByRole("button", { name: "Exclude Payee Store B" }).click();
+	await userEvent.keyboard("{Escape}");
+	await expect
+		.element(page.getByLabelText("Search filters"))
+		.not.toBeInTheDocument();
+}
+
+it("asks for the open band's new target when the filters or dates change it", async () => {
+	const excluding = (...payeeIds: string[]) => ({
+		role: "income" as const,
+		filters: { exclude: { payeeIds } },
+	});
+	const { urls } = await openCashFlow(
+		(params) =>
+			withTarget(
+				WORKED_EXAMPLE,
+				"income:other",
+				params.get("preset") === "last_month"
+					? excluding("coda")
+					: params.has("filters")
+						? excluding("beta")
+						: excluding("acme"),
+			),
+		"zero_based",
+	);
+	await node("Other Income").click();
+	const total = drawer.getByTestId("drill-down-total");
+	await expect.element(total).toBeVisible();
+	// The drawer reads the report on screen; it doesn't fetch it again.
+	expect(
+		urls().filter((url) => url.includes("/reports/cash-flow?")),
+	).toHaveLength(1);
+
+	await excludeStoreB();
+	await expect.poll(() => drillDownQueries(urls())).toHaveLength(2);
+	await page.getByRole("button", { name: "Date preset: This Month" }).click();
+	await page.getByRole("menuitemradio", { name: "Last Month" }).click();
+	await expect.poll(() => drillDownQueries(urls())).toHaveLength(3);
+	await expect.element(total).toBeVisible();
+
+	const filters = { include: {}, exclude: { payeeIds: ["store-b"] } };
+	// No request pairs an old target with new filters or dates.
+	expect(drillDownQueries(urls())).toEqual([
+		{ preset: "this_month", filters: null, target: excluding("acme") },
+		{ preset: "this_month", filters, target: excluding("beta") },
+		{ preset: "last_month", filters, target: excluding("coda") },
+	]);
+	await expect
+		.element(node("Other Income"))
+		.toHaveAttribute("aria-current", "true");
+});
+
+it("asks for the Cash Pool's new target when Spend from Goal changes it", async () => {
+	const leavingOut = { filters: { exclude: { categoryIds: ["clothing"] } } };
+	const { urls } = await openCashFlow((params) =>
+		params.get("filters")?.includes("includeSpendFromGoal")
+			? makeFlexCashFlow(true)
+			: withTarget(makeFlexCashFlow(false), "pool", leavingOut),
+	);
+	await node("Cash Pool").click();
+	await expect.element(drawer).toBeVisible();
+	await spendFromGoal.click();
+	await expect.poll(() => drillDownQueries(urls())).toHaveLength(2);
+	expect(drillDownQueries(urls())).toMatchObject([
+		{ filters: null, target: leavingOut },
+		{ filters: { includeSpendFromGoal: true }, target: {} },
+	]);
+	expect(drillDownQueries(urls())[1].target).toEqual({});
+});
+
+it("says when a change removes the open band, and lists it again once it is back", async () => {
+	const { urls } = await openCashFlow(
+		(params) => (params.has("filters") ? DEFICIT : WORKED_EXAMPLE),
+		"zero_based",
+	);
+	await node("Other Income").click();
+	const total = drawer.getByTestId("drill-down-total");
+	await expect.element(total).toBeVisible();
+
+	await excludeStoreB();
+	const gone = drawer.getByText(
+		"This figure isn't in the report with these dates, filters and grouping.",
+	);
+	await expect.element(gone).toBeVisible();
+	await expect.element(total).not.toBeInTheDocument();
+	await expect.element(drawer.getByRole("status")).toHaveTextContent("");
+	expect(drillDownQueries(urls())).toHaveLength(1);
+
+	await excludeStoreB("Filters 1 active");
+	await expect.element(total).toBeVisible();
+	await expect.element(gone).not.toBeInTheDocument();
+
+	await excludeStoreB();
+	await expect.element(gone).toBeVisible();
+	await page.getByRole("button", { name: "Close transactions" }).click();
+	await expect
+		.element(page.getByRole("tabpanel", { name: "Cash Flow" }))
+		.toHaveFocus();
+});
+
+it("shows the report's error in the drawer instead of loading forever", async () => {
+	const { requests } = await openCashFlow(WORKED_EXAMPLE, "zero_based");
+	await node("Other Income").click();
+	await expect.element(drawer.getByTestId("drill-down-total")).toBeVisible();
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async (url: string) =>
+			url.includes("/reports/cash-flow?")
+				? Response.json({ error: "Payee not found" }, { status: 404 })
+				: requests(url),
+		),
+	);
+	await excludeStoreB();
+	await expect
+		.element(drawer.getByRole("alert"))
+		.toHaveTextContent("Payee not found");
+});
+
+it.each([
+	[1280, 800, 120],
+	[1280, 600, 120],
+	// Too short for a drawer of 45% to reach its least height.
+	[1280, 440, 80],
+	[390, 844, 120],
+	[360, 640, 120],
+])(
+	"keeps the diagram between the command bar and the drawer at %ix%i, whatever is clicked",
+	async (width, height, leastCanvas) => {
+		await renderReportsInShell(width, {
+			height,
+			reportType: "cash_flow",
+			overrides: { "cash-flow": WORKED_EXAMPLE },
+		});
+		const canvas = () =>
+			diagram.element().parentElement?.getBoundingClientRect() as DOMRect;
+		const row = page
+			.getByRole("table", { name: "Flow Breakdown" })
+			.getByRole("button", { name: "Home" });
+		for (const [figure, name] of [
+			[row, "Home"],
+			[pill("Books +$60.00"), "Books"],
+			[node("Other Income"), "Other Income"],
+		] as const) {
+			await figure.click();
+			await expect
+				.element(drawer)
+				.toHaveAccessibleName(`Transactions for ${name}`);
+			await expect
+				.element(drawer.getByTestId("drill-down-total"))
+				.toBeInTheDocument();
+			const bar = page
+				.getByRole("region", { name: "Report controls" })
+				.element()
+				.getBoundingClientRect();
+			expect(canvas().top, name).toBeGreaterThanOrEqual(bar.bottom);
+			expect(canvas().bottom, name).toBeLessThanOrEqual(
+				drawer.element().getBoundingClientRect().top,
+			);
+			expect(canvas().height, name).toBeGreaterThanOrEqual(leastCanvas);
+			expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
+		}
+	},
+);
+
+it("scrolls a diagram too tall for the space above the drawer to the band clicked", async () => {
+	await renderReportsInShell(1280, {
+		reportType: "cash_flow",
+		overrides: {
+			"cash-flow": makeCashFlow(
+				[{ id: "pay", label: "Pay", amount: 24_000, kind: "income" }],
+				Array.from({ length: 24 }, (_, index) => ({
+					id: `use-${index}`,
+					label: `Use ${index}`,
+					amount: 1_000,
+					kind: "category" as const,
+				})),
+			),
+		},
+	});
+	await node("Use 23").click();
+	await expect.element(drawer).toHaveAccessibleName("Transactions for Use 23");
+	const canvas = diagram
+		.element()
+		.parentElement?.getBoundingClientRect() as DOMRect;
+	const band = bar("Use 23");
+	expect(band.top).toBeGreaterThanOrEqual(canvas.top);
+	expect(band.bottom).toBeLessThanOrEqual(canvas.bottom);
+	expect(canvas.bottom).toBeLessThanOrEqual(
+		drawer.element().getBoundingClientRect().top,
+	);
+});
+
+it("masks the drawer and locks the export with Hide Amounts", async () => {
+	await openCashFlow(WORKED_EXAMPLE);
+	await node("Other Income").click();
+	const total = drawer.getByTestId("drill-down-total");
+	await expect.element(total).toHaveTextContent("Income $120.50");
+	await page.getByRole("button", { name: "Hide Amounts" }).click();
+
+	await expect.element(total).toHaveTextContent("Income ••••••");
+	await expect
+		.element(page.getByRole("button", { name: "Export", exact: true }))
+		.toHaveAttribute("aria-disabled", "true");
+	await expect.element(page.getByTestId("report-export-lock")).toBeVisible();
+	const labels = [...document.querySelectorAll("[aria-label], [title]")].map(
+		(element) =>
+			`${element.getAttribute("aria-label")} ${element.getAttribute("title")}`,
+	);
+	expect([document.body.textContent, ...labels].join(" ")).not.toMatch(
+		/\$|\d\.\d\d/,
+	);
+});
+
 it("lists Positive Inflow Categories as pills that open their transactions", async () => {
 	const { urls } = await openCashFlow(
 		// Even when nothing flowed.
@@ -523,7 +898,7 @@ it("keeps many bands apart, and long names inside the diagram", async () => {
 });
 
 it.each([1280, 360])(
-	"fits the page at %ipx, with Save Report and Export left to later",
+	"fits the page at %ipx, with Save Report and Export",
 	async (width) => {
 		await page.viewport(width, 800);
 		await openCashFlow();
@@ -533,7 +908,7 @@ it.each([1280, 360])(
 		const barHeight = () => bar.element().getBoundingClientRect().height;
 		const cashFlowBar = barHeight();
 		for (const name of ["Save Report", "Export"]) {
-			expect(bar.getByRole("button", { name }).elements()).toHaveLength(0);
+			await expect.element(bar.getByRole("button", { name })).toBeVisible();
 		}
 		await page.getByRole("tab", { name: "Income vs. Expense" }).click();
 		await expect

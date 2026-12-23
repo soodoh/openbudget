@@ -10,10 +10,7 @@ import {
 	DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import {
-	REPORT_TYPE_LABELS,
-	type ReportType,
-} from "@/lib/contracts/report-types";
+import { REPORT_TYPE_LABELS } from "@/lib/contracts/report-types";
 import {
 	SAVED_REPORT_NAME_MAX_LENGTH,
 	type SavedReport,
@@ -27,8 +24,6 @@ import {
 
 type ManagerProps = {
 	budgetId: string;
-	/** The reports the page can open; Saved Reports of other types are left out. */
-	reportTypes: readonly ReportType[];
 	onRenamed: (report: SavedReport) => void;
 	onDeleted: (reportId: string) => void;
 };
@@ -85,7 +80,6 @@ export function SavedReportManager({
 /** Mounted only while the dialog is open, so each opening starts at the list. */
 function ManagerPanels({
 	budgetId,
-	reportTypes,
 	onRenamed,
 	onDeleted,
 	rename,
@@ -99,7 +93,7 @@ function ManagerPanels({
 	/** Clears the errors of all three. */
 	reset: () => void;
 }) {
-	const { data, isError } = useSavedReports(budgetId);
+	const { data: reports, isError } = useSavedReports(budgetId);
 	const [panel, setPanel] = useState<Panel>({ kind: "list" });
 	const pending = rename.isPending || reorder.isPending || remove.isPending;
 	const error = rename.error ?? reorder.error ?? remove.error;
@@ -109,17 +103,13 @@ function ManagerPanels({
 		setPanel(next);
 	}
 
-	/** Swaps two listed reports, leaving those not listed where they are. */
 	function swap(a: SavedReport, b: SavedReport) {
-		if (!data) return;
+		if (!reports) return;
 		reorder.mutate(
-			data.map(({ id }) => (id === a.id ? b.id : id === b.id ? a.id : id)),
+			reports.map(({ id }) => (id === a.id ? b.id : id === b.id ? a.id : id)),
 		);
 	}
 
-	const reports = data?.filter(({ reportType }) =>
-		reportTypes.includes(reportType),
-	);
 	return (
 		<>
 			<DialogHeader>

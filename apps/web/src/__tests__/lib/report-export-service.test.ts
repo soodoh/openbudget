@@ -80,6 +80,7 @@ async function exportReport(request: Partial<ReportExportRequest>) {
 		filters: reportFiltersInput.parse({}),
 		grouping: "category",
 		includeCurrentMonth: false,
+		cashFlowGrouping: "category_group",
 		...request,
 		format,
 	});
@@ -274,6 +275,174 @@ describe("Income vs. Expense export matrix", () => {
 	});
 });
 
+const CASH_FLOW_COLUMNS = [
+	"Section",
+	"Category Group",
+	"Name",
+	"Transactions",
+	"Share",
+	"Amount",
+];
+
+describe("Cash Flow export", () => {
+	/** `everyday` has two Flex Buckets; `trips` holds a Spend from Goal purchase. */
+	function addForecastMonth() {
+		addBudget();
+		addCategories();
+		db.update(schema.budget).set({ mode: "forecast" }).run();
+		db.insert(schema.categoryGroup)
+			.values({
+				id: "trips",
+				budgetId: "budget",
+				name: "Trips",
+				budgetingScope: "by_group",
+				flexBucket: "non_monthly",
+			})
+			.run();
+		db.insert(schema.category)
+			.values([
+				{ id: "flights", groupId: "trips", name: "Flights" },
+				{ id: "books", groupId: "everyday", name: "Books", sortOrder: 2 },
+			])
+			.run();
+		db.update(schema.category)
+			.set({ flexBucket: "fixed" })
+			.where(eq(schema.category.id, "dining"))
+			.run();
+		db.insert(schema.goal)
+			.values({
+				id: "trip",
+				budgetId: "budget",
+				name: "Trip",
+				kind: "save_up",
+				targetAmount: 100_000,
+			})
+			.run();
+		addEntry("salary", 1_000_00, { categoryId: "salary" });
+		addEntry("shop", -300_00, { categoryId: "groceries" });
+		addEntry("shop-again", -100_00, { categoryId: "groceries" });
+		addEntry("meal", -100_00, { categoryId: "dining" });
+		addEntry("cash", -50_00);
+		addEntry("bought", -10_00, { categoryId: "books" });
+		addEntry("returned", 15_00, { categoryId: "books" });
+		addEntry("flight", -550_00, {
+			categoryId: "flights",
+			goalId: "trip",
+			goalLinkKind: "spend_from_goal",
+		});
+	}
+	const INCOME = [
+		["Income", "Pay", "Salary", "1", "100%", "1000.00"],
+		["Total Income", "", "", "1", "100%", "1000.00"],
+	];
+	const TOTALS = [
+		["Total Expenses", "", "", "4", "55%", "550.00"],
+		["Net Savings", "", "", "5", "45%", "450.00"],
+		["Positive Inflow Categories", "Everyday", "Books", "2", "", "5.00"],
+	];
+
+	it.each([
+		[
+			"category_group",
+			[
+				["Expenses", "Everyday", "", "3", "50%", "500.00"],
+				["Expenses", "", "Uncategorized", "1", "5%", "50.00"],
+			],
+		],
+		[
+			"category",
+			[
+				["Expenses", "Everyday", "Groceries", "2", "40%", "400.00"],
+				["Expenses", "Everyday", "Dining", "1", "10%", "100.00"],
+				["Expenses", "", "Uncategorized", "1", "5%", "50.00"],
+			],
+		],
+		[
+			"group_to_category",
+			[
+				["Expenses", "Everyday", "", "3", "50%", "500.00"],
+				["Expenses", "Everyday", "Groceries", "2", "40%", "400.00"],
+				["Expenses", "Everyday", "Dining", "1", "10%", "100.00"],
+				["Expenses", "", "Uncategorized", "1", "5%", "50.00"],
+			],
+		],
+	] as const)(
+		"lists both sides of the flow by %s",
+		async (cashFlowGrouping, expenses) => {
+			addForecastMonth();
+
+			const { rows, filename } = await exportReport({
+				report: "cash_flow",
+				cashFlowGrouping,
+			});
+
+			expect(rows).toEqual([
+				CASH_FLOW_COLUMNS,
+				...INCOME,
+				...expenses,
+				...TOTALS,
+			]);
+			expect(filename).toBe("cash-flow-2026-01-01-to-2026-01-31.csv");
+		},
+	);
+
+	it("splits each Flex Bucket by Category Group, with Spend from Goal and the Deficit it causes", async () => {
+		addForecastMonth();
+
+		const { rows } = await exportReport({
+			report: "cash_flow",
+			cashFlowGrouping: "flex_bucket",
+			filters: reportFiltersInput.parse({ includeSpendFromGoal: true }),
+		});
+
+		expect(rows).toEqual([
+			["Section", "Flex Bucket", ...CASH_FLOW_COLUMNS.slice(1)],
+			["Income", "", "Pay", "Salary", "1", "90.9%", "1000.00"],
+			["Total Income", "", "", "", "1", "90.9%", "1000.00"],
+			["Deficit (From Cash / Savings)", "", "", "", "6", "9.1%", "100.00"],
+			["Expenses", "Fixed", "", "", "1", "9.1%", "100.00"],
+			["Expenses", "Fixed", "Everyday", "", "1", "9.1%", "100.00"],
+			["Expenses", "Non-Monthly", "", "", "1", "50%", "550.00"],
+			["Expenses", "Non-Monthly", "Trips", "", "1", "50%", "550.00"],
+			["Expenses", "Flex", "", "", "2", "36.4%", "400.00"],
+			["Expenses", "Flex", "Everyday", "", "2", "36.4%", "400.00"],
+			["Expenses", "", "", "Uncategorized", "1", "4.5%", "50.00"],
+			["Total Expenses", "", "", "", "5", "100%", "1100.00"],
+			["Positive Inflow Categories", "", "Everyday", "Books", "2", "", "5.00"],
+		]);
+	});
+
+	it.each(REPORT_EXPORT_FORMATS)(
+		"keeps a hostile Payee name inert in the %s, and leaves out a filtered one",
+		async (format) => {
+			addBudget();
+			addPayee("formula", PAYEE_NAME);
+			addEntry("bonus", 5_000_00, { payeeId: "formula" });
+			for (const [index, name] of ["A", "B", "C", "D", "E", "F"].entries()) {
+				addPayee(name, name);
+				addEntry(name, (600 - index * 100) * 100, { payeeId: name });
+			}
+
+			const { rows, body } = await exportReport({
+				format,
+				report: "cash_flow",
+				filters: reportFiltersInput.parse({ exclude: { payeeIds: ["A"] } }),
+			});
+			expect(rows.slice(1, 8)).toEqual([
+				["Income", "", `'${PAYEE_NAME}`, "1", "76.9%", "5000.00"],
+				["Income", "", "B", "1", "7.7%", "500.00"],
+				["Income", "", "C", "1", "6.2%", "400.00"],
+				["Income", "", "D", "1", "4.6%", "300.00"],
+				["Income", "", "E", "1", "3.1%", "200.00"],
+				["Income", "", "F", "1", "1.5%", "100.00"],
+				["Total Income", "", "", "6", "100%", "6500.00"],
+			]);
+			expect(rows.every((row) => row.length === 6)).toBe(true);
+			expect(body).not.toMatch(/(^|[,\t"])=SUM/m);
+		},
+	);
+});
+
 describe("Net Worth export", () => {
 	it("writes each point, Today included, with its family breakdown", async () => {
 		addBudget();
@@ -315,6 +484,7 @@ describe("an empty report", () => {
 		["spending_breakdown", "Section,Category Group,Category,Share,Amount"],
 		["spending_trends", "Section,Category Group,Category,2026-01,Total"],
 		["income_expense", "Section,Category Group,Name,2026-01,Total,Average"],
+		["cash_flow", "Section,Category Group,Name,Transactions,Share,Amount"],
 		[
 			"net_worth",
 			"Month,Assets,Liabilities,Net Worth\r\n2026-01,0.00,0.00,0.00",
