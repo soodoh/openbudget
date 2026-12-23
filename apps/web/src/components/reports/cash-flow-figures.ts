@@ -6,10 +6,13 @@ import type {
 	CashFlowReport,
 } from "@/lib/contracts/cash-flow";
 
-/** What every Cash Flow figure keeps in view above its transactions. */
+/**
+ * What every Cash Flow figure keeps in view above its transactions. A phone's
+ * funnel has no element by this name, so the figure itself stays in view there.
+ */
 export const CASH_FLOW_DIAGRAM_ID = "cash-flow-diagram";
 
-/** A node or ribbon of the diagram. */
+/** A node or ribbon of the diagram, or of the funnel that stands in for it. */
 export function bandFigure({
 	id,
 	label,

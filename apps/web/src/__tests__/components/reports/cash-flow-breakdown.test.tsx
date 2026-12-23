@@ -273,7 +273,7 @@ it("masks every amount in the table and the zoomed diagram with Hide Amounts", a
 	);
 });
 
-it.each([1280, 360])(
+it.each([1280, 768])(
 	"keeps four columns' labels apart, and the page unscrolled, at %ipx",
 	async (width) => {
 		await page.viewport(width, 800);
