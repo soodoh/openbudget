@@ -136,7 +136,7 @@ cd apps/web && bun run test:run <file> --silent=false
 
     A local run first runs the web typecheck inside the container and stops on a
     type error. GitHub Actions skips it because CI has its own typecheck job.
-  - Regenerate committed reference PNGs (`__screenshots__/`) for a targeted spec
+  - Update committed reference PNGs (`__screenshots__/`) for a targeted spec
     (requires an explicit filter argument; refused only when `GITHUB_ACTIONS` is
     non-empty so self-hosted T3 agents can update baselines directly):
 
@@ -144,6 +144,10 @@ cd apps/web && bun run test:run <file> --silent=false
     bash apps/web/scripts/visual-test.sh components --update ready-to-assign
     bash apps/web/scripts/visual-test.sh app --update login
     ```
+
+    The `app` suite rewrites only the PNGs that no longer match and creates
+    missing ones. A rewritten PNG is replaced as a whole, so it can carry small
+    rendering differences outside the area you changed.
 
     If a test fails during `--update`, the PNGs that did change are still copied
     back, the run still exits non-zero, and a warning lists them. Check each one
