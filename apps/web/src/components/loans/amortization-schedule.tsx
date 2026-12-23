@@ -10,6 +10,7 @@ import {
 } from "@/components/ui/card";
 import { useFormatAmount } from "@/lib/hide-amounts";
 import type { AmortizationRow } from "@/lib/planning/loan-planner";
+import { cn } from "@/lib/utils";
 
 const PREVIEW_MONTHS = 12;
 const COLUMNS = [
@@ -19,6 +20,13 @@ const COLUMNS = [
 	["escrow", "Escrow"],
 	["endingBalance", "Ending Balance"],
 ] as const;
+
+/**
+ * Keeps **Ending Balance**, the last column, in view when the table is wider
+ * than the card. The rule marks where the other columns scroll under it.
+ */
+const PINNED_COLUMN =
+	"last:sticky last:right-0 last:bg-card @max-lg:last:shadow-[inset_1px_0_0_var(--border)]";
 
 /**
  * A debt's payments month by month: the first year, or all of them. `plan` says
@@ -52,7 +60,7 @@ export function AmortizationSchedule({
 				</CardDescription>
 			</CardHeader>
 			<CardContent className="space-y-3">
-				<div className="overflow-x-auto">
+				<div className="@container overflow-x-auto">
 					<table className="w-full text-xs tabular-nums">
 						<caption className="sr-only">
 							Amortization Schedule for {loanName}
@@ -66,7 +74,10 @@ export function AmortizationSchedule({
 									<th
 										key={key}
 										scope="col"
-										className="py-1.5 pl-3 text-right font-medium whitespace-nowrap"
+										className={cn(
+											"py-1.5 pl-3 text-right font-medium whitespace-nowrap",
+											PINNED_COLUMN,
+										)}
 									>
 										{label}
 									</th>
@@ -83,7 +94,10 @@ export function AmortizationSchedule({
 										{formatGoalMonth(row.month)}
 									</th>
 									{columns.map(([key]) => (
-										<td key={key} className="py-1.5 pl-3 text-right">
+										<td
+											key={key}
+											className={cn("py-1.5 pl-3 text-right", PINNED_COLUMN)}
+										>
 											{formatAmount(row[key], currency)}
 										</td>
 									))}
