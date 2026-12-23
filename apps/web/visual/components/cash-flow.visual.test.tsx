@@ -31,9 +31,16 @@ it.each([
 		spendFromGoal: false,
 		hideAmounts: true,
 	},
+	{
+		name: "phone-funnel-deficit",
+		theme: "light",
+		spendFromGoal: true,
+		viewport: "phone",
+	},
 ] as const)(
-	"renders the Flex Bucket columns and the rail's edge cases: $name",
+	"renders the Flex Bucket grouping and the rail's edge cases: $name",
 	async ({ name, spendFromGoal, ...options }) => {
+		const viewport = ("viewport" in options && options.viewport) || "desktop";
 		stubVisualApi((url) =>
 			url.startsWith("/api/budgets/budget/reports/cash-flow?")
 				? makeFlexCashFlow(spendFromGoal)
@@ -56,12 +63,16 @@ it.each([
 				onIncludeSpendFromGoal={noop}
 				onSpendFromGoalChange={noop}
 			/>,
-			{ ...options, viewport: "desktop", wrapperClassName: APP_PAGE_CLASS },
+			{ ...options, viewport, wrapperClassName: APP_PAGE_CLASS },
 		);
 		await expect
-			.element(page.getByRole("group", { name: "Cash flow diagram" }))
+			.element(
+				viewport === "phone"
+					? page.getByRole("region", { name: "Spending Allocation" })
+					: page.getByRole("group", { name: "Cash flow diagram" }),
+			)
 			.toBeVisible();
 
-		await captureWholeElement(root, "desktop", `flex-bucket-${name}`);
+		await captureWholeElement(root, viewport, `flex-bucket-${name}`);
 	},
 );

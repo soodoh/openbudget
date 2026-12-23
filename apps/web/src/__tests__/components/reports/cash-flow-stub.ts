@@ -109,7 +109,7 @@ function groupBreakdown(
 		amount: outer.amount,
 		color: outer.color,
 		transactionCount: outer.transactionCount,
-		drillDown: {},
+		drillDown: outer.drillDown,
 	});
 	const categories = leaves.map(
 		(band): CashFlowNode => ({

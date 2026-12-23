@@ -4,6 +4,7 @@ import {
 	highlightedRowIds,
 } from "@/components/reports/cash-flow-breakdown";
 import { inflowFigure } from "@/components/reports/cash-flow-figures";
+import { CashFlowFunnel } from "@/components/reports/cash-flow-funnel";
 import { CashFlowSankey } from "@/components/reports/cash-flow-sankey";
 import {
 	IsolateGroupPills,
@@ -23,6 +24,7 @@ import {
 	SpendFromGoalCheckbox,
 	useReportAmount,
 } from "@/components/reports/report-layout";
+import { useIsMobile } from "@/hooks/use-mobile";
 import {
 	CASH_FLOW_GROUPING_LABELS,
 	type CashFlowExcludedCounts,
@@ -61,6 +63,7 @@ export function CashFlow({
 		comparison,
 	);
 	const money = useReportAmount(currency);
+	const isMobile = useIsMobile();
 	const report = error ? undefined : data;
 	const [isolatedId, setIsolatedId] = useState<string | null>(null);
 	const groups = report ? isolatableGroups(report) : [];
@@ -87,6 +90,8 @@ export function CashFlow({
 					: "No income or expenses in this date range."}
 			</ReportEmpty>
 		);
+	// A phone has no room to draw the flow sideways.
+	else if (isMobile) content = <CashFlowFunnel report={data} money={money} />;
 	else
 		content = (
 			<FlowDeck

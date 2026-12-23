@@ -655,8 +655,6 @@ it.each([
 	[1280, 600, 120],
 	// Too short for a drawer of 45% to reach its least height.
 	[1280, 440, 80],
-	[390, 844, 120],
-	[360, 640, 120],
 ])(
 	"keeps the diagram between the command bar and the drawer at %ix%i, whatever is clicked",
 	async (width, height, leastCanvas) => {
@@ -902,7 +900,7 @@ it.each([1280, 360])(
 	async (width) => {
 		await page.viewport(width, 800);
 		await openCashFlow();
-		await expect.element(diagram).toBeVisible();
+		await expect.element(rail).toBeVisible();
 		expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
 		const bar = page.getByRole("region", { name: "Report controls" });
 		const barHeight = () => bar.element().getBoundingClientRect().height;
