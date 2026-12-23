@@ -1,5 +1,11 @@
 # web
 
+## 0.81.3
+
+### Patch Changes
+
+- 4111d18: Fix the Migration Import preview's Paired transfers table breaking dates in the middle on phones.
+
 ## 0.81.2
 
 ### Patch Changes
