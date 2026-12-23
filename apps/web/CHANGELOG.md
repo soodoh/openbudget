@@ -1,5 +1,11 @@
 # web
 
+## 0.81.2
+
+### Patch Changes
+
+- ca7b8bd: Fix the Migration Import preview's Unpaired transfers table running its column headers together and wrapping dates on phones.
+
 ## 0.81.1
 
 ### Patch Changes
