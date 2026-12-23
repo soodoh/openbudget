@@ -1,0 +1,2 @@
+ALTER TABLE `loan_account_profile` ADD `paired_category_id` text REFERENCES category(id) ON DELETE set null;--> statement-breakpoint
+CREATE UNIQUE INDEX `loan_account_profile_paired_category_id_unique` ON `loan_account_profile` (`paired_category_id`);

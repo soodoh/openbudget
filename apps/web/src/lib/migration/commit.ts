@@ -213,24 +213,6 @@ export function commitNormalizedImport(
 			);
 			insertAll(
 				tx,
-				loanAccountProfile,
-				data.accounts.flatMap(({ ref, loanTerms, autoInterest }) =>
-					loanTerms
-						? [
-								{
-									accountId: accountId(ref),
-									...loanTerms,
-									autoInterestEnabled:
-										autoInterest?.enabled ?? DEFAULT_AUTO_INTEREST_ENABLED,
-									interestStartsAfter: autoInterest?.startsAfter ?? today,
-									lastInterestPostedMonth: autoInterest?.lastPostedMonth,
-								},
-							]
-						: [],
-				),
-			);
-			insertAll(
-				tx,
 				categoryGroup,
 				data.categoryGroups.map((group) => ({
 					id: groupId(group.ref),
@@ -258,6 +240,27 @@ export function commitNormalizedImport(
 					linkedAccountId: optional(accountId)(cat.linkedAccountRef),
 					...cat.rollover,
 				})),
+			);
+			// After Categories: a loan points at its Paired Category.
+			insertAll(
+				tx,
+				loanAccountProfile,
+				data.accounts.flatMap(
+					({ ref, loanTerms, autoInterest, pairedCategoryRef = null }) =>
+						loanTerms
+							? [
+									{
+										accountId: accountId(ref),
+										...loanTerms,
+										autoInterestEnabled:
+											autoInterest?.enabled ?? DEFAULT_AUTO_INTEREST_ENABLED,
+										interestStartsAfter: autoInterest?.startsAfter ?? today,
+										lastInterestPostedMonth: autoInterest?.lastPostedMonth,
+										pairedCategoryId: optional(categoryId)(pairedCategoryRef),
+									},
+								]
+							: [],
+				),
 			);
 			insertAll(
 				tx,
