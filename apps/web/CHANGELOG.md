@@ -1,5 +1,11 @@
 # web
 
+## 0.70.1
+
+### Patch Changes
+
+- 3e0dbb0: The divider between the sidebar button and the breadcrumb in the app header is now vertically centered.
+
 ## 0.70.0
 
 ### Minor Changes
