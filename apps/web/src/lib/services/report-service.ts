@@ -9,6 +9,7 @@ import {
 import {
 	type CashFlowGrouping,
 	type CashFlowReport,
+	cashFlowGroupingModeRefusal,
 	DEFAULT_CASH_FLOW_GROUPING,
 } from "@/lib/contracts/cash-flow";
 import type { Day, Minor, Month } from "@/lib/contracts/common";
@@ -46,6 +47,7 @@ import { createInvestmentValuationResolvers } from "@/lib/market-data/fx-cache";
 import type { FxRateRefresher } from "@/lib/market-data/fx-rate-service";
 import { createFxRateService } from "@/lib/market-data/fx-runtime";
 import { getTodayInTimezone } from "@/lib/planning/occurrences";
+import { requireModeAllows } from "./budget-mode-guard";
 import { requireBudget, ServiceError } from "./payee-service";
 import { computeCashFlow } from "./reports/cash-flow";
 import { countCashFlowExclusions } from "./reports/cash-flow-exclusions";
@@ -206,6 +208,12 @@ export class ReportService {
 		comparison?: ReportComparisonKind,
 	): CashFlowReport {
 		const range = this.resolveRange(budgetId, period);
+		requireModeAllows(
+			this.db,
+			budgetId,
+			(mode) => cashFlowGroupingModeRefusal(grouping, mode),
+			{ createError: (message, status) => new ServiceError(status, message) },
+		);
 		const filter = loadReportFilter(this.db, budgetId, filters);
 		const compute = (over: ReportDateRange, using = filter) =>
 			computeCashFlow(this.db, budgetId, over, using, grouping);
