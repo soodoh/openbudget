@@ -55,9 +55,9 @@ export function useLoanPlannerSection({
 				/>
 			),
 		}),
-		detail: (accountId: string): React.ReactNode => {
+		detail: (itemId: string): React.ReactNode => {
 			if (isPending) return <Skeleton className="h-80" />;
-			if (accountId === STRATEGY_ARENA_ID) {
+			if (itemId === STRATEGY_ARENA_ID) {
 				return (
 					<StrategyArena
 						budgetId={budgetId}
@@ -70,7 +70,7 @@ export function useLoanPlannerSection({
 					/>
 				);
 			}
-			const loan = loans.find(({ account }) => account.id === accountId);
+			const loan = loans.find(({ account }) => account.id === itemId);
 			if (!loan) {
 				return (
 					<p className="text-sm text-muted-foreground">
@@ -81,7 +81,7 @@ export function useLoanPlannerSection({
 			}
 			return (
 				<LoanDetail
-					key={accountId}
+					key={itemId}
 					budgetId={budgetId}
 					loan={loan}
 					currentMonth={currentMonth}

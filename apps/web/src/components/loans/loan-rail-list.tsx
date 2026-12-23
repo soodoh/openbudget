@@ -17,7 +17,7 @@ export function LoanRailList({
 }: {
 	loans: readonly PlannerLoan[];
 	selectedId: string | null;
-	onSelect: (accountId: string) => void;
+	onSelect: (itemId: string) => void;
 	currency: string;
 }) {
 	const formatAmount = useFormatAmount();
