@@ -209,6 +209,11 @@ function rolloverForBucket(bucket: FlexBucket): RolloverColumns {
 	};
 }
 
+/** A file's text without its byte order mark or Windows line endings. */
+function readingOrderKey(contents: string): string {
+	return contents.replace(/^\uFEFF/, "").replaceAll("\r\n", "\n");
+}
+
 function computeContentHashImportId(
 	baseKey: string,
 	occurrenceIndex: number,
@@ -458,7 +463,14 @@ function capErrors(errors: string[]): string[] {
 function parseMonarchBundle(
 	bundle: MonarchBundlePayload,
 ): MigrationParseResult {
-	const files = bundle.transactionsFiles;
+	// Refs, list order, tag colors and which copy of an overlapping row is kept
+	// all follow the reading order, so it must not depend on the upload order.
+	// Reverse text order reads the newest export first in the usual case: the
+	// headers match and Monarch lists the newest rows first.
+	const files = bundle.transactionsFiles
+		.map((file) => ({ file, key: readingOrderKey(file.contents) }))
+		.sort((a, b) => (a.key < b.key ? 1 : a.key > b.key ? -1 : 0))
+		.map(({ file }) => file);
 	if (files.length === 0) {
 		return {
 			ok: false,

@@ -12,6 +12,10 @@ import type {
 	YnabImportOptions,
 	YnabPlanSummary,
 } from "@/lib/contracts/migration";
+import balanceHistoryCsv from "../../fixtures/monarch/balance-history.csv?raw";
+import budgetCsv from "../../fixtures/monarch/budget.csv?raw";
+import olderTransactionsCsv from "../../fixtures/monarch/transactions-2026-07-to-08.csv?raw";
+import newerTransactionsCsv from "../../fixtures/monarch/transactions-2026-08-to-09.csv?raw";
 
 afterEach(() => {
 	vi.unstubAllGlobals();
@@ -1037,6 +1041,54 @@ it("blocks the Monarch commit when re-staging with a Budget CSV fails", async ()
 	await expect
 		.element(page.getByRole("button", { name: "Remove Budget CSV budget.csv" }))
 		.toBeVisible();
+});
+
+// The production smoke check previews and commits these files on a real server.
+it("uploads the Monarch fixture bundle and reaches the preview", async () => {
+	const { previewBodies } = stubMonarchBudgetPreview();
+	await renderWizard();
+	await page.getByRole("radio", { name: "Monarch Money" }).click();
+	const file = (name: string, contents: string) =>
+		new File([contents], name, { type: "text/csv" });
+	await page
+		.getByLabelText("Choose Monarch Transactions CSV files")
+		.upload([
+			file("transactions-2026-07-to-08.csv", olderTransactionsCsv),
+			file("transactions-2026-08-to-09.csv", newerTransactionsCsv),
+		]);
+	await page
+		.getByLabelText("Choose Monarch Balance History CSV file")
+		.upload(file("balance-history.csv", balanceHistoryCsv));
+	await page
+		.getByLabelText("Choose Monarch Budget CSV file")
+		.upload(file("budget.csv", budgetCsv));
+	await page.getByRole("button", { name: "Preview Import" }).click();
+
+	await expect
+		.element(page.getByRole("table", { name: "Import counts" }))
+		.toBeVisible();
+	expect(previewBodies).toEqual([
+		{
+			source: "monarch",
+			bundle: {
+				transactionsFiles: [
+					{
+						fileName: "transactions-2026-07-to-08.csv",
+						contents: olderTransactionsCsv,
+					},
+					{
+						fileName: "transactions-2026-08-to-09.csv",
+						contents: newerTransactionsCsv,
+					},
+				],
+				balanceHistoryFile: {
+					fileName: "balance-history.csv",
+					contents: balanceHistoryCsv,
+				},
+				budgetFile: { fileName: "budget.csv", contents: budgetCsv },
+			},
+		},
+	]);
 });
 
 /** Stages the classification overrides as the server does. */
