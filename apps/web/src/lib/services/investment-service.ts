@@ -581,6 +581,7 @@ export function buildInvestmentAccountDetail(
 			linkedCategoryId: null,
 			loanTerms: null,
 			autoInterestEnabled: null,
+			cardTerms: null,
 		},
 		budgetCurrency: budgetRow.currency,
 		valuationMode: account.valuationMode,

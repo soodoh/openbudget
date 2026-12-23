@@ -1,5 +1,51 @@
 # web
 
+## 0.68.0
+
+### Minor Changes
+
+- 09074f7: Credit cards can now save an APR and minimum payment. Cards that carry a balance appear in the Loan Planner (in a Zero-Based Budget, only what isn't already set aside to pay them), and Pay Down Goals use a card's saved terms. Budget Backups are now formatVersion 14.
+
+### Patch Changes
+
+- 74e806d: A Fresh Start from Forecast Mode to Forecast Mode keeps the Goal filters in Saved Reports, pointing at the copied Goals.
+
+## 0.67.4
+
+### Patch Changes
+
+- 5959cb3: Resuming a Scheduled Transaction now moves it past occurrences that were already posted, skipped or linked. If it has none left, such as one that reached its end date or a one-time schedule that was entered, Resume is refused until you change its end date or next date.
+
+## 0.67.3
+
+### Patch Changes
+
+- 785ed1e: The Dashboard's Upcoming Recurring rows show the payee, account and Category in full at desktop width, with the status and Enter Now on a second line.
+
+## 0.67.2
+
+### Patch Changes
+
+- f510d8e: Keep the Dashboard Cash Flow chart's month labels apart on a phone, with or without Hide Amounts.
+
+## 0.67.1
+
+### Patch Changes
+
+- 31f351e: The Investment Account page no longer scrolls sideways on a phone: its tabs wrap to a second line.
+
+## 0.67.0
+
+### Minor Changes
+
+- 3775f76: Forecast Mode reports can be filtered by Goal, and can include Spend from Goal purchases as spending. Saved Reports keep both settings, and the drill-down marks rows linked to a Goal.
+
+## 0.66.1
+
+### Patch Changes
+
+- 578358f: Every public API `PATCH` request that changes nothing now answers `400 invalid_request`: an empty body, one with only unrecognised fields, or a transaction update with only `allow_reconciled_override`. This applies to accounts, payees, tags, transactions, targets and scheduled transactions, which used to answer as though the update had worked. Send at least one field to change.
+
 ## 0.66.0
 
 ### Minor Changes

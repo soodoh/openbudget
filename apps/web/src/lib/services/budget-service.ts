@@ -494,6 +494,8 @@ export class BudgetService {
 						notes: account.notes,
 						valuationMode: account.valuationMode,
 						cashSettlementBalance: account.cashSettlementBalance,
+						cardAprBasisPoints: account.cardAprBasisPoints,
+						cardMinimumPayment: account.cardMinimumPayment,
 						sortOrder: account.sortOrder,
 						attributedUserId,
 					})
@@ -996,6 +998,26 @@ export class BudgetService {
 				targetMode,
 			});
 			cloneFocusedViews(tx, sourceBudgetId, created.id, categoryIds);
+			if (moveConnections) {
+				moveBankConnections(tx, {
+					sourceBudgetId,
+					targetBudgetId: created.id,
+					accountIds,
+					startDate,
+				});
+			}
+			// Only Forecast Mode has Goals, and they go before the reports and rules
+			// that name them. Forecast → Zero-Based leaves them in the source (ADR-0005).
+			const goalIds =
+				sourceMode === "forecast" && targetMode === "forecast"
+					? cloneGoals(tx, {
+							sourceBudgetId,
+							targetBudgetId: created.id,
+							accounts: accounts.map(({ account }) => account),
+							accountIds,
+							categoryIds,
+						})
+					: new Map<string, string>();
 			cloneSavedReports(tx, {
 				sourceBudgetId,
 				targetBudgetId: created.id,
@@ -1007,27 +1029,8 @@ export class BudgetService {
 				categoryIds,
 				payeeIds,
 				tagIds,
+				goalIds,
 			});
-			if (moveConnections) {
-				moveBankConnections(tx, {
-					sourceBudgetId,
-					targetBudgetId: created.id,
-					accountIds,
-					startDate,
-				});
-			}
-			// Only Forecast Mode has Goals, and they go before the rules that link
-			// to them. Forecast → Zero-Based leaves them in the source (ADR-0005).
-			const goalIds =
-				sourceMode === "forecast" && targetMode === "forecast"
-					? cloneGoals(tx, {
-							sourceBudgetId,
-							targetBudgetId: created.id,
-							accounts: accounts.map(({ account }) => account),
-							accountIds,
-							categoryIds,
-						})
-					: new Map<string, string>();
 			cloneTransactionRules(tx, {
 				sourceBudgetId,
 				targetBudgetId: created.id,

@@ -3,6 +3,7 @@ import {
 	ReportComparedDates,
 	type ReportMeasure,
 } from "@/components/reports/report-comparison";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { BudgetMode, Day, Month } from "@/lib/contracts/common";
@@ -34,6 +35,8 @@ export type ReportProps = {
 	/** Income vs. Expense: whether its averages cover unfinished months. */
 	includeCurrentMonth: boolean;
 	onIncludeCurrentMonthChange: (include: boolean) => void;
+	/** Turns on Include Spend from Goal, from a report that is empty without it. */
+	onIncludeSpendFromGoal: () => void;
 };
 
 const monthFormatter = new Intl.DateTimeFormat("en-US", {
@@ -98,11 +101,31 @@ export function ReportError({ error }: { error: Error }) {
 	);
 }
 
-export function ReportEmpty({ children }: { children: React.ReactNode }) {
+export function ReportEmpty({
+	children,
+	onIncludeSpendFromGoal,
+}: {
+	children: React.ReactNode;
+	/** Offered when only Spend from Goal purchases are left out of the report. */
+	onIncludeSpendFromGoal?: () => void;
+}) {
 	return (
 		<Card>
 			<CardContent className="py-5 text-center text-muted-foreground">
 				{children}
+				{onIncludeSpendFromGoal && (
+					<div className="mt-3 space-y-2">
+						<p>Spend from Goal purchases match, but they are left out.</p>
+						<Button
+							type="button"
+							variant="outline"
+							size="sm"
+							onClick={onIncludeSpendFromGoal}
+						>
+							Turn on Include Spend from Goal
+						</Button>
+					</div>
+				)}
 			</CardContent>
 		</Card>
 	);

@@ -2,6 +2,11 @@ import { Plus } from "lucide-react";
 import { useState } from "react";
 import { AccountNotesField } from "@/components/register/account-notes-field";
 import {
+	CardTermsFields,
+	parseCardTermsDraft,
+	toCardTermsDraft,
+} from "@/components/register/card-terms-fields";
+import {
 	LoanTermsFields,
 	parseLoanTermsDraft,
 	toLoanTermsDraft,
@@ -43,7 +48,7 @@ import {
 	LOAN_ACCOUNT_TYPES,
 	TRACKING_ACCOUNT_TYPES,
 } from "@/lib/contracts/common";
-import { DEFAULT_LOAN_TERMS } from "@/lib/contracts/loans";
+import { DEFAULT_LOAN_TERMS, takesCardTerms } from "@/lib/contracts/loans";
 import { useCreateAccount } from "@/lib/hooks/use-accounts";
 import { evaluateMinorExpression } from "@/lib/math-expression";
 
@@ -122,10 +127,14 @@ function AddAccountForm({
 	const [termsDraft, setTermsDraft] = useState(() =>
 		toLoanTermsDraft(DEFAULT_LOAN_TERMS, currency),
 	);
+	const [cardDraft, setCardDraft] = useState(() =>
+		toCardTermsDraft(null, currency),
+	);
 	const [validationError, setValidationError] = useState<string>();
 	const isInvestment = isInvestmentAccountType(type);
 	const isLoan = isLoanAccountType(type);
 	const isOffBudgetOnly = isOffBudgetOnlyAccountType(type);
+	const isCard = takesCardTerms(type, onBudget);
 
 	function submit(event: React.SubmitEvent<HTMLFormElement>) {
 		event.preventDefault();
@@ -151,6 +160,11 @@ function AddAccountForm({
 			setValidationError(loanTerms);
 			return;
 		}
+		const cardTerms = isCard ? parseCardTermsDraft(cardDraft, currency) : null;
+		if (typeof cardTerms === "string") {
+			setValidationError(cardTerms);
+			return;
+		}
 		let cashSettlementBalance: number | undefined;
 		if (isInvestment) {
 			const parsedCash = evaluateMinorExpression(cashSettlement, currency);
@@ -171,6 +185,7 @@ function AddAccountForm({
 				onBudget: isOffBudgetOnly ? false : onBudget,
 				...(isInvestment ? { valuationMode, cashSettlementBalance } : {}),
 				...(loanTerms ? { loanTerms } : {}),
+				...(cardTerms ? { cardTerms } : {}),
 				...(trimmedNotes ? { notes: trimmedNotes } : {}),
 				openingBalance,
 				openingDate: date,
@@ -320,6 +335,17 @@ function AddAccountForm({
 					currency={currency}
 					onChange={(patch) => {
 						setTermsDraft((current) => ({ ...current, ...patch }));
+						setValidationError(undefined);
+					}}
+				/>
+			)}
+			{isCard && (
+				<CardTermsFields
+					idPrefix="new-account"
+					draft={cardDraft}
+					currency={currency}
+					onChange={(patch) => {
+						setCardDraft((current) => ({ ...current, ...patch }));
 						setValidationError(undefined);
 					}}
 				/>

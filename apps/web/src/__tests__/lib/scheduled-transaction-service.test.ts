@@ -1549,13 +1549,135 @@ describe("ScheduledTransactionService", () => {
 		const resumed = service.update("budget", scheduled.id, {
 			status: "active",
 		});
-		expect(resumed.status).toBe("active");
+		expect(resumed).toMatchObject({
+			status: "active",
+			nextDate: scheduled.nextDate,
+		});
 		expect(
 			service.skipOccurrence("budget", scheduled.id, scheduled.nextDate),
 		).toEqual({
 			nextDate: "2024-02-29",
 			completed: false,
 		});
+	});
+
+	it.each([
+		["reached its end date", { endDate: "2024-02-29" }],
+		["was a one-time reminder entered by hand", { frequency: "once" }],
+	] as const)(
+		"refuses to resume a schedule that %s, leaving it ended",
+		(_, overrides) => {
+			const { id, nextDate } = service.create("budget", {
+				...base,
+				...overrides,
+				autoPost: false,
+			});
+			let date: string | null = nextDate;
+			while (date !== null) {
+				date = service.postOccurrence("budget", id, date).nextDate;
+			}
+			const ended = service.getById("budget", id);
+			expect(ended.status).toBe("ended");
+
+			expect(() =>
+				service.update("budget", id, { status: "active", memo: "Again" }),
+			).toThrow(
+				expect.objectContaining({
+					status: 409,
+					message:
+						"This schedule has no occurrences left. Change its end date or next date to resume it.",
+				}),
+			);
+			expect(service.getById("budget", id)).toEqual(ended);
+		},
+	);
+
+	it("resumes on the first unresolved occurrence once the end date is extended", () => {
+		const { id } = service.create("budget", {
+			...base,
+			endDate: "2024-02-29",
+		});
+		service.catchUp("budget", new Date("2024-03-15T12:00:00Z"));
+		service.update("budget", id, { endDate: "2024-04-30" });
+
+		expect(service.update("budget", id, { status: "active" })).toMatchObject({
+			status: "active",
+			nextDate: "2024-03-31",
+		});
+		expect(service.postOccurrence("budget", id, "2024-03-31")).toMatchObject({
+			nextDate: "2024-04-30",
+			completed: false,
+		});
+		service.catchUp("budget", new Date("2024-04-15T12:00:00Z"));
+		expect(service.getById("budget", id)).toMatchObject({
+			status: "active",
+			nextDate: "2024-04-30",
+		});
+	});
+
+	it("resumes past skipped and linked occurrences, using the end date set by the same update", () => {
+		const { id } = service.create("budget", {
+			...base,
+			endDate: "2024-01-31",
+			autoPost: false,
+		});
+		service.skipOccurrence("budget", id, "2024-01-31");
+		const { id: paidBy } = new TransactionService(db).create("budget", {
+			accountId: "checking",
+			date: "2024-02-29",
+			amount: -1500,
+			payeeId: "landlord",
+			categoryId: "rent",
+		});
+		db.insert(schema.scheduledTransactionOccurrence)
+			.values({
+				scheduledTransactionId: id,
+				occurrenceDate: "2024-02-29",
+				status: "linked",
+				linkedTransactionId: paidBy,
+			})
+			.run();
+
+		expect(
+			service.update("budget", id, {
+				status: "active",
+				endDate: "2024-03-31",
+			}),
+		).toMatchObject({ status: "active", nextDate: "2024-03-31" });
+	});
+
+	it("refuses to resume when the only occurrence before the end date was skipped", () => {
+		const { id } = service.create("budget", {
+			...base,
+			endDate: "2024-02-15",
+			autoPost: false,
+		});
+		service.skipOccurrence("budget", id, "2024-01-31");
+
+		expect(() => service.update("budget", id, { status: "active" })).toThrow(
+			expect.objectContaining({ status: 409 }),
+		);
+		expect(service.getById("budget", id)).toMatchObject({
+			status: "ended",
+			nextDate: "2024-01-31",
+		});
+	});
+
+	it("keeps an explicit next date when resuming, even a skipped one", () => {
+		const { id } = service.create("budget", {
+			...base,
+			endDate: "2024-02-15",
+			autoPost: false,
+		});
+		service.skipOccurrence("budget", id, "2024-01-31");
+
+		expect(
+			service.update("budget", id, {
+				status: "active",
+				nextDate: "2024-01-31",
+				expectedNextDate: "2024-01-31",
+			}),
+		).toMatchObject({ status: "active", nextDate: "2024-01-31" });
 	});
 
 	it("rejects posting to a closed account without changing the schedule", () => {

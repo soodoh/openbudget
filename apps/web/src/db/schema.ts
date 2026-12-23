@@ -678,6 +678,12 @@ export const financialAccount = sqliteTable(
 			.notNull()
 			.default(0),
 		sortOrder: integer("sort_order").notNull().default(0),
+		/**
+		 * A credit card **Budget Account**'s optional terms: both set, or both
+		 * null as on every other account.
+		 */
+		cardAprBasisPoints: integer("card_apr_basis_points"),
+		cardMinimumPayment: integer("card_minimum_payment"),
 		/** Member Attribution: `null` is Shared. */
 		attributedUserId: attributedUserColumn(),
 		updatedRevision: updatedRevision(),

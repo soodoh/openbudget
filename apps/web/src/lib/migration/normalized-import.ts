@@ -30,7 +30,7 @@ import type {
 	ForecastPlanTarget,
 	RolloverColumns,
 } from "@/lib/contracts/forecast";
-import type { LoanTerms } from "@/lib/contracts/loans";
+import type { CardTerms, LoanTerms } from "@/lib/contracts/loans";
 import type { ImportFileType } from "@/lib/contracts/planning";
 import type {
 	RuleActions,
@@ -126,6 +126,11 @@ export interface NormalizedAccount {
 		startsAfter: Day | null;
 		lastPostedMonth: Month | null;
 	};
+	/**
+	 * A credit card **Budget Account**'s saved terms. A source may hand over
+	 * only one of the two, which validation refuses.
+	 */
+	cardTerms?: Partial<CardTerms> | null;
 	sortOrder: number;
 	/**
 	 * The balance the source itself reports for the account, if it has one.

@@ -130,6 +130,8 @@ export interface SavedReportCloneContext {
 	categoryIds: ReadonlyMap<string, string>;
 	payeeIds: ReadonlyMap<string, string>;
 	tagIds: ReadonlyMap<string, string>;
+	/** The Goals carried over; empty unless both Budgets are in Forecast Mode. */
+	goalIds: ReadonlyMap<string, string>;
 }
 
 /**
@@ -153,6 +155,7 @@ export function cloneSavedReports(
 		categoryIds: (id) => context.categoryIds.get(id),
 		payeeIds: (id) => context.payeeIds.get(id),
 		tagIds: (id) => context.tagIds.get(id),
+		goalIds: (id) => context.goalIds.get(id),
 		// A member keeps their ID; after a reset nothing is attributed to one.
 		attributedUserIds: (id) =>
 			context.keepMemberAttribution && carriedMembers.has(id) ? id : undefined,
@@ -172,6 +175,7 @@ export function cloneSavedReports(
 		if (targetMode !== "forecast") {
 			filters.include.flexBuckets = [];
 			filters.exclude.flexBuckets = [];
+			delete filters.includeSpendFromGoal;
 		}
 		tx.insert(savedReport)
 			.values({
