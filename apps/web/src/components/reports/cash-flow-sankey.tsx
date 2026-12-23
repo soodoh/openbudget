@@ -1,4 +1,4 @@
-import { type ReactElement, useMemo, useState } from "react";
+import { type ReactElement, useMemo } from "react";
 import {
 	layOutCashFlow,
 	type PlacedLink,
@@ -20,11 +20,16 @@ import { cn } from "@/lib/utils";
 const LABEL_GAP = 10;
 /** About what fits beside a node; the tooltip and accessible name have it all. */
 const LABEL_LENGTH = 29;
+/** About what fits above a node when inner columns stand side by side. */
+const NARROW_LABEL_LENGTH = 16;
 
-function shortLabel(label: string): string {
+function shortLabel(label: string, length: number): string {
 	const characters = [...label];
-	return characters.length > LABEL_LENGTH
-		? `${characters.slice(0, LABEL_LENGTH - 1).join("")}…`
+	return characters.length > length
+		? `${characters
+				.slice(0, length - 1)
+				.join("")
+				.trimEnd()}…`
 		: label;
 }
 
@@ -44,21 +49,26 @@ function describeBand(
 
 /**
  * The Cash Flow Report as a Sankey diagram: income on the left, through the Cash
- * Pool and any Flex Buckets, to spending and Net Savings on the right. Pointing at a node or ribbon,
- * or focusing a node, dims everything it isn't directly part of.
+ * Pool and any Flex Buckets or Category Groups, to spending and Net Savings on
+ * the right. Pointing at a node or ribbon, or focusing a node, dims everything
+ * it isn't directly part of.
  */
 export function CashFlowSankey({
 	report: { nodes, links, totalFlow },
 	headings,
 	money,
+	activeId,
+	onActiveChange,
 }: {
 	report: Pick<CashFlowReport, "nodes" | "links" | "totalFlow">;
 	/** What the first and last columns list. */
 	headings: { first: string; last: string };
 	money: (amount: number) => string;
+	/** The node or ribbon pointed at, here or in the Flow Breakdown. */
+	activeId: string | null;
+	onActiveChange: (id: string | null) => void;
 }) {
 	const layout = useMemo(() => layOutCashFlow(nodes, links), [nodes, links]);
-	const [activeId, setActiveId] = useState<string | null>(null);
 	const related = relatedIds(layout.links, activeId);
 	// A new report may no longer have what was pointed at.
 	const dims =
@@ -69,8 +79,8 @@ export function CashFlowSankey({
 			"outline-none transition-opacity motion-reduce:transition-none",
 			dims && !related.has(id) && "opacity-20",
 		),
-		onPointerEnter: () => setActiveId(id),
-		onPointerLeave: () => setActiveId(null),
+		onPointerEnter: () => onActiveChange(id),
+		onPointerLeave: () => onActiveChange(null),
 	});
 	const lastColumn = Math.max(...layout.nodes.map(({ column }) => column));
 
@@ -134,8 +144,8 @@ export function CashFlowSankey({
 									role="img"
 									aria-label={description.name}
 									tabIndex={0}
-									onFocus={() => setActiveId(node.id)}
-									onBlur={() => setActiveId(null)}
+									onFocus={() => onActiveChange(node.id)}
+									onBlur={() => onActiveChange(null)}
 								>
 									<rect
 										x={node.x}
@@ -155,6 +165,10 @@ export function CashFlowSankey({
 												: node.column === lastColumn
 													? "right"
 													: "above"
+										}
+										// A lone inner column has the room of an outer one.
+										aboveLength={
+											lastColumn > 2 ? NARROW_LABEL_LENGTH : LABEL_LENGTH
 										}
 										figure={`${money(node.amount)} · ${formatReportPercent(node.percentOfFlow / 100)}`}
 									/>
@@ -210,10 +224,12 @@ function NodeLabel({
 	node: { label, x, y, height },
 	side,
 	figure,
+	aboveLength,
 }: {
 	node: PlacedNode;
 	side: "left" | "right" | "above";
 	figure: string;
+	aboveLength: number;
 }) {
 	const middle = y + height / 2;
 	const place = {
@@ -238,7 +254,7 @@ function NodeLabel({
 					y={place.y - 3}
 					className="fill-foreground text-[12px] font-medium"
 				>
-					{shortLabel(label)}
+					{shortLabel(label, side === "above" ? aboveLength : LABEL_LENGTH)}
 				</tspan>
 				<tspan
 					x={place.x}

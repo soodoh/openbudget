@@ -329,7 +329,7 @@ it("offers neither Flex Bucket nor Include Spend from Goal in Zero-Based Mode", 
 		.getByRole("option")
 		.elements()
 		.map(({ textContent }) => textContent);
-	expect(options).toEqual(["Category Group", "Category"]);
+	expect(options).toEqual(["Category Group", "Category", "Group → Category"]);
 	await expect.element(spendFromGoal).not.toBeInTheDocument();
 });
 

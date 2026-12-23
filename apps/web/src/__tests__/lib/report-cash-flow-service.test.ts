@@ -231,7 +231,8 @@ describe("ReportService Cash Flow", () => {
 				({ sourceId }) => sourceId === node.id,
 			);
 			if (node.column > 0) expect(sum(inflow)).toBe(node.amount);
-			if (["income", "deficit", "pool", "bucket"].includes(node.kind)) {
+			// A band that feeds others hands on all of it.
+			if (node.column < 2 || node.kind === "bucket" || outflow.length > 0) {
 				expect(sum(outflow)).toBe(node.amount);
 			}
 		}
@@ -311,6 +312,144 @@ describe("ReportService Cash Flow", () => {
 			groupId: "living",
 		});
 		expectConserved(byCategory);
+	});
+
+	/** The ticket's March: Living and Food, and Home Supplies refunded past zero. */
+	function addGroupedMonth() {
+		addEntry(500_000, "salary");
+		addEntry(-200_000, "rent");
+		addEntry(-30_000, "utilities");
+		addEntry(-5_000, "supplies");
+		addEntry(9_000, "supplies");
+		addEntry(-70_000, "groceries");
+		addEntry(-20_000, "dining");
+	}
+
+	const linkAmounts = ({ links }: Pick<CashFlowReport, "links">) =>
+		links.map(({ label, amount }) => [label, amount]);
+
+	it.each(["forecast", "zero_based"] as const)(
+		"draws Group → Category as four columns, with Net Savings beside the groups (%s)",
+		(mode) => {
+			setMode(mode);
+			addGroupedMonth();
+			// Zero-Based income has a Payee in place of a Category.
+			if (mode === "zero_based") {
+				db.update(schema.transaction)
+					.set({ categoryId: null })
+					.where(eq(schema.transaction.categoryId, "salary"))
+					.run();
+			}
+
+			const report = cashFlow({ grouping: "group_to_category" });
+			expect(columns(report).slice(1)).toEqual([
+				[["Cash Pool", 500_000, 100]],
+				[
+					["Living", 230_000, 46],
+					["Food", 90_000, 18],
+					["Net Savings", 180_000, 36],
+				],
+				[
+					["Rent", 200_000, 40],
+					["Utilities", 30_000, 6],
+					["Groceries", 70_000, 14],
+					["Dining", 20_000, 4],
+				],
+			]);
+			expect(linkAmounts(report).slice(1)).toEqual([
+				["Cash Pool → Living", 230_000],
+				["Cash Pool → Food", 90_000],
+				["Cash Pool → Net Savings", 180_000],
+				["Living → Rent", 200_000],
+				["Living → Utilities", 30_000],
+				["Food → Groceries", 70_000],
+				["Food → Dining", 20_000],
+			]);
+			expectConserved(report);
+		},
+	);
+
+	it("keeps Uncategorized beside the groups, and balances a deficit", () => {
+		addEntry(100_000, "salary");
+		addEntry(-90_000, "rent");
+		addEntry(-70_000, "groceries");
+		addEntry(-80_000);
+
+		const report = cashFlow({ grouping: "group_to_category" });
+		expect(amounts(report)).toEqual([
+			[
+				["Salary", 100_000],
+				["Deficit (From Cash / Savings)", 140_000],
+			],
+			[["Cash Pool", 240_000]],
+			[
+				["Living", 90_000],
+				["Uncategorized", 80_000],
+				["Food", 70_000],
+			],
+			[
+				["Rent", 90_000],
+				["Groceries", 70_000],
+			],
+		]);
+		expectConserved(report);
+	});
+
+	it("breaks every expense group into its Categories, whatever the grouping", () => {
+		addGroupedMonth();
+		spreadFlexBuckets();
+
+		for (const grouping of [
+			"category_group",
+			"category",
+			"group_to_category",
+			"flex_bucket",
+		] as const) {
+			const { groups } = cashFlow({ grouping });
+			expect(
+				groups.map(({ group, categories, links }) => ({
+					group: [group.id, group.amount, group.column],
+					categories: categories.map(
+						({ label, amount, column, percentOfFlow }) => [
+							label,
+							amount,
+							column,
+							Math.round(percentOfFlow),
+						],
+					),
+					links: linkAmounts({ links }),
+				})),
+				grouping,
+			).toEqual([
+				{
+					group: ["group:living", 230_000, 2],
+					categories: [
+						["Rent", 200_000, 3, 40],
+						["Utilities", 30_000, 3, 6],
+					],
+					links: [
+						["Cash Pool → Living", 230_000],
+						["Living → Rent", 200_000],
+						["Living → Utilities", 30_000],
+					],
+				},
+				{
+					group: ["group:food", 90_000, 2],
+					categories: [
+						["Groceries", 70_000, 3, 14],
+						["Dining", 20_000, 3, 4],
+					],
+					links: [
+						["Cash Pool → Food", 90_000],
+						["Food → Groceries", 70_000],
+						["Food → Dining", 20_000],
+					],
+				},
+			]);
+		}
+		expect(
+			cashFlow({ filters: { include: { categoryIds: ["salary"] } } }),
+		).toHaveProperty("groups", []);
 	});
 
 	it("balances a deficit from the left, with a negative savings rate", () => {
@@ -575,11 +714,14 @@ describe("ReportService Cash Flow", () => {
 		["forecast", "category", {}],
 		["forecast", "category", { exclude: { categoryIds: ["rent"] } }],
 		["forecast", "category_group", { include: { accountIds: ["visa"] } }],
+		["forecast", "group_to_category", {}],
+		["forecast", "group_to_category", { exclude: { categoryIds: ["rent"] } }],
 		["forecast", "flex_bucket", {}],
 		["forecast", "flex_bucket", { includeSpendFromGoal: true }],
 		["forecast", "flex_bucket", { include: { flexBuckets: ["flex"] } }],
 		["zero_based", "category_group", {}],
 		["zero_based", "category", { exclude: { payeeIds: ["acme"] } }],
+		["zero_based", "group_to_category", {}],
 	] as [BudgetMode, CashFlowGrouping, ReportFiltersInput][])(
 		"drills down to each band's own lines, in %s mode by %s with filters %j",
 		(mode, grouping, filters) => {
@@ -634,6 +776,16 @@ describe("ReportService Cash Flow", () => {
 					total: inflow.amount,
 					count: inflow.transactionCount,
 				});
+			}
+			// An isolated group's bands and ribbons list their own lines too.
+			expect(report.groups).not.toHaveLength(0);
+			for (const { group, categories, links } of report.groups) {
+				for (const band of [group, ...categories, ...links]) {
+					expect(lines(band.drillDown), band.label).toEqual({
+						total: band.amount,
+						count: band.transactionCount,
+					});
+				}
 			}
 			// A ribbon at the pool is its outer node's share of it.
 			const byId = new Map(report.nodes.map((node) => [node.id, node]));

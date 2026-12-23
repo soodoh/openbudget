@@ -1,5 +1,16 @@
-import { useId } from "react";
+import { useId, useState } from "react";
+import {
+	CashFlowBreakdown,
+	cashFlowBreakdownNodes,
+	highlightedRowIds,
+} from "@/components/reports/cash-flow-breakdown";
 import { CashFlowSankey } from "@/components/reports/cash-flow-sankey";
+import {
+	IsolateGroupPills,
+	isolatableGroups,
+	isolateGroup,
+	ZoomBreadcrumb,
+} from "@/components/reports/cash-flow-zoom";
 import { useReportFigureButton } from "@/components/reports/report-figure";
 import {
 	ReportBody,
@@ -15,6 +26,7 @@ import {
 import {
 	CASH_FLOW_GROUPING_LABELS,
 	type CashFlowExcludedCounts,
+	type CashFlowGroupBreakdown,
 	type CashFlowGrouping,
 	type CashFlowPositiveInflow,
 	type CashFlowReport,
@@ -47,6 +59,11 @@ export function CashFlow({
 	);
 	const money = useReportAmount(currency);
 	const report = error ? undefined : data;
+	const [isolatedId, setIsolatedId] = useState<string | null>(null);
+	const groups = report ? isolatableGroups(report) : [];
+	const isolated = groups.find(({ group }) => group.groupId === isolatedId);
+	// Forgotten once a report lacks the group, so it can't zoom in again by itself.
+	if (report && isolatedId !== null && !isolated) setIsolatedId(null);
 	const hasRail =
 		mode === "forecast" ||
 		(report !== undefined &&
@@ -69,23 +86,21 @@ export function CashFlow({
 		);
 	else
 		content = (
-			<ReportChart title="Cash flow">
-				<CashFlowSankey
-					report={data}
-					headings={{
-						first: `Income by ${mode === "forecast" ? "Category" : "Payee"}`,
-						// Flex Buckets come before their Category Groups.
-						last: `Spending by ${
-							CASH_FLOW_GROUPING_LABELS[
-								cashFlowGrouping === "flex_bucket"
-									? "category_group"
-									: cashFlowGrouping
-							]
-						}`,
-					}}
-					money={money}
-				/>
-			</ReportChart>
+			<FlowDeck
+				report={data}
+				groups={groups}
+				isolated={isolated}
+				onIsolate={setIsolatedId}
+				headings={{
+					first: `Income by ${mode === "forecast" ? "Category" : "Payee"}`,
+					last: `Spending by ${
+						CASH_FLOW_GROUPING_LABELS[
+							isolated ? "category" : LAST_COLUMN[cashFlowGrouping]
+						]
+					}`,
+				}}
+				money={money}
+			/>
 		);
 
 	return (
@@ -117,6 +132,75 @@ export function CashFlow({
 				)}
 			</div>
 		</ReportBody>
+	);
+}
+
+/** The grouping whose bands the diagram's last column shows. */
+const LAST_COLUMN: Record<CashFlowGrouping, CashFlowGrouping> = {
+	category_group: "category_group",
+	category: "category",
+	group_to_category: "category",
+	// Flex Buckets come before their Category Groups.
+	flex_bucket: "category_group",
+};
+
+/** The diagram, and the table beneath it that lights up with it. */
+function FlowDeck({
+	report,
+	groups,
+	isolated,
+	onIsolate,
+	headings,
+	money,
+}: {
+	report: CashFlowReport;
+	groups: CashFlowGroupBreakdown[];
+	isolated: CashFlowGroupBreakdown | undefined;
+	onIsolate: (groupId: string | null) => void;
+	headings: { first: string; last: string };
+	money: (amount: number) => string;
+}) {
+	const [activeId, setActiveId] = useState<string | null>(null);
+	const shown = isolated ? isolateGroup(report, isolated) : report;
+	const rows = isolated ? isolated.categories : cashFlowBreakdownNodes(report);
+	function isolate(groupId: string | null) {
+		// What was pointed at may not be drawn any more.
+		setActiveId(null);
+		onIsolate(groupId);
+	}
+	return (
+		<>
+			<ReportChart title="Cash flow">
+				<div className="space-y-3">
+					{groups.length > 0 && (
+						<IsolateGroupPills
+							groups={groups}
+							isolatedId={isolated?.group.groupId ?? null}
+							onIsolate={isolate}
+						/>
+					)}
+					{isolated && (
+						<ZoomBreadcrumb
+							group={isolated.group}
+							onReset={() => isolate(null)}
+						/>
+					)}
+					<CashFlowSankey
+						report={shown}
+						headings={headings}
+						money={money}
+						activeId={activeId}
+						onActiveChange={setActiveId}
+					/>
+				</div>
+			</ReportChart>
+			<CashFlowBreakdown
+				rows={rows}
+				highlighted={highlightedRowIds(rows, shown, activeId)}
+				onActiveChange={setActiveId}
+				money={money}
+			/>
+		</>
 	);
 }
 
