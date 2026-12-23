@@ -305,7 +305,7 @@ describe("/api/budgets/$budgetId/scheduled-transactions routes", () => {
 				amount: 500,
 				cleared: false,
 				transferTransactionId: parent.id,
-				scheduledTransactionId: schedule.id,
+				scheduledTransactionId: null,
 			});
 			expect(
 				new PayeeService(db).list(target).find(({ id }) => id === payee.id)
@@ -505,6 +505,36 @@ describe("/api/budgets/$budgetId/scheduled-transactions routes", () => {
 		},
 	);
 
+	it("answers 409 to resuming a schedule with no occurrences left", async () => {
+		const { updateHandler } = await loadHandlers("editor");
+		const schedules = new ScheduledTransactionService(db);
+		const schedule = schedules.create(budgetId, {
+			accountId: checkingId,
+			frequency: "monthly",
+			nextDate: "2026-01-31",
+			endDate: "2026-02-28",
+			amount: -5000,
+		});
+		schedules.catchUp(budgetId, new Date("2026-03-15T12:00:00Z"));
+
+		const response = await updateHandler({
+			request: new Request("http://localhost/patch", {
+				method: "PATCH",
+				body: JSON.stringify({ status: "active" }),
+			}),
+			params: { budgetId, scheduleId: schedule.id },
+		} as never);
+
+		expect(response.status).toBe(409);
+		expect(await response.json()).toMatchObject({
+			error:
+				"This schedule has no occurrences left. Change its end date or next date to resume it.",
+		});
+		expect(schedules.list(budgetId)).toMatchObject([
+			{ status: "ended", nextDate: "2026-02-28" },
+		]);
+	});
+
 	it("allows a memo edit after month-end catch-up but rejects a stale next-date edit", async () => {
 		const { updateHandler } = await loadHandlers("editor");
 		const schedules = new ScheduledTransactionService(db);
@@ -603,7 +633,7 @@ describe("/api/budgets/$budgetId/scheduled-transactions routes", () => {
 				amount: 5000,
 				cleared: true,
 				transferTransactionId: source.id,
-				scheduledTransactionId: schedule.id,
+				scheduledTransactionId: null,
 			},
 		]);
 	});

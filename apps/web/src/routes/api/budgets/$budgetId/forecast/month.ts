@@ -1,23 +1,23 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { db } from "@/db";
-import { requireBudgetAccess } from "@/lib/auth-middleware";
+import { requireCaughtUpBudget } from "@/lib/caught-up-budget";
 import { forecastMonthParams } from "@/lib/contracts/forecast";
-import { BudgetLoadService } from "@/lib/services/budget-load-service";
+import { ForecastPlanningService } from "@/lib/services/forecast-planning-service";
 import { ledgerInput, ledgerResponse } from "@/lib/services/payee-service";
 
-const loadService = new BudgetLoadService(db);
+const service = new ForecastPlanningService(db);
 
 export const Route = createFileRoute("/api/budgets/$budgetId/forecast/month")({
 	server: {
 		handlers: {
 			GET: async ({ request, params: { budgetId } }) => {
-				await requireBudgetAccess(request, budgetId);
+				await requireCaughtUpBudget(request, budgetId);
 				const url = new URL(request.url);
 				return ledgerResponse(() => {
 					const { month } = ledgerInput(forecastMonthParams, {
 						month: url.searchParams.get("month"),
 					});
-					return loadService.loadForecastMonth(budgetId, month);
+					return service.getMonth(budgetId, month);
 				});
 			},
 		},

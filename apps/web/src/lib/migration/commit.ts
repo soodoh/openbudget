@@ -205,6 +205,9 @@ export function commitNormalizedImport(
 						account.valuationMode ?? DEFAULT_INVESTMENT_VALUATION_MODE,
 					cashSettlementBalance:
 						account.cashSettlementBalance ?? DEFAULT_CASH_SETTLEMENT_BALANCE,
+					// Validation left both terms or neither.
+					cardAprBasisPoints: account.cardTerms?.aprBasisPoints,
+					cardMinimumPayment: account.cardTerms?.minimumPayment,
 					sortOrder: account.sortOrder,
 				})),
 			);

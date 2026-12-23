@@ -51,7 +51,6 @@ import {
 	createDashboardProviders,
 	type DashboardProviders,
 } from "./dashboard-providers";
-import { catchUpDuePostings } from "./due-postings";
 import { ForecastPlanningService } from "./forecast-planning-service";
 import type { LedgerDb } from "./payee-service";
 import { RecurringService } from "./recurring-service";
@@ -70,7 +69,6 @@ interface DashboardWidgetContext {
 	month: Month;
 	reports: ReportService;
 	providers: DashboardProviders;
-	ensureScheduledCatchUp: () => void;
 }
 
 type RegisteredDashboardWidgetId = keyof DashboardWidgetPayloads;
@@ -251,7 +249,6 @@ function loadForecastBudgetSnapshot(
 function loadBudgetSnapshot(
 	ctx: DashboardWidgetContext,
 ): DashboardBudgetSnapshotPayload {
-	ctx.ensureScheduledCatchUp();
 	return ctx.mode === "zero_based"
 		? loadZeroBasedBudgetSnapshot(ctx)
 		: loadForecastBudgetSnapshot(ctx);
@@ -260,7 +257,6 @@ function loadBudgetSnapshot(
 function loadAccountsSummary(
 	ctx: DashboardWidgetContext,
 ): DashboardAccountsSummaryPayload {
-	ctx.ensureScheduledCatchUp();
 	const accounts = new AccountService(ctx.db).list(ctx.budgetId);
 	const totals = new Map<
 		DashboardAccountFamily,
@@ -313,7 +309,6 @@ const TREND_PERIOD: ReportPeriod = {
 async function loadNetWorth(
 	ctx: DashboardWidgetContext,
 ): Promise<DashboardNetWorthPayload> {
-	ctx.ensureScheduledCatchUp();
 	const report = await ctx.reports.getNetWorth(ctx.budgetId, TREND_PERIOD);
 	// The window includes today, so it has a point for each of its months.
 	const first = report.points[0];
@@ -338,7 +333,6 @@ async function loadNetWorth(
 }
 
 function loadCashFlow(ctx: DashboardWidgetContext): DashboardCashFlowPayload {
-	ctx.ensureScheduledCatchUp();
 	const { rows } = ctx.reports.getIncomeExpense(ctx.budgetId, TREND_PERIOD);
 	const current = rows[rows.length - 1];
 	return {
@@ -359,7 +353,6 @@ const UPCOMING_RECURRING_DAYS = 30;
 function loadUpcomingRecurring(
 	ctx: DashboardWidgetContext,
 ): DashboardUpcomingRecurringPayload {
-	ctx.ensureScheduledCatchUp();
 	const from = addDays(ctx.today, -UPCOMING_RECURRING_DAYS);
 	const through = addDays(ctx.today, UPCOMING_RECURRING_DAYS);
 	const recurring = new RecurringService(ctx.db);
@@ -399,8 +392,6 @@ function loadUpcomingRecurring(
 }
 
 function loadGoalsProgress(ctx: DashboardWidgetContext) {
-	// Scheduled postings move the balances that fund and owe on Goals.
-	ctx.ensureScheduledCatchUp();
 	return ctx.providers.goals.load(ctx.budgetId, ctx.now);
 }
 
@@ -409,7 +400,6 @@ const RECENT_TRANSACTIONS_LIMIT = 5;
 function loadRecentTransactions(
 	ctx: DashboardWidgetContext,
 ): DashboardRecentTransactionsPayload {
-	ctx.ensureScheduledCatchUp();
 	const { transactions } = new TransactionService(ctx.db).list(ctx.budgetId, {
 		isHidden: false,
 		limit: RECENT_TRANSACTIONS_LIMIT,
@@ -510,10 +500,7 @@ const DASHBOARD_WIDGET_REGISTRY: ReadonlyMap<
 				"Portfolio value, unrealized gain/loss, and asset allocation of open Investment Accounts.",
 			isEligible: (ctx) =>
 				ctx.providers.investments.countOpenAccounts(ctx.budgetId) > 0,
-			load: (ctx) => {
-				ctx.ensureScheduledCatchUp();
-				return ctx.providers.investments.load(ctx.budgetId, ctx.now);
-			},
+			load: (ctx) => ctx.providers.investments.load(ctx.budgetId, ctx.now),
 		},
 	],
 	[
@@ -561,6 +548,7 @@ export class DashboardService {
 	/**
 	 * The member's dashboard. When the Accounts Summary widget is shown, today's
 	 * FX rates are cached first so its balances include foreign-currency Holdings.
+	 * It never posts what is due: the route catches up first.
 	 */
 	async getDashboard(
 		userId: string,
@@ -577,7 +565,6 @@ export class DashboardService {
 		const today = getTodayInTimezone(budgetRow.timezone, now);
 		const month = monthFromDay(today);
 
-		let caughtUp = false;
 		const ctx: DashboardWidgetContext = {
 			db: this.db,
 			budgetId: budgetRow.id,
@@ -589,11 +576,6 @@ export class DashboardService {
 			month,
 			reports: new ReportService(this.db, undefined, this.fxRates, () => now),
 			providers: this.providers,
-			ensureScheduledCatchUp: () => {
-				if (caughtUp) return;
-				caughtUp = true;
-				catchUpDuePostings(this.db, budgetRow.id, now);
-			},
 		};
 
 		const hiddenSet = new Set<DashboardWidgetId>(preferences.hiddenWidgetIds);

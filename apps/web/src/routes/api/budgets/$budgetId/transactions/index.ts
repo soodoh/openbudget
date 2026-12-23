@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { db } from "@/db";
 import { requireBudgetAccess } from "@/lib/auth-middleware";
+import { requireCaughtUpBudget } from "@/lib/caught-up-budget";
 import type {
 	EntryKind,
 	ReviewStatus,
@@ -10,7 +11,6 @@ import type {
 	CreateTransactionInput,
 	TransactionListFilter,
 } from "@/lib/contracts/ledger";
-import { BudgetLoadService } from "@/lib/services/budget-load-service";
 import {
 	ledgerResponse,
 	readLedgerJson,
@@ -69,16 +69,15 @@ function listFilter(query: URLSearchParams): TransactionListFilter {
 }
 
 const service = new TransactionService(db);
-const loadService = new BudgetLoadService(db);
 
 export const Route = createFileRoute("/api/budgets/$budgetId/transactions/")({
 	server: {
 		handlers: {
 			GET: ({ request, params }) =>
 				ledgerResponse(async () => {
-					await requireBudgetAccess(request, params.budgetId, "viewer");
+					await requireCaughtUpBudget(request, params.budgetId, "viewer");
 					const filter = listFilter(new URL(request.url).searchParams);
-					return loadService.loadTransactions(params.budgetId, filter);
+					return service.list(params.budgetId, filter);
 				}),
 			POST: ({ request, params }) =>
 				ledgerResponse(async () => {

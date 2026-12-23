@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { db } from "@/db";
 import { requireBudgetAccess } from "@/lib/auth-middleware";
+import { requireCaughtUpBudget } from "@/lib/caught-up-budget";
 import type { ReconcileInput } from "@/lib/contracts/ledger";
 import {
 	ledgerResponse,
@@ -18,7 +19,7 @@ export const Route = createFileRoute(
 		handlers: {
 			GET: ({ request, params }) =>
 				ledgerResponse(async () => {
-					await requireBudgetAccess(request, params.budgetId, "viewer");
+					await requireCaughtUpBudget(request, params.budgetId, "viewer");
 					const query = new URL(request.url).searchParams;
 					const asOfDate = query.get("asOfDate");
 					const balance = query.get("statementBalance");

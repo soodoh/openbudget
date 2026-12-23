@@ -612,7 +612,7 @@ describe("backup format contract", () => {
 		const versions = Object.keys(BACKUP_FORMAT_CONTRACTS).map(Number);
 
 		it.each(versions)(
-			"keeps the envelope and exactly the sections of formatVersion %i",
+			"keeps the envelope and exactly the sections and row fields of formatVersion %i",
 			(version) => {
 				const full = exportFullBackup() as unknown as Record<string, unknown>;
 				const before = structuredClone(full);
@@ -628,11 +628,55 @@ describe("backup format contract", () => {
 				expect(older.formatVersion).toBe(version);
 				expect(older.exportedAt).toBe(full.exportedAt);
 				expect(older.appVersion).toBe(full.appVersion);
-				for (const section of Object.keys(BACKUP_FORMAT_CONTRACTS[version]))
-					expect(older[section]).toEqual(full[section]);
+				for (const [section, { fields }] of Object.entries(
+					BACKUP_FORMAT_CONTRACTS[version],
+				)) {
+					for (const row of [older[section]].flat() as object[])
+						expect(Object.keys(row).sort(), section).toEqual(
+							[...fields].sort(),
+						);
+					// What is left of each row is unchanged.
+					expect(full[section]).toMatchObject(older[section] as object);
+				}
 				expect(full).toEqual(before);
 			},
 		);
+
+		it("removes newer fields inside JSON columns, and keeps a column the contract doesn't look into whole", () => {
+			const line = { categoryId: "c1", attributedUserId: "u1" };
+			const full = {
+				formatVersion: BACKUP_FORMAT_VERSION,
+				transactionRules: [
+					{
+						actions: {
+							addTagIds: ["t1"],
+							classification: { type: "autoSplit", lines: [line] },
+							goalLinkKind: "contribution",
+						},
+						conditions: [{ field: "payee", payeeIds: ["p1"] }],
+					},
+				],
+				importMappings: [{ columnMap: { date: "Date", extra: "Extra" } }],
+			};
+			const before = structuredClone(full);
+
+			const older = backupAtVersion(full, 8);
+
+			expect(older.transactionRules).toEqual([
+				{
+					actions: {
+						addTagIds: ["t1"],
+						classification: {
+							type: "autoSplit",
+							lines: [{ categoryId: "c1" }],
+						},
+					},
+					conditions: [{ field: "payee", payeeIds: ["p1"] }],
+				},
+			]);
+			expect(older.importMappings).toEqual(before.importMappings);
+			expect(full).toEqual(before);
+		});
 
 		it("returns a copy, so editing it leaves the input alone", () => {
 			const full = exportFullBackup() as unknown as Record<string, unknown>;

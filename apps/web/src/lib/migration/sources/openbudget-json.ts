@@ -40,7 +40,10 @@ import {
 	FLEX_BUCKET_NOT_CONFIGURED,
 	ROLLOVER_NOT_CONFIGURED,
 } from "@/lib/contracts/forecast";
-import { DEFAULT_AUTO_INTEREST_ENABLED } from "@/lib/contracts/loans";
+import {
+	type CardTermsColumns,
+	DEFAULT_AUTO_INTEREST_ENABLED,
+} from "@/lib/contracts/loans";
 import {
 	type MigrationWarning,
 	NEWER_BACKUP_MESSAGE,
@@ -61,6 +64,7 @@ import {
 } from "@/lib/transaction-rule-references";
 import { groupBy } from "../group-by";
 import type {
+	NormalizedAccount,
 	NormalizedBudgetImport,
 	NormalizedPlanTarget,
 	NormalizedRollover,
@@ -270,6 +274,9 @@ const backupSchema = z.object({
 			notes: text,
 			valuationMode: z.enum(INVESTMENT_VALUATION_MODES).default("holdings"),
 			cashSettlementBalance: minor.default(0),
+			// `validateNormalizedImport` requires both or neither.
+			cardAprBasisPoints: z.number().nullable().default(null),
+			cardMinimumPayment: minor.nullable().default(null),
 			sortOrder: z.number().int().default(0),
 		}),
 	),
@@ -576,6 +583,22 @@ function toPlanTarget(row: {
 	}
 }
 
+/** A row's card terms, keeping a lone one for validation to refuse. */
+function toCardTerms({
+	cardAprBasisPoints,
+	cardMinimumPayment,
+}: CardTermsColumns): NormalizedAccount["cardTerms"] {
+	if (cardAprBasisPoints === null && cardMinimumPayment === null) return null;
+	return {
+		...(cardAprBasisPoints === null
+			? {}
+			: { aprBasisPoints: cardAprBasisPoints }),
+		...(cardMinimumPayment === null
+			? {}
+			: { minimumPayment: cardMinimumPayment }),
+	};
+}
+
 function normalize(backup: Backup): NormalizedBudgetImport {
 	const sourceBalances = new Map<string, number>();
 	for (const { accountId, amount } of backup.transactions)
@@ -654,6 +677,7 @@ function normalize(backup: Backup): NormalizedBudgetImport {
 			cashSettlementBalance: a.cashSettlementBalance,
 			loanTerms: null,
 			...loans.get(a.id),
+			cardTerms: toCardTerms(a),
 			sortOrder: a.sortOrder,
 			sourceBalance: sourceBalances.get(a.id) ?? 0,
 		})),
@@ -1252,6 +1276,16 @@ function upgradeFromVersion12(
 	};
 }
 
+/**
+ * Reads a formatVersion 13 file as version 14. Version 14 adds each credit
+ * card's optional terms on `accounts`, which version 13 cards had none of.
+ */
+function upgradeFromVersion13(
+	record: Record<string, unknown>,
+): Record<string, unknown> {
+	return { ...record, formatVersion: 14 };
+}
+
 type KnownRowIds = Record<RuleRowReferenceKind, ReadonlySet<string>>;
 
 function missingRowReferencesWarning(dead: readonly RuleReference[]): string {
@@ -1434,6 +1468,44 @@ function dropStalePayoffTargets(backup: Backup): {
 				message: `${stale.size === 1 ? "A card payoff Target wasn't" : `${stale.size} card payoff Targets weren't`} restored: ${new Intl.ListFormat("en", { type: "conjunction" }).format(names)} no longer ${stale.size === 1 ? "pays" : "pay"} a credit card.`,
 			},
 		],
+	};
+}
+
+/**
+ * Only the primary row of a Scheduled Transaction's posting names it. Backups
+ * written before migration 0065 name it on the transfer counterparts too, so
+ * this drops it from them by the rules that migration applies to restored rows.
+ * A row with no transfer keeps it, since it may be a primary row.
+ */
+function dropCounterpartScheduleLinks(backup: Backup): Backup {
+	const transactions = new Map(backup.transactions.map((t) => [t.id, t]));
+	const schedules = new Map(backup.scheduledTransactions.map((s) => [s.id, s]));
+	const splitCounterparts = new Set(
+		backup.splits.map(({ transferTransactionId }) => transferTransactionId),
+	);
+	const isCounterpart = (leg: Backup["transactions"][number]): boolean => {
+		if (splitCounterparts.has(leg.id)) return true;
+		const schedule = schedules.get(leg.scheduledTransactionId ?? "");
+		if (!schedule) return false;
+		const other = transactions.get(leg.transferTransactionId ?? "");
+		if (
+			other?.transferTransactionId !== leg.id ||
+			other.scheduledTransactionId !== schedule.id
+		)
+			return false;
+		// Swapping the schedule's accounts keeps the sign, so it decides first.
+		if (leg.amount !== 0 && schedule.amount !== 0)
+			return Math.sign(leg.amount) !== Math.sign(schedule.amount);
+		if (leg.accountId === schedule.accountId) return false;
+		return other.accountId === schedule.accountId || leg.id > other.id;
+	};
+	return {
+		...backup,
+		transactions: backup.transactions.map((t) =>
+			t.scheduledTransactionId !== null && isCounterpart(t)
+				? { ...t, scheduledTransactionId: null }
+				: t,
+		),
 	};
 }
 
@@ -1623,6 +1695,7 @@ export function parseOpenBudgetBackup(contents: string): MigrationParseResult {
 	if (formatVersion <= 10) upgraded = upgradeFromVersion10(upgraded);
 	if (formatVersion <= 11) upgraded = upgradeFromVersion11(upgraded);
 	if (formatVersion <= 12) upgraded = upgradeFromVersion12(upgraded);
+	if (formatVersion <= 13) upgraded = upgradeFromVersion13(upgraded);
 	const parsed = backupSchema.safeParse(upgraded);
 	if (!parsed.success)
 		return { ok: false, errors: [describeSchemaError(parsed.error)] };
@@ -1645,7 +1718,7 @@ export function parseOpenBudgetBackup(contents: string): MigrationParseResult {
 		reconcileRulesWithMissingReferences(withoutStaleTargets);
 	return {
 		ok: true,
-		data: normalize(backup),
+		data: normalize(dropCounterpartScheduleLinks(backup)),
 		warnings: [
 			...(formatVersion === 2 ? planningNotRestoredWarnings(backup) : []),
 			...payoffWarnings,
@@ -1657,7 +1730,7 @@ export function parseOpenBudgetBackup(contents: string): MigrationParseResult {
 }
 
 /**
- * Restores an OpenBudget **Budget Backup**: `formatVersion` 2 to 13, written by
+ * Restores an OpenBudget **Budget Backup**: `formatVersion` 2 to 14, written by
  * `ExportService.exportBackup`, or an older unversioned export (OpenBudget 0.2
  * to 0.6). The restored Budget keeps the backup's own **Budget Mode**
  * (ADR-0001), except a v0.2.0 export, which is Zero-Based. Switching goes

@@ -678,6 +678,12 @@ export const financialAccount = sqliteTable(
 			.notNull()
 			.default(0),
 		sortOrder: integer("sort_order").notNull().default(0),
+		/**
+		 * A credit card **Budget Account**'s optional terms: both set, or both
+		 * null as on every other account.
+		 */
+		cardAprBasisPoints: integer("card_apr_basis_points"),
+		cardMinimumPayment: integer("card_minimum_payment"),
 		/** Member Attribution: `null` is Shared. */
 		attributedUserId: attributedUserColumn(),
 		updatedRevision: updatedRevision(),
@@ -697,7 +703,7 @@ export const financialAccount = sqliteTable(
 
 /**
  * A **Loan Account**'s terms and auto-interest state, 1:1 with its `loan_*`
- * account: every one has a row and no other account does (`saveLoanProfile`).
+ * account: every one has a row and no other account does (`openLoanProfile`).
  */
 export const loanAccountProfile = sqliteTable("loan_account_profile", {
 	accountId: text("account_id")
@@ -1080,6 +1086,10 @@ export const transaction = sqliteTable(
 			.notNull()
 			.default(false),
 		transferTransactionId: text("transfer_transaction_id"),
+		/**
+		 * The schedule that posted this row. Only a posting's primary row has it,
+		 * never a transfer or split-transfer counterpart.
+		 */
 		scheduledTransactionId: text("scheduled_transaction_id").references(
 			() => scheduledTransaction.id,
 			{ onDelete: "set null" },

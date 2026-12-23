@@ -911,6 +911,23 @@ const FORMAT_13 = {
 } satisfies BackupFormatContract;
 
 /**
+ * The contract of backup `formatVersion` 14: version 13 plus each credit card's
+ * terms (`cardAprBasisPoints`, `cardMinimumPayment`).
+ * Frozen: never edit this constant.
+ */
+const FORMAT_14 = {
+	...FORMAT_13,
+	accounts: {
+		...FORMAT_13.accounts,
+		fields: [
+			...FORMAT_13.accounts.fields,
+			"cardAprBasisPoints",
+			"cardMinimumPayment",
+		].sort(),
+	},
+} satisfies BackupFormatContract;
+
+/**
  * The backup contract each `formatVersion` promised, frozen. A new version adds
  * a `FORMAT_<n>` constant (spreading `FORMAT_<n-1>`, listing only what changed)
  * and one line here; it never edits an existing constant, because older files
@@ -933,6 +950,7 @@ export const BACKUP_FORMAT_CONTRACTS: Readonly<
 	11: FORMAT_11,
 	12: FORMAT_12,
 	13: FORMAT_13,
+	14: FORMAT_14,
 };
 
 /**
@@ -947,9 +965,57 @@ export const ENVELOPE_KEYS = [
 export type EnvelopeKey = (typeof ENVELOPE_KEYS)[number];
 
 /**
+ * `value`, found at `path` in a row, with only the object keys `known` lists
+ * under that path.
+ */
+function pruneJson(
+	value: unknown,
+	path: string,
+	known: ReadonlySet<string>,
+): unknown {
+	if (Array.isArray(value))
+		return value.map((item) => pruneJson(item, `${path}[]`, known));
+	if (value === null || typeof value !== "object") return value;
+	return Object.fromEntries(
+		Object.entries(value).flatMap(([key, child]) => {
+			const childPath = `${path}.${key}`;
+			return known.has(childPath)
+				? [[key, pruneJson(child, childPath, known)]]
+				: [];
+		}),
+	);
+}
+
+/** `row` with only the fields `section` froze, inside its JSON columns too. */
+function rowAtContract(
+	row: object,
+	{ fields, nested }: BackupSectionContract,
+): Record<string, unknown> {
+	// Each nested leaf path and its parents: `actions.addTagIds[]` also gives
+	// `actions` and `actions.addTagIds`.
+	const inside = new Set(
+		nested?.fields.flatMap((path) =>
+			[...path.matchAll(/\.|\[\]|$/g)].map(({ index }) => path.slice(0, index)),
+		),
+	);
+	return Object.fromEntries(
+		Object.entries(row)
+			.filter(([field]) => fields.includes(field))
+			.map(([field, value]) => [
+				field,
+				inside.has(field) ? pruneJson(value, field, inside) : value,
+			]),
+	);
+}
+
+/**
  * `backup`, a parsed current Budget Backup, as a `formatVersion` `version` file:
  * the envelope plus only the sections `BACKUP_FORMAT_CONTRACTS[version]`
- * promised, with `formatVersion` set to `version`. Doesn't change `backup`.
+ * promised, each row with only the fields that version had, and `formatVersion`
+ * set to `version`. Fields newer than `version` are removed inside JSON columns
+ * too; a JSON column the contract lists no `nested` paths for (such as
+ * `importMappings.columnMap`) is kept whole. Enum values are kept as they are.
+ * Doesn't change `backup`.
  *
  * Build every older-version restore fixture with this, then make at most one
  * deliberate change for a damaged file, so a new version never means editing
@@ -964,10 +1030,18 @@ export function backupAtVersion(
 		throw new Error(
 			`No frozen contract for backup formatVersion ${version}, so a fixture can't be built at it. Known versions: ${Object.keys(BACKUP_FORMAT_CONTRACTS).join(", ")}.`,
 		);
-	const kept = new Set<string>([...ENVELOPE_KEYS, ...Object.keys(contract)]);
+	const envelope: readonly string[] = ENVELOPE_KEYS;
 	return {
 		...Object.fromEntries(
-			Object.entries(backup).filter(([key]) => kept.has(key)),
+			Object.entries(backup).flatMap(([key, value]) => {
+				if (envelope.includes(key)) return [[key, value]];
+				const section = contract[key];
+				if (!section) return [];
+				const rows = Array.isArray(value)
+					? value.map((row: object) => rowAtContract(row, section))
+					: rowAtContract(value as object, section);
+				return [[key, rows]];
+			}),
 		),
 		formatVersion: version,
 	};
@@ -1012,6 +1086,7 @@ export const BACKUP_CONTRACT_FINGERPRINTS: Readonly<Record<number, string>> = {
 	11: "bc9669836d3241a704122e6507d3581bf402f1f4f0264853668d649d4e65a178",
 	12: "1b7e3e75da1fdc2d6a0dfd99105eb94eaf6195418f5ba983e305450c8b9dcb82",
 	13: "eb32503136752673045f94bf760dcb661d29003a7ef160d923a16f7f1a20d2aa",
+	14: "14cefd88d0acade0804123ca8f52a368cd331e52cbaeca6879831c2fdb746cf5",
 };
 
 /**

@@ -155,3 +155,41 @@ it("adds a Loan Account from what is owed as a positive amount, with its terms",
 		},
 	]);
 });
+
+it("adds a credit card with its terms, and none when both are left empty", async () => {
+	const bodies: unknown[] = [];
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async (_url: string, init?: RequestInit) => {
+			bodies.push(JSON.parse(String(init?.body)));
+			return Response.json({ id: "new-card" }, { status: 201 });
+		}),
+	);
+	await render(
+		<QueryClientProvider client={new QueryClient()}>
+			<AddAccountDialog
+				budgetId="household"
+				currency="USD"
+				defaultType="credit_card"
+			/>
+		</QueryClientProvider>,
+	);
+	const dialog = page.getByRole("dialog", { name: "Add Account" });
+	const add = async (apr: string, minimum: string) => {
+		await page.getByRole("button", { name: "Add Account" }).click();
+		await dialog.getByLabelText("Account Name").fill("Visa");
+		await dialog.getByLabelText("APR %").fill(apr);
+		await dialog.getByLabelText("Minimum Monthly Payment (USD)").fill(minimum);
+		await dialog.getByRole("button", { name: "Add Account" }).click();
+		await expect.element(dialog).not.toBeInTheDocument();
+	};
+
+	await add("19.99", "120");
+	await add("", "");
+
+	expect(bodies[0]).toMatchObject({
+		type: "credit_card",
+		cardTerms: { aprBasisPoints: 1999, minimumPayment: 12_000 },
+	});
+	expect(bodies[1]).not.toHaveProperty("cardTerms");
+});

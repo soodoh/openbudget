@@ -50,6 +50,10 @@ source.
 - Loan terms: every Loan Account has them and no other account does
   (`loanTermsRefusal`), within the limits `AccountService` applies
   (`loanTermsSchema`), both in `lib/contracts/loans.ts`.
+- Card terms: only a credit card Budget Account has them
+  (`cardTermsRefusal`), with both the APR and the minimum payment, within the
+  limits `AccountService` applies (`cardTermsSchema`), both in
+  `lib/contracts/loans.ts`.
 - Category Group kinds are allowed by `budget.mode` (`categoryGroupKindRefusal`
   in `lib/contracts/common.ts`, the predicate the Category service also uses).
 - Mode-specific metadata the Budget Mode doesn't allow is refused: a linked
@@ -256,7 +260,7 @@ start mid-history:
 
 ## OpenBudget JSON backups
 
-`sources/openbudget-json.ts` reads `formatVersion` 2 to 13 files written by
+`sources/openbudget-json.ts` reads `formatVersion` 2 to 14 files written by
 `ExportService.exportBackup`, and older unversioned exports (see
 [Legacy unversioned exports](#legacy-unversioned-exports)). A `formatVersion` above `BACKUP_FORMAT_VERSION`, or a top-level section
 it doesn't know, blocks the import with the "newer version of OpenBudget"
@@ -308,6 +312,7 @@ new version and adds the next one.
 | 11              | The release that includes this change       | Off-budget Investment Transactions: `investmentTransactions`                                                                     |
 | 12              | The release that includes this change       | The six Loan Account types and their terms: `loanAccountProfiles`                                                                |
 | 13              | The release that includes this change       | Loan Account auto-interest: `autoInterestEnabled`, `interestStartsAfter` and `lastInterestPostedMonth` in `loanAccountProfiles`  |
+| 14              | The release that includes this change       | Credit card terms: `cardAprBasisPoints` and `cardMinimumPayment` in `accounts`                                                   |
 
 Never name the release for a `formatVersion` that hasn't shipped yet. Write "the
 release that includes this change" in the table, and a docs follow-up fills in
@@ -378,15 +383,20 @@ no start day from the first due date after the day of the restore. A version 13
 loan keeps its start day and month, so the next catch-up posts whatever came due
 since the backup, as it does for Scheduled Transactions.
 
+`upgradeFromVersion13` then reads a version 13 file as version 14. Version 13
+`accounts` had no card terms, so its credit cards restore without them.
+
 A backup never holds Market Data API keys, the Budget's Market Data settings, or
 the price and FX rate caches.
 
 Tests build an older backup with `backupAtVersion(backup, version)`
 (`__tests__/lib/backup-format-contract.ts`), which keeps the envelope and only
-the sections `BACKUP_FORMAT_CONTRACTS[version]` froze, not by deleting sections
-by hand. A damaged-file test adds that one deliberate change: it deletes the
-section it means to drop, or copies back the newer section it means to smuggle
-in. A new version then needs no edits to the older-version fixtures.
+the sections and row fields `BACKUP_FORMAT_CONTRACTS[version]` froze, not by
+deleting newer sections or fields by hand. Newer fields are removed inside JSON
+columns too, where the contract lists their paths. A damaged-file test adds that
+one deliberate change: it deletes the section it means to drop, or copies back
+the newer section it means to smuggle in. A new version then needs no edits to
+the older-version fixtures.
 
 Restore applies the app's Target rules, not copies of them.
 `isAcceptedTargetDefinition` (`lib/planning/target-definition.ts`) runs a
@@ -432,7 +442,9 @@ Scheduled Transactions come back whole: splits, tags, transfers, `status`,
 `nextDate` and `autoPost`, plus the posting history
 (`scheduledTransactionOccurrences`, including skipped and linked occurrences
 and the transaction a linked one points at) and each posted transaction's
-`scheduledTransactionId`. Occurrences restore after transactions, since a
+`scheduledTransactionId`. Only a posting's primary row names its schedule;
+older backups also name it on the transfer counterparts, which
+`dropCounterpartScheduleLinks` clears without a warning. Occurrences restore after transactions, since a
 linked one refers to a transaction. The posting history is what stops the lazy catch-up
 (`ScheduledTransactionService.catchUp`) from posting an occurrence that already
 posted. A file older than the posting history restores its schedules with an
