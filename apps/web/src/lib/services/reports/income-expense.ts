@@ -14,13 +14,9 @@ import type {
 } from "@/lib/contracts/planning";
 import type { ReportGroupingMode } from "@/lib/contracts/report-grouping";
 import type { ReportDateRange } from "@/lib/contracts/report-period";
-import {
-	type LedgerReadDb,
-	loadBudgetLedgerContext,
-	loadOnBudgetVisibleNormalLineItems,
-} from "../ledger-line-items";
-import { classifyReportLine } from "./classify-report-line";
+import type { LedgerCategoryMeta, LedgerReadDb } from "../ledger-line-items";
 import type { ReportFilter } from "./report-filter";
+import { loadReportLines } from "./report-lines";
 
 /**
  * Income, expenses and net by month over an already-resolved range, with the
@@ -37,9 +33,11 @@ export function computeIncomeExpense(
 	grouping: ReportGroupingMode,
 	today: Day,
 ): IncomeExpenseReport {
-	const { mode, categories, categoryById } = loadBudgetLedgerContext(
+	const { mode, categories, lines } = loadReportLines(
 		db,
 		budgetId,
+		{ startDate, endDate },
+		filter,
 	);
 	const months = monthRange(monthFromDay(startDate), monthFromDay(endDate));
 	const monthIndex = new Map(months.map((month, index) => [month, index]));
@@ -58,20 +56,13 @@ export function computeIncomeExpense(
 		rows.set(id, amounts);
 	};
 
-	const lines = loadOnBudgetVisibleNormalLineItems(
-		db,
-		budgetId,
-		startDate,
-		endDate,
-	).filter(filter.matchesLine);
 	for (const line of lines) {
 		const index = monthIndex.get(monthFromDay(line.date));
 		if (index === undefined) continue;
-		const role = classifyReportLine(line, mode, categoryById, filter);
-		if (role === "income") {
+		if (line.role === "income") {
 			const id = incomeSource === "payee" ? line.payeeId : line.categoryId;
 			add(income, id, index, line.amount);
-		} else if (role === "expense") {
+		} else {
 			add(expenses, line.categoryId, index, -line.amount);
 		}
 	}
@@ -138,7 +129,7 @@ function payeeIncomeRows(
 
 /** The Category Groups with a Category to show; `categories` sets the order. */
 function expenseGroupRows(
-	categories: ReturnType<typeof loadBudgetLedgerContext>["categories"],
+	categories: LedgerCategoryMeta[],
 	expenses: Map<string | null, Minor[]>,
 	monthCount: number,
 ): IncomeExpenseGroupRow[] {

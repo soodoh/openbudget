@@ -29,13 +29,11 @@ import {
 	type LedgerReadDb,
 	loadBalanceLineItems,
 	loadBudgetLedgerContext,
-	loadOnBudgetVisibleNormalLineItems,
 } from "../ledger-line-items";
 import { ServiceError } from "../payee-service";
 import { loadTagsByOwnerId } from "../tag-service";
-import { classifyReportLine } from "./classify-report-line";
 import type { ReportFilter } from "./report-filter";
-import { netSpendingByCategory } from "./spending-breakdown";
+import { loadReportLines } from "./report-lines";
 
 const PAGE_SIZE = 50;
 /** Keeps ID lists under SQLite's variable limit. */
@@ -127,39 +125,30 @@ function balanceLines(
 }
 
 /**
- * The lines behind an income or spending figure. It loads, filters and
- * classifies lines exactly as the reports do, so their total is the figure.
+ * The lines behind an income or spending figure. They come from the lines that
+ * the reports themselves count, so their total is the figure.
  */
 function incomeAndSpendingLines(
 	db: LedgerReadDb,
 	budgetId: string,
-	{ startDate, endDate }: ReportDateRange,
+	range: ReportDateRange,
 	filter: ReportFilter,
 	targetFilter: ReportFilter,
 	{ role, month }: ReportDrillDownTarget,
 ): EffectiveLedgerLineItem[] {
-	const { mode, categoryById } = loadBudgetLedgerContext(db, budgetId);
-	const reportLines = loadOnBudgetVisibleNormalLineItems(
-		db,
-		budgetId,
-		startDate,
-		endDate,
-	).filter(filter.matchesLine);
+	const { lines, netByCategory } = loadReportLines(db, budgetId, range, filter);
 	const spendingCategories =
-		role === "net_spending"
-			? netSpendingByCategory(reportLines, mode, categoryById, filter)
-			: null;
+		role === "net_spending" ? netByCategory("expense").counted : null;
 
-	return reportLines.filter((line) => {
+	return lines.filter((line) => {
 		if (month !== undefined && monthFromDay(line.date) !== month) {
 			return false;
 		}
 		if (!targetFilter.matchesLine(line)) return false;
-		const lineRole = classifyReportLine(line, mode, categoryById, filter);
-		if (role === undefined) return lineRole !== "excluded";
-		if (role === "income") return lineRole === "income";
+		if (role === undefined) return true;
+		if (role === "income") return line.role === "income";
 		return (
-			lineRole === "expense" &&
+			line.role === "expense" &&
 			(spendingCategories?.has(line.categoryId) ?? true)
 		);
 	});
