@@ -1264,11 +1264,11 @@ describe("DashboardShell (Variant C Focus Stream + Widget Dock)", () => {
 		expect((bar.firstElementChild as HTMLElement).style.height).toBe("50%");
 		expectNoRawAmounts(container);
 
-		await band.getByRole("link", { name: "Income vs. Expense report" }).click();
+		await band.getByRole("link", { name: "Cash Flow report" }).click();
 		await vi.waitFor(() =>
 			expect(router.state.location.pathname).toBe("/budgets/zb-1/reports"),
 		);
-		expect(router.state.location.search).toEqual({ report: "income_expense" });
+		expect(router.state.location.search).toEqual({ report: "cash_flow" });
 	});
 
 	it("masks the Net Worth Trend's amounts and change, keeping its line and months", async () => {

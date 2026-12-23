@@ -1,5 +1,3 @@
-import { and, asc, eq } from "drizzle-orm";
-import { categoryGroup } from "@/db/schema";
 import { monthFromDay, monthRange } from "@/lib/contracts/common";
 import type {
 	SpendingTrendsGroup,
@@ -10,6 +8,7 @@ import type { ReportDateRange } from "@/lib/contracts/report-period";
 import {
 	type LedgerReadDb,
 	loadBudgetLedgerContext,
+	loadExpenseGroups,
 	loadOnBudgetVisibleNormalLineItems,
 } from "../ledger-line-items";
 import { classifyReportLine } from "./classify-report-line";
@@ -62,18 +61,8 @@ export function computeSpendingTrends(
 			: [];
 	};
 
-	const groups: SpendingTrendsGroup[] = db
-		.select({ id: categoryGroup.id, name: categoryGroup.name })
-		.from(categoryGroup)
-		.where(
-			and(
-				eq(categoryGroup.budgetId, budgetId),
-				eq(categoryGroup.kind, "expense"),
-			),
-		)
-		.orderBy(asc(categoryGroup.sortOrder), asc(categoryGroup.id))
-		.all()
-		.flatMap(({ id, name }, colorIndex) => {
+	const groups: SpendingTrendsGroup[] = loadExpenseGroups(db, budgetId).flatMap(
+		({ id, name }, colorIndex) => {
 			const members = categories
 				.filter((category) => category.groupId === id)
 				.flatMap((category, index) =>
@@ -84,7 +73,8 @@ export function computeSpendingTrends(
 				members.reduce((sum, member) => sum + (member.amounts[month] ?? 0), 0),
 			);
 			return [{ id, name, colorIndex, amounts, categories: members }];
-		});
+		},
+	);
 	for (const uncategorized of seriesFor(null, null, null)) {
 		groups.push({ ...uncategorized, categories: [uncategorized] });
 	}

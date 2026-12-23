@@ -320,7 +320,7 @@ it.each(["editor", "viewer"] as const)(
 	async (role) => {
 		stubReports({
 			role,
-			// Cash Flow has no report to open yet.
+			// Cash Flow can't be saved yet, so there is none to load.
 			savedReports: savedReportsStub([
 				saved({ name: "Flow", reportType: "cash_flow" }),
 			]),
