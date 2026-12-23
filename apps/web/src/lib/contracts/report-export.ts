@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { ReportType } from "./report-types";
 
-/** The reports that can be downloaded: those the Reports page shows. */
+/** The reports that can be downloaded: all but Cash Flow so far. */
 export const EXPORTABLE_REPORT_TYPES = [
 	"spending_breakdown",
 	"spending_trends",

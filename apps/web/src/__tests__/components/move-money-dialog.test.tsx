@@ -51,6 +51,7 @@ const gridData: GridData = {
 		{
 			id: "group",
 			name: "Essentials",
+			kind: "expense",
 			sortOrder: 0,
 			isHidden: false,
 			assigned: 10000,

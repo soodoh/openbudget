@@ -6,6 +6,11 @@ import {
 	financialAccount,
 	transaction,
 } from "@/db/schema";
+import {
+	type CashFlowGrouping,
+	type CashFlowReport,
+	DEFAULT_CASH_FLOW_GROUPING,
+} from "@/lib/contracts/cash-flow";
 import type { Day, Minor, Month } from "@/lib/contracts/common";
 import {
 	type IncomeExpenseReport,
@@ -42,6 +47,8 @@ import type { FxRateRefresher } from "@/lib/market-data/fx-rate-service";
 import { createFxRateService } from "@/lib/market-data/fx-runtime";
 import { getTodayInTimezone } from "@/lib/planning/occurrences";
 import { requireBudget, ServiceError } from "./payee-service";
+import { computeCashFlow } from "./reports/cash-flow";
+import { countCashFlowExclusions } from "./reports/cash-flow-exclusions";
 import {
 	computeDrillDown,
 	type ReportDrillDownQuery,
@@ -188,6 +195,44 @@ export class ReportService {
 				comparison,
 				(over) => compute(over).total,
 			),
+		};
+	}
+
+	getCashFlow(
+		budgetId: string,
+		period: ReportPeriod,
+		filters: ReportFilters = NO_REPORT_FILTERS,
+		grouping: CashFlowGrouping = DEFAULT_CASH_FLOW_GROUPING,
+		comparison?: ReportComparisonKind,
+	): CashFlowReport {
+		const range = this.resolveRange(budgetId, period);
+		const filter = loadReportFilter(this.db, budgetId, filters);
+		const compute = (over: ReportDateRange, using = filter) =>
+			computeCashFlow(this.db, budgetId, over, using, grouping);
+		const report = compute(range);
+		return {
+			...report,
+			...spendFromGoalHint(
+				filter,
+				report,
+				({ totalFlow }) => totalFlow === 0,
+				(using) => compute(range, using),
+			),
+			excludedCounts: countCashFlowExclusions(
+				this.db,
+				budgetId,
+				range,
+				filter,
+				this.now(),
+			),
+			comparison: this.compare(budgetId, period, range, comparison, (over) => {
+				const { totalIncome, totalExpenses } = compute(over);
+				return {
+					income: totalIncome,
+					expenses: totalExpenses,
+					net: totalIncome - totalExpenses,
+				};
+			}),
 		};
 	}
 

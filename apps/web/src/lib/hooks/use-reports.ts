@@ -1,4 +1,9 @@
 import { hashKey, useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import {
+	type CashFlowGrouping,
+	type CashFlowReport,
+	setCashFlowGroupingParam,
+} from "@/lib/contracts/cash-flow";
 import type {
 	IncomeExpenseReport,
 	NetWorthReport,
@@ -140,6 +145,25 @@ export function useIncomeExpense(
 		comparison,
 		"Failed to fetch income vs expense report",
 		(params) => setReportGroupingParam(params, grouping),
+	);
+}
+
+export function useCashFlow(
+	budgetId: string,
+	period: ReportPeriod,
+	filters: ReportFilters,
+	grouping: CashFlowGrouping,
+	comparison: ReportComparisonKind,
+) {
+	return useComparedReport<CashFlowReport>(
+		budgetId,
+		"cash-flow",
+		queryKeys.cashFlow(budgetId, period, filters, grouping, comparison),
+		period,
+		filters,
+		comparison,
+		"Failed to fetch cash flow report",
+		(params) => setCashFlowGroupingParam(params, grouping),
 	);
 }
 

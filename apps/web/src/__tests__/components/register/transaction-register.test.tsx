@@ -194,6 +194,7 @@ const mockGridData: GridData = {
 		{
 			id: "grp-1",
 			name: "Bills",
+			kind: "expense",
 			sortOrder: 0,
 			isHidden: false,
 			assigned: 0,

@@ -26,6 +26,7 @@ export function makeAccount<T extends Partial<AccountSummary>>(
 		linkedCategoryId: null,
 		loanTerms: null,
 		autoInterestEnabled: null,
+		pairedCategoryId: null,
 		cardTerms: null,
 	};
 	return { ...defaults, ...overrides } as AccountSummary & T;

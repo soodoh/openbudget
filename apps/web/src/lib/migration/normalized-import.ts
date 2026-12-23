@@ -126,6 +126,8 @@ export interface NormalizedAccount {
 		startsAfter: Day | null;
 		lastPostedMonth: Month | null;
 	};
+	/** A **Loan Account**'s **Paired Category**, in a Zero-Based Budget only. */
+	pairedCategoryRef?: string | null;
 	/**
 	 * A credit card **Budget Account**'s saved terms. A source may hand over
 	 * only one of the two, which validation refuses.
