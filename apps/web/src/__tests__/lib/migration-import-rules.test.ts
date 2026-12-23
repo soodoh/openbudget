@@ -1786,12 +1786,6 @@ describe("Migration Import: Transaction Rules, Focused Views and Import Mappings
 
 		// A formatVersion 6 backup without per-split attributedUserId upgrades cleanly.
 		const v6 = backupAtVersion(JSON.parse(exportedJson), 6);
-		const v6Rules = v6.transactionRules as Array<{
-			actions: { classification: { lines: Array<Record<string, unknown>> } };
-		}>;
-		for (const line of v6Rules[0].actions.classification.lines) {
-			delete line.attributedUserId;
-		}
 		const restoredV6 = await restore(JSON.stringify(v6));
 		expect(rules.list(restoredV6.id)).toHaveLength(1);
 	});

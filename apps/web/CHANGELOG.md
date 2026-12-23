@@ -1,5 +1,28 @@
 # web
 
+## 0.69.0
+
+### Minor Changes
+
+- 7fdf523: The Loan Planner now tests payoff ideas on one loan or card balance without changing any data: an extra amount every month, a one-time lump sum, or a target payoff month that finds the extra payment needed. Each shows the payoff date, time saved and interest saved, compares both balance curves on a chart, and updates the Amortization Schedule.
+
+## 0.68.1
+
+### Patch Changes
+
+- 6d8efee: Links styled as outline buttons, such as the ones at the top of each Dashboard band, now show their border.
+- 4500f62: The Register draws a paperclip only on rows that have Attachments. The row action now shows an "add attachment" icon, and Viewers no longer see it.
+
+## 0.68.0
+
+### Minor Changes
+
+- 09074f7: Credit cards can now save an APR and minimum payment. Cards that carry a balance appear in the Loan Planner (in a Zero-Based Budget, only what isn't already set aside to pay them), and Pay Down Goals use a card's saved terms. Budget Backups are now formatVersion 14.
+
+### Patch Changes
+
+- 74e806d: A Fresh Start from Forecast Mode to Forecast Mode keeps the Goal filters in Saved Reports, pointing at the copied Goals.
+
 ## 0.67.4
 
 ### Patch Changes

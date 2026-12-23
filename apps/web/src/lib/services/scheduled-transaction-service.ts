@@ -1290,13 +1290,15 @@ function writeOccurrence(
 		reconciled: false,
 		reviewStatus: review.reviewStatus,
 		reviewerId: review.reviewerId,
-		scheduledTransactionId: schedule.id,
 		entryKind: "normal",
 	} as const;
-	const entries = [
+	const entries: (typeof transaction.$inferInsert)[] = [
 		{
 			...occurrence,
 			id: transactionId,
+			// Only this primary row: a transfer counterpart never resolves the
+			// occurrence on its own.
+			scheduledTransactionId: schedule.id,
 			accountId: account.id,
 			amount: schedule.amount,
 			payeeId: destination ? null : schedule.payeeId,

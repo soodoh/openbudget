@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as schema from "@/db/schema";
 import { isLoanAccountType, LOAN_ACCOUNT_TYPES } from "@/lib/contracts/common";
 import { BACKUP_FORMAT_VERSION } from "@/lib/contracts/export";
+import type { CreateScheduledInput } from "@/lib/contracts/planning";
 import { generateId } from "@/lib/id";
 import { commitNormalizedImport } from "@/lib/migration/commit";
 import {
@@ -2327,6 +2328,104 @@ describe("Migration Import: Scheduled Transactions and Account Balance Snapshots
 		expect(linked).toEqual(Array(3).fill(restoredSchedule.id));
 	});
 
+	it("restores a backup that named the schedule on transfer counterparts too with only the primary rows posted", async () => {
+		const { budget, checking, landlordId } = seedRentBudget();
+		const savings = new AccountService(db).create(budget.id, {
+			name: "Savings",
+			type: "savings",
+		});
+		const post = (input: Partial<CreateScheduledInput>) => {
+			const { id } = schedules.create(budget.id, {
+				accountId: checking.id,
+				frequency: "monthly",
+				nextDate: "2026-03-01",
+				amount: -500,
+				autoPost: false,
+				...input,
+			});
+			schedules.postOccurrence(budget.id, id, "2026-03-01");
+			return id;
+		};
+		post({ memo: "Plain", transferAccountId: savings.id });
+		const swapped = post({ memo: "Swapped", transferAccountId: savings.id });
+		schedules.update(budget.id, swapped, {
+			accountId: savings.id,
+			transferAccountId: checking.id,
+		});
+		const split = post({
+			memo: "Split",
+			splits: [
+				{ amount: -300, transferAccountId: savings.id },
+				{ amount: -200 },
+			],
+		});
+		schedules.update(budget.id, split, {
+			accountId: savings.id,
+			splits: [
+				{ amount: -300, transferAccountId: checking.id },
+				{ amount: -200 },
+			],
+		});
+		// Plain inflows to Savings, each edited into the matching transfer from
+		// Checking after posting: that row is still the primary one.
+		for (const reversed of [
+			post({ memo: "Reversed", accountId: savings.id, amount: 500 }),
+			post({
+				memo: "Reversed with Payee",
+				accountId: savings.id,
+				amount: 500,
+				payeeId: landlordId,
+			}),
+		])
+			schedules.update(budget.id, reversed, {
+				accountId: checking.id,
+				transferAccountId: savings.id,
+				amount: -500,
+			});
+
+		const backup = JSON.parse(backupOf(budget.id));
+		type Row = {
+			id: string;
+			transferTransactionId: string | null;
+			scheduledTransactionId: string | null;
+		};
+		const rows = new Map<string, Row>(
+			backup.transactions.map((row: Row) => [row.id, row]),
+		);
+		// Older versions named the schedule on every row of a posting.
+		for (const row of rows.values())
+			row.scheduledTransactionId ??=
+				rows.get(row.transferTransactionId ?? "")?.scheduledTransactionId ??
+				null;
+
+		const restored = await service.commit(restorerId, {
+			source: SOURCE,
+			contents: JSON.stringify(backup),
+			name: "Restored",
+		});
+
+		const memos = new Map(
+			schedules.list(restored.id).map(({ id, memo }) => [id, memo]),
+		);
+		expect(
+			new TransactionService(db)
+				.list(restored.id)
+				.transactions.filter((row) => row.scheduledTransactionId !== null)
+				.map((row) => [
+					memos.get(row.scheduledTransactionId ?? ""),
+					row.accountName,
+					row.amount,
+				])
+				.sort(),
+		).toEqual([
+			["Plain", "Checking", -500],
+			["Reversed with Payee", "Savings", 500],
+			["Reversed", "Savings", 500],
+			["Split", "Checking", -500],
+			["Swapped", "Checking", -500],
+		]);
+	});
+
 	describe("a backup older than the posting history", () => {
 		it.each([2, 3, 4])(
 			"still restores a formatVersion %i backup, with its schedules but no posting history",
@@ -2839,10 +2938,6 @@ describe("Migration Import: Scheduled Transactions and Account Balance Snapshots
 	it("restores a formatVersion 7 backup without valuationMode or cashSettlementBalance and round-trips formatVersion 8 Investment Accounts", async () => {
 		const source = seedWorkedExample(db, ownerId);
 		const v7 = backupAtVersion(JSON.parse(backupOf(source.budget.id)), 7);
-		for (const row of v7.accounts as Record<string, unknown>[]) {
-			delete row.valuationMode;
-			delete row.cashSettlementBalance;
-		}
 		const v7Preview = await service.preview({
 			source: SOURCE,
 			contents: JSON.stringify(v7),
@@ -3235,16 +3330,6 @@ describe("Migration Import: Scheduled Transactions and Account Balance Snapshots
 
 			it("restores a formatVersion 12 backup with it on, starting after the restore day", async () => {
 				const v12 = backupAtVersion(backUpLoans(), 12);
-				v12.loanAccountProfiles = (
-					v12.loanAccountProfiles as Record<string, unknown>[]
-				).map(
-					({
-						autoInterestEnabled: _enabled,
-						interestStartsAfter: _startsAfter,
-						lastInterestPostedMonth: _month,
-						...row
-					}) => row,
-				);
 
 				expect(await restoreLoans(v12)).toEqual({
 					restored: [
@@ -3309,13 +3394,6 @@ describe("Migration Import: Scheduled Transactions and Account Balance Snapshots
 
 			it("restores a formatVersion 13 backup, which has none", async () => {
 				const v13 = backupAtVersion(backUpCard(), 13);
-				v13.accounts = (v13.accounts as Record<string, unknown>[]).map(
-					({
-						cardAprBasisPoints: _apr,
-						cardMinimumPayment: _minimum,
-						...row
-					}) => row,
-				);
 
 				expect(await restoredCardTerms(v13)).toMatchObject({ Visa: null });
 			});

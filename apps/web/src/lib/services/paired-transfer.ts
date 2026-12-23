@@ -46,16 +46,13 @@ export type CounterpartRow = Pick<
 	| "goalLinkKind"
 >;
 
-/** What only a newly created counterpart takes from its caller. */
+/**
+ * What only a newly created counterpart takes from its caller. Never
+ * `scheduledTransactionId`: only a posting's primary row carries it.
+ */
 export type NewLegFields = Pick<
 	typeof transaction.$inferInsert,
-	| "memo"
-	| "cleared"
-	| "reviewStatus"
-	| "reviewerId"
-	| "reviewNote"
-	| "isHidden"
-	| "scheduledTransactionId"
+	"memo" | "cleared" | "reviewStatus" | "reviewerId" | "reviewNote" | "isHidden"
 >;
 
 interface ReconciledOverride {

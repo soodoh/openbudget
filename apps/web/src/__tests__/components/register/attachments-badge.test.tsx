@@ -50,6 +50,12 @@ const files = (transactionId: string, count: number) =>
 const badge = (transactionId: string) =>
 	page.getByTestId(`attachments-badge-${transactionId}`);
 
+const paperclips = (transactionId: string) =>
+	page
+		.getByTestId(`transaction-row-${transactionId}`)
+		.element()
+		.querySelectorAll(".lucide-paperclip");
+
 function fetchedUrls() {
 	return vi
 		.mocked(fetch)
@@ -80,6 +86,44 @@ describe("Register Attachment badge and Has Attachments filter", () => {
 			.element(badge("tx-three"))
 			.toHaveAccessibleName("3 attachments for Insurance");
 		await expect.element(badge("tx-none")).not.toBeInTheDocument();
+	});
+
+	it("draws a paperclip only on rows that have Attachments, and offers every row an add action", async () => {
+		stubRegisterApi("editor", [none, one, three], {
+			attachments: {
+				"tx-one": files("tx-one", 1),
+				"tx-three": files("tx-three", 3),
+			},
+		});
+		renderRegister();
+		await expect.element(badge("tx-one")).toBeVisible();
+
+		expect(paperclips("tx-none")).toHaveLength(0);
+		expect(paperclips("tx-one")).toHaveLength(1);
+		expect(paperclips("tx-three")).toHaveLength(1);
+		for (const payee of ["Bakery", "Hardware Store", "Insurance"]) {
+			await expect
+				.element(
+					page.getByRole("button", { name: `Add attachment for ${payee}` }),
+				)
+				.toBeVisible();
+		}
+	});
+
+	it("gives a Viewer no add action, so a row with no Attachments has no Attachment control", async () => {
+		stubRegisterApi("viewer", [none, one], {
+			attachments: { "tx-one": files("tx-one", 1) },
+		});
+		renderRegister();
+		await expect.element(badge("tx-one")).toBeVisible();
+
+		await expect
+			.element(page.getByRole("button", { name: /^Add attachment for / }))
+			.not.toBeInTheDocument();
+		await expect
+			.element(page.getByRole("button", { name: /attachments? for Bakery$/i }))
+			.not.toBeInTheDocument();
+		expect(paperclips("tx-none")).toHaveLength(0);
 	});
 
 	it("opens the Attachments panel from the badge", async () => {
@@ -208,7 +252,7 @@ describe("Register Attachment badge and Has Attachments filter", () => {
 		await expect.element(badge("tx-one")).not.toBeInTheDocument();
 
 		await page
-			.getByRole("button", { name: "Attachments for Hardware Store" })
+			.getByRole("button", { name: "Add attachment for Hardware Store" })
 			.click();
 		const panel = page.getByRole("dialog", { name: "Attachments" });
 		await userEvent.upload(panel.getByLabelText("Choose files to attach"), [
