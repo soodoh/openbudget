@@ -331,6 +331,10 @@ it("shows what each Flex Bucket sends to its Category Groups", async () => {
 	await expect
 		.element(drawer)
 		.toHaveAccessibleName("Transactions for Non-Monthly → Lifestyle");
+	// A ribbon's part is still in the report the drawer reads.
+	await expect
+		.element(drawer.getByTestId("drill-down-total"))
+		.toBeInTheDocument();
 	await expect.element(lifestyle).toHaveAttribute("aria-current", "true");
 });
 

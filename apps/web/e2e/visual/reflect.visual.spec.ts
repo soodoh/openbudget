@@ -30,8 +30,11 @@ const REPORTS = [
 	{
 		tab: "Cash Flow",
 		slug: "cash-flow",
+		// A phone draws the funnel in the diagram's place.
 		content: (page: Page) =>
-			page.getByRole("group", { name: "Cash flow diagram" }),
+			page
+				.getByRole("group", { name: "Cash flow diagram" })
+				.or(page.getByRole("region", { name: "Spending Allocation" })),
 		empty: "No income or expenses in this date range.",
 	},
 	{
