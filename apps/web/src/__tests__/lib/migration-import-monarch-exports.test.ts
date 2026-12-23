@@ -146,6 +146,17 @@ describe("Monarch Transactions CSV exports", () => {
 			...ids.map((id) => `${PURCHASE},${id}`),
 		].join("\n");
 	const HASH = expect.stringMatching(/^monarch:hash:/);
+	/** The same purchase under each `[Category, Id]`. */
+	const listed = (...rows: [category: string, id: string][]) =>
+		[
+			"Date,Merchant,Account,Amount,Category,Id",
+			...rows.map(([category, id]) => `${PURCHASE},${category},${id}`),
+		].join("\n");
+	const listedWithoutIds = (...categories: string[]) =>
+		[
+			"Date,Merchant,Account,Amount,Category",
+			...categories.map((category) => `${PURCHASE},${category}`),
+		].join("\n");
 
 	it.each([
 		[
@@ -178,10 +189,46 @@ describe("Monarch Transactions CSV exports", () => {
 			[withIds("1"), `${withIds("1")}\n`, withoutIds(2)],
 			["monarch:1", HASH],
 		],
+		// Files are read in reverse text order, so the Category names decide
+		// which version of the `Id` is read first.
+		...["Shopping", "Bills"].map((before): [string, string[], unknown[]] => [
+			`an Id recategorized from ${before}`,
+			[
+				listed([before, "1"]),
+				listed(["Dining", "1"]),
+				listedWithoutIds("Dining"),
+			],
+			["monarch:1"],
+		]),
+		[
+			"a blank Id under the other Category of its file's Id",
+			[listed(["Dining", "1"]), listed(["Coffee", "1"], ["Dining", ""])],
+			["monarch:1", HASH],
+		],
+		[
+			"a blank Id that another export repeats beside a recategorized Id",
+			[
+				listed(["Dining", "1"]),
+				listed(["Coffee", "1"], ["Coffee", ""]),
+				listedWithoutIds("Coffee"),
+			],
+			["monarch:1", HASH],
+		],
+		[
+			"one of two Ids recategorized",
+			[
+				listed(["Dining", "1"], ["Dining", "2"]),
+				listed(["Shopping", "1"]),
+				listedWithoutIds("Dining", "Shopping"),
+			],
+			["monarch:1", "monarch:2"],
+		],
 	])("matches rows by count with %s", async (_, files, importIds) => {
-		expect(await committedImportIds(...files)).toEqual(importIds);
-		expect(await committedImportIds(...[...files].reverse())).toEqual(
-			importIds,
-		);
+		for (const ordered of [files, [...files].reverse()]) {
+			expect((await preview(...ordered)).accounts).toMatchObject([
+				{ transactionCount: importIds.length },
+			]);
+			expect(await committedImportIds(...ordered)).toEqual(importIds);
+		}
 	});
 });

@@ -233,57 +233,82 @@ function computeContentHashImportId(
 	return `monarch:hash:${digest}`;
 }
 
-/** The first row listed for each `Id`. */
-function firstRowsById(
+/** The `Id`s that any file lists each content under. */
+function idsByContent(
 	rows: readonly MonarchFileRow[],
-): Map<string, MonarchFileRow> {
-	const byId = new Map<string, MonarchFileRow>();
-	for (const row of rows) {
-		if (row.id && !byId.has(row.id)) byId.set(row.id, row);
+): Map<string, Set<string>> {
+	const ids = new Map<string, Set<string>>();
+	for (const { id, contentKey } of rows) {
+		if (!id) continue;
+		ids.set(contentKey, (ids.get(contentKey) ?? new Set()).add(id));
 	}
-	return byId;
+	return ids;
 }
 
-/** How many distinct `Id`s `rows` list for each content. */
-function countIdsByContent(
+/**
+ * One file's rows without an `Id` that repeat a row with one. An `Id` stands for
+ * at most one of them, and for none when the file lists that `Id` itself.
+ */
+function rowsRepeatingAnId(
 	rows: readonly MonarchFileRow[],
-): Map<string, number> {
-	const byContent = groupBy(
-		[...firstRowsById(rows).values()],
-		(row) => row.contentKey,
-	);
-	return new Map([...byContent].map(([key, { length }]) => [key, length]));
+	ids: ReadonlyMap<string, ReadonlySet<string>>,
+): Set<MonarchFileRow> {
+	const ownIds = new Set(rows.map(({ id }) => id));
+	const rowById = new Map<string, MonarchFileRow>();
+	// A recategorized `Id` has several contents, so taking one may move an
+	// earlier row to another `Id` to match as many rows as possible.
+	const claim = (row: MonarchFileRow, tried: Set<string>): boolean => {
+		tried.add(row.contentKey);
+		const candidates = [...(ids.get(row.contentKey) ?? [])].filter(
+			(id) => !ownIds.has(id),
+		);
+		const free = candidates.find((id) => !rowById.has(id));
+		if (free) {
+			rowById.set(free, row);
+			return true;
+		}
+		for (const id of candidates) {
+			const holder = rowById.get(id);
+			if (!holder || tried.has(holder.contentKey)) continue;
+			if (!claim(holder, tried)) continue;
+			rowById.set(id, row);
+			return true;
+		}
+		return false;
+	};
+	// In content order, so files listing the same rows leave the same ones over.
+	const withoutId = rows
+		.filter(({ id }) => !id)
+		.sort((a, b) => a.contentKey.localeCompare(b.contentKey));
+	for (const row of withoutId) claim(row, new Set());
+	return new Set(rowById.values());
 }
 
 /**
  * Drops the rows that overlapping files repeat. Rows with an `Id` match on it.
- * Rows without one match on their content and its occurrence in the file, and
- * each `Id` of the same content stands in for one of them, whichever file is
- * read first.
+ * A row without one is dropped when it repeats a row with an `Id` of the same
+ * content in another file, whichever is read first. The rest match on their
+ * content and its occurrence among them in the file.
  */
 function dedupeMonarchRows(
 	files: readonly (readonly MonarchFileRow[])[],
 ): ParsedMonarchRow[] {
-	const allRows = files.flat();
-	const rowsById = firstRowsById(allRows);
-	const idCounts = countIdsByContent(allRows);
+	const ids = idsByContent(files.flat());
 	const seenImportIds = new Set<string>();
 	const dedupedRows: ParsedMonarchRow[] = [];
 
 	for (const rows of files) {
-		// The file's own `Id`s take the first occurrences, so a row without one
-		// beside them counts as a further purchase.
-		const occurrences = countIdsByContent(rows);
+		const repeats = rowsRepeatingAnId(rows, ids);
+		const occurrences = new Map<string, number>();
 		for (const row of rows) {
+			if (repeats.has(row)) continue;
 			const { id, contentKey, ...fields } = row;
 			let importId: string;
 			if (id) {
-				if (rowsById.get(id) !== row) continue;
 				importId = `monarch:${id}`;
 			} else {
 				const occurrence = occurrences.get(contentKey) ?? 0;
 				occurrences.set(contentKey, occurrence + 1);
-				if (occurrence < (idCounts.get(contentKey) ?? 0)) continue;
 				importId = computeContentHashImportId(contentKey, occurrence);
 			}
 
