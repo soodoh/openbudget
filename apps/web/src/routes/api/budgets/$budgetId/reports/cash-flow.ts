@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { db } from "@/db";
-import { requireBudgetAccess } from "@/lib/auth-middleware";
+import { requireCaughtUpBudget } from "@/lib/caught-up-budget";
 import { parseCashFlowGroupingParam } from "@/lib/contracts/cash-flow";
 import { readReportComparison, respondWithReport } from "@/lib/report-route";
 import { ServiceError } from "@/lib/services/payee-service";
@@ -14,7 +14,7 @@ export const Route = createFileRoute(
 	server: {
 		handlers: {
 			GET: async ({ request, params }) => {
-				await requireBudgetAccess(request, params.budgetId, "viewer");
+				await requireCaughtUpBudget(request, params.budgetId, "viewer");
 				return respondWithReport(request, (period, filters, searchParams) => {
 					const grouping = parseCashFlowGroupingParam(searchParams);
 					if (!grouping) throw new ServiceError(400, "Invalid report grouping");
