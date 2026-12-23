@@ -7,10 +7,12 @@ import {
 } from "@/components/ui/tooltip";
 import type { Month } from "@/lib/contracts/common";
 import type { SpendingTrendsSeries } from "@/lib/contracts/planning";
+import {
+	REPORT_SERIES_COLORS,
+	reportSeriesColor,
+} from "@/lib/contracts/report-presentation";
 import { cn } from "@/lib/utils";
 
-/** The `--series-*` tokens, whose order keeps neighbors apart. */
-const SERIES_COLORS = 8;
 const stripe = "color-mix(in oklab, var(--card) 60%, transparent)";
 /** A second cue beside color, so neighbors also differ in texture. */
 const TEXTURES = [
@@ -25,12 +27,11 @@ const TEXTURES = [
  * series. Uncategorized (`null`) is gray.
  */
 export function seriesFill(colorIndex: number | null): CSSProperties {
-	if (colorIndex === null) {
-		return { backgroundColor: "var(--muted-foreground)" };
-	}
-	const cycle = Math.floor(colorIndex / SERIES_COLORS);
+	const backgroundColor = reportSeriesColor(colorIndex);
+	if (colorIndex === null) return { backgroundColor };
+	const cycle = Math.floor(colorIndex / REPORT_SERIES_COLORS);
 	return {
-		backgroundColor: `var(--series-${(colorIndex % SERIES_COLORS) + 1})`,
+		backgroundColor,
 		backgroundImage: TEXTURES[(colorIndex + cycle) % TEXTURES.length],
 	};
 }

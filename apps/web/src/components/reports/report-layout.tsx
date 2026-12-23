@@ -6,6 +6,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import type { CashFlowGrouping } from "@/lib/contracts/cash-flow";
 import type { BudgetMode, Day, Month } from "@/lib/contracts/common";
 import type {
 	ReportComparison,
@@ -32,6 +33,8 @@ export type ReportProps = {
 	/** The chosen grouping, for the reports that offer one. */
 	grouping: ReportGroupingMode;
 	onGroupingChange: (grouping: ReportGroupingMode) => void;
+	/** Cash Flow: what its spending side shows a band for. */
+	cashFlowGrouping: CashFlowGrouping;
 	/** Income vs. Expense: whether its averages cover unfinished months. */
 	includeCurrentMonth: boolean;
 	onIncludeCurrentMonthChange: (include: boolean) => void;

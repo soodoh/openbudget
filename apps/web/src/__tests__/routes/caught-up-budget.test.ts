@@ -89,6 +89,13 @@ const LOADS: Load[] = [
 		expected: -1_372_055,
 	},
 	{
+		name: "Cash Flow report",
+		route: () => import("@/routes/api/budgets/$budgetId/reports/cash-flow"),
+		path: "reports/cash-flow?startDate=2026-03-01&endDate=2026-03-31",
+		figures: json(({ totalExpenses }) => totalExpenses),
+		expected: 150_000,
+	},
+	{
 		name: "report export",
 		route: () => import("@/routes/api/budgets/$budgetId/reports/export"),
 		path: "reports/export?report=income_expense&format=csv&startDate=2026-03-01&endDate=2026-03-31",

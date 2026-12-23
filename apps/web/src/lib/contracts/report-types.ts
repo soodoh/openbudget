@@ -12,7 +12,7 @@ import {
 	type ReportGroupingMode,
 } from "./report-grouping";
 
-/** Every report a Saved Report can hold. The Reports page has no Cash Flow yet. */
+/** Every report, each with its own tab on the Reports page. */
 export const REPORT_TYPES = [
 	"cash_flow",
 	"spending_breakdown",

@@ -28,6 +28,13 @@ const REPORTS = [
 		empty: "No income or expenses in this date range.",
 	},
 	{
+		tab: "Cash Flow",
+		slug: "cash-flow",
+		content: (page: Page) =>
+			page.getByRole("group", { name: "Cash flow diagram" }),
+		empty: "No income or expenses in this date range.",
+	},
+	{
 		tab: "Net Worth",
 		slug: "net-worth",
 		content: (page: Page) => page.getByTestId("net-worth-chart"),
