@@ -289,7 +289,7 @@ async function renderPayDown(
 						timezone="UTC"
 						readOnly={options.readOnly ?? false}
 						{...(options.withLoanPlanner && {
-							extraSections: [
+							extraSections: () => [
 								{ id: "loan-planner", title: "Loans", content: null },
 							],
 							renderExtraCanvas: ({ id }) => <p>Loan Planner for {id}</p>,
