@@ -1,6 +1,7 @@
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as schema from "@/db/schema";
+import type { CashFlowReport } from "@/lib/contracts/cash-flow";
 import type { IncomeExpenseReport } from "@/lib/contracts/planning";
 import { generateId } from "@/lib/id";
 import { BudgetService } from "@/lib/services/budget-service";
@@ -15,6 +16,7 @@ const REPORTS = [
 	"spending-breakdown",
 	"spending-trends",
 	"income-expense",
+	"cash-flow",
 	"net-worth",
 ] as const;
 /** Every endpoint that reads a period and filters. */
@@ -270,6 +272,44 @@ describe("in-app report routes", () => {
 		expect(await sources(march)).toEqual(["category"]);
 		expect(await sources(`${march}&grouping=payee`)).toEqual(["payee"]);
 		const refused = await get(handler, `${march}&grouping=account`);
+		expect(refused.status).toBe(400);
+		expect(await refused.json()).toEqual({ error: "Invalid report grouping" });
+	});
+
+	it("cash-flow reads the expense grouping, and refuses an unknown one", async () => {
+		db.insert(schema.financialAccount)
+			.values({ id: "checking", budgetId, name: "Checking", type: "checking" })
+			.run();
+		db.insert(schema.categoryGroup)
+			.values({ id: "food", budgetId, name: "Food" })
+			.run();
+		db.insert(schema.category)
+			.values({ id: "dining", groupId: "food", name: "Dining" })
+			.run();
+		db.insert(schema.transaction)
+			.values({
+				id: "dinner",
+				accountId: "checking",
+				date: "2026-03-01",
+				amount: -5_000,
+				categoryId: "dining",
+			})
+			.run();
+		const handler = await loadHandler("cash-flow");
+		const march = "startDate=2026-03-01&endDate=2026-03-31";
+		const expenses = async (query: string) => {
+			const response = await get(handler, query);
+			const { nodes } = (await response.json()) as CashFlowReport;
+			return nodes.filter(({ column }) => column === 2);
+		};
+
+		expect(await expenses(march)).toMatchObject([
+			{ kind: "group", label: "Food", amount: 5_000 },
+		]);
+		expect(await expenses(`${march}&grouping=category`)).toMatchObject([
+			{ kind: "category", label: "Dining", amount: 5_000 },
+		]);
+		const refused = await get(handler, `${march}&grouping=payee`);
 		expect(refused.status).toBe(400);
 		expect(await refused.json()).toEqual({ error: "Invalid report grouping" });
 	});

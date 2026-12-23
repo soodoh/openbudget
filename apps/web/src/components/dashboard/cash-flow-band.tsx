@@ -58,10 +58,10 @@ export function CashFlowBand({
 				<Link
 					to="/budgets/$budgetId/reports"
 					params={{ budgetId }}
-					search={{ report: "income_expense" }}
+					search={{ report: "cash_flow" }}
 					className={buttonVariants({ variant: "outline", size: "sm" })}
 				>
-					{REPORT_TYPE_LABELS.income_expense} report <ArrowRight />
+					{REPORT_TYPE_LABELS.cash_flow} report <ArrowRight />
 				</Link>
 			</div>
 

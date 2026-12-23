@@ -11,6 +11,7 @@ import { expect, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { AmountsWorkspace } from "@/__tests__/components/amounts-workspace";
+import { cashFlowStub } from "@/__tests__/components/reports/cash-flow-stub";
 import { drillDownStub } from "@/__tests__/components/reports/drill-down-stub";
 import { incomeExpenseStub } from "@/__tests__/components/reports/income-expense-stub";
 import { netWorthStub } from "@/__tests__/components/reports/net-worth-stub";
@@ -191,6 +192,7 @@ export const requestUrl = (report: string, query: string) =>
 
 /** One line per report; its types, default response and handler are its file's. */
 const REPORT_STUBS = {
+	"cash-flow": cashFlowStub,
 	"drill-down": drillDownStub,
 	"income-expense": incomeExpenseStub,
 	"net-worth": netWorthStub,
