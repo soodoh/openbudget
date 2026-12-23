@@ -1,5 +1,17 @@
 # web
 
+## 0.80.1
+
+### Patch Changes
+
+- d39f8d3: On landscape phones and other short windows, the Reports controls now scroll away with the page instead of covering the figure you tapped above its transactions.
+
+## 0.80.0
+
+### Minor Changes
+
+- fd7c33c: The Public API has a Cash Flow report: `GET /api/v1/budgets/{budgetId}/reports/cash-flow` returns the same flows and totals as the in-app report, in integer minor units. It takes `preset` or `start_date` and `end_date`, `grouping`, and the report's `filters` as JSON.
+
 ## 0.79.0
 
 ### Minor Changes

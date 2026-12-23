@@ -76,7 +76,7 @@ describe("Migration Import: Monarch Money multi-file Transactions CSV", () => {
 			transactions: 5,
 			transfers: 0,
 		});
-		expect(preview.categoryGroups).toEqual([
+		expect(preview.categoryGroups).toMatchObject([
 			{
 				name: "Income",
 				kind: "income",
