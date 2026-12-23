@@ -1,0 +1,13 @@
+Date,Merchant,Category,Account,Original Statement,Notes,Amount,Tags,Owner,Reviewed,Id
+2026-08-30,"Alder, Birch & Co",Dining,Travel Card (...4321),ALDER BIRCH CO,"Lunch, with the team",-38.20,"Reimbursable, Work",Sam,,234567890123456012
+2026-08-28,Everyday Checking,Transfer,Rainy Day Savings (...5678),ONLINE TRANSFER FROM CHK,,300.00,,,,234567890123456011
+2026-08-28,Rainy Day Savings,Transfer,Everyday Checking (...1234),ONLINE TRANSFER TO SAV,,-300.00,,,,234567890123456010
+2026-08-26,Payment Thank You,Credit Card Payment,Travel Card (...4321),PAYMENT THANK YOU,,500.00,,,,234567890123456009
+2026-08-25,Travel Card,Credit Card Payment,Everyday Checking (...1234),TRAVEL CARD AUTOPAY,,-500.00,,,,234567890123456008
+2026-08-22,Harbor Outfitters,Shopping,Travel Card (...4321),HARBOR OUTFITTERS REFUND,Returned the hat,42.50,,,,234567890123456007
+2026-08-19,Harbor Outfitters,Shopping,Travel Card (...4321),HARBOR OUTFITTERS ONLINE,,-89.99,Vacation,,,234567890123456006
+2026-08-18,Corner Coffee,Dining,Travel Card (...4321),CORNER COFFEE 7,,-4.75,,,,234567890123456702
+2026-08-18,Corner Coffee,Dining,Travel Card (...4321),CORNER COFFEE 7,,-4.75,,,,234567890123456701
+2026-08-14,Northwind Payroll,Paychecks,Everyday Checking (...1234),NORTHWIND PAYROLL DIRECT DEP,,3200.00,,,Reviewed,234567890123456003
+2026-08-03,Greenfield Market,Groceries,Everyday Checking (...1234),GREENFIELD MKT 0042,,-86.40,,Sam,,234567890123456002
+2026-07-31,Northwind Payroll,Paychecks,Everyday Checking (...1234),NORTHWIND PAYROLL DIRECT DEP,,3200.00,,,Reviewed,234567890123456001

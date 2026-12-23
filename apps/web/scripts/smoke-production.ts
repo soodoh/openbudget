@@ -27,6 +27,7 @@ import type {
 import type { BudgetMoveBatch } from "../src/lib/contracts/recent-moves";
 import type { BudgetBackup } from "../src/lib/services/export-service";
 import type { PostOccurrenceResult } from "../src/lib/services/scheduled-transaction-service";
+import { checkMonarchImport } from "./smoke-monarch-import";
 
 type BudgetDetails = Pick<BudgetSummary, "id" | "name" | "currency">;
 type Session = { user: { email: string } };
@@ -1249,8 +1250,21 @@ try {
 
 	await checkStandardBudget(owner, outsider, outsiderEmail);
 	await checkPersonalAccessTokens(owner, email);
+	// A new user, so no earlier setting (such as Hide Amounts) is on.
+	const importer = client();
+	const importerAccount = {
+		email: `smoke-${crypto.randomUUID()}@example.com`,
+		password: crypto.randomUUID(),
+	};
+	await importer("/api/auth/sign-up/email", "POST", {
+		...importerAccount,
+		name: "Monarch Mover",
+	});
+	await importer("/api/auth/sign-out", "POST", {});
+	await importer("/api/auth/sign-in/email", "POST", importerAccount);
+	await checkMonarchImport(importer);
 	console.log(
-		"Production smoke passed: SSR, auth, budget CRUD, templates, categories, money movement, credit cards, planning, scheduled auto-posting, CSV imports, Reports, exports, settings, Hide Amounts, Differentiate Without Color, Focused Views, Starred Accounts, sharing, access isolation, Fresh Start, and Personal Access Tokens.",
+		"Production smoke passed: SSR, auth, budget CRUD, templates, categories, money movement, credit cards, planning, scheduled auto-posting, CSV imports, the Monarch Migration Import, Reports, exports, settings, Hide Amounts, Differentiate Without Color, Focused Views, Starred Accounts, sharing, access isolation, Fresh Start, and Personal Access Tokens.",
 	);
 } finally {
 	server.kill();

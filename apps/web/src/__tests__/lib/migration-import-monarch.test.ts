@@ -644,8 +644,9 @@ describe("Migration Import: Monarch Money multi-file Transactions CSV", () => {
 		});
 		expect(preview.memberAttribution).toEqual([
 			{
-				sourceOwner: "Alex  Smith",
-				label: "Alex  Smith",
+				// The newer file is read first, so its spelling is the label.
+				sourceOwner: "Alex Smith",
+				label: "Alex Smith",
 				rowCount: 2,
 				mappedTo: "Shared (importing user)",
 			},
