@@ -1,3 +1,9 @@
+import {
+	CASH_FLOW_GROUPING_LABELS,
+	CASH_FLOW_GROUPINGS,
+	type CashFlowGrouping,
+	cashFlowGroupings,
+} from "./cash-flow";
 import type { BudgetMode } from "./common";
 import {
 	NO_REPORT_FILTERS,
@@ -8,6 +14,7 @@ import {
 	withSpendFromGoal,
 } from "./report-filters";
 import {
+	REPORT_GROUPING_LABELS,
 	REPORT_GROUPING_MODES,
 	type ReportGroupingMode,
 } from "./report-grouping";
@@ -70,6 +77,17 @@ export function applicableReportFilters(
 	};
 }
 
+/** Every report's groupings. `reportGroupingModes` says which are whose. */
+export const SAVED_GROUPING_MODES = [
+	...REPORT_GROUPING_MODES,
+	...CASH_FLOW_GROUPINGS,
+] as const;
+export type SavedGroupingMode = ReportGroupingMode | CashFlowGrouping;
+export const SAVED_GROUPING_LABELS: Record<SavedGroupingMode, string> = {
+	...REPORT_GROUPING_LABELS,
+	...CASH_FLOW_GROUPING_LABELS,
+};
+
 /**
  * The groupings a report has in a Budget Mode, its default first, or none when
  * its rows have only one arrangement.
@@ -77,7 +95,8 @@ export function applicableReportFilters(
 export function reportGroupingModes(
 	reportType: ReportType,
 	mode: BudgetMode,
-): readonly ReportGroupingMode[] {
+): readonly SavedGroupingMode[] {
+	if (reportType === "cash_flow") return cashFlowGroupings(mode);
 	if (reportType !== "income_expense") return [];
 	return mode === "forecast" ? REPORT_GROUPING_MODES : ["payee"];
 }
@@ -86,8 +105,8 @@ export function reportGroupingModes(
 export function effectiveReportGrouping(
 	reportType: ReportType,
 	mode: BudgetMode,
-	chosen: ReportGroupingMode,
-): ReportGroupingMode | null {
+	chosen: SavedGroupingMode,
+): SavedGroupingMode | null {
 	const modes = reportGroupingModes(reportType, mode);
 	return modes.includes(chosen) ? chosen : (modes[0] ?? null);
 }

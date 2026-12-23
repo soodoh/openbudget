@@ -30,15 +30,20 @@ import {
 } from "@/components/reports/saved-reports";
 import { SpendingBreakdown } from "@/components/reports/spending-breakdown";
 import { SpendingTrends } from "@/components/reports/spending-trends";
-import { DEFAULT_CASH_FLOW_GROUPING } from "@/lib/contracts/cash-flow";
+import {
+	CASH_FLOW_GROUPINGS,
+	DEFAULT_CASH_FLOW_GROUPING,
+} from "@/lib/contracts/cash-flow";
 import type { BudgetMode } from "@/lib/contracts/common";
 import { DEFAULT_REPORT_COMPARISON } from "@/lib/contracts/report-comparison";
-import { EXPORTABLE_REPORT_TYPES } from "@/lib/contracts/report-export";
 import {
 	NO_REPORT_FILTERS,
 	withSpendFromGoal,
 } from "@/lib/contracts/report-filters";
-import { DEFAULT_REPORT_GROUPING } from "@/lib/contracts/report-grouping";
+import {
+	DEFAULT_REPORT_GROUPING,
+	REPORT_GROUPING_MODES,
+} from "@/lib/contracts/report-grouping";
 import type { ReportPeriod } from "@/lib/contracts/report-period";
 import {
 	applicableReportFilters,
@@ -75,10 +80,23 @@ const reportTabs = (
 	label: REPORT_TYPE_LABELS[tab.type],
 	dimensions: REPORT_TYPE_FILTER_DIMENSIONS[tab.type],
 }));
-/** Cash Flow can't be saved yet: a Saved Report has no place for its grouping. */
-const SAVABLE_REPORT_TYPES = reportTabs
-	.map(({ type }) => type)
-	.filter((type) => type !== "cash_flow");
+
+/**
+ * A Saved Report's grouping, for each control that sets one. A report's load
+ * puts the control it doesn't use back to its default.
+ */
+function savedGroupings({ reportType, groupingMode }: SavedReport) {
+	const isCashFlow = reportType === "cash_flow";
+	return {
+		grouping:
+			REPORT_GROUPING_MODES.find(
+				(mode) => !isCashFlow && mode === groupingMode,
+			) ?? DEFAULT_REPORT_GROUPING,
+		cashFlowGrouping:
+			CASH_FLOW_GROUPINGS.find((mode) => isCashFlow && mode === groupingMode) ??
+			DEFAULT_CASH_FLOW_GROUPING,
+	};
+}
 
 export function Reports({
 	budgetId,
@@ -111,15 +129,17 @@ export function Reports({
 	const [reportType, setReportType] = useState<ReportType>(initialReportType);
 	const tab =
 		reportTabs.find(({ type }) => type === reportType) ?? reportTabs[0];
-	const savable = SAVABLE_REPORT_TYPES.some((type) => type === tab.type);
-	const exportable = EXPORTABLE_REPORT_TYPES.find((type) => type === tab.type);
 	/** The Saved Report loaded or saved last; `loads` tells apart two loads of one. */
 	const [savedReport, setSavedReport] = useState<SavedReport | null>(null);
 	const [loads, setLoads] = useState(0);
 	/** What saving stores: only the settings that the open report uses. */
 	const setup: ReportSetup = {
 		reportType: tab.type,
-		groupingMode: effectiveReportGrouping(tab.type, mode, grouping),
+		groupingMode: effectiveReportGrouping(
+			tab.type,
+			mode,
+			tab.type === "cash_flow" ? cashFlowGrouping : grouping,
+		),
 		period,
 		filters: applicableReportFilters(filters, tab.type),
 	};
@@ -159,13 +179,14 @@ export function Reports({
 	}
 
 	function loadReport(report: SavedReport) {
+		const groupings = savedGroupings(report);
 		setReportType(report.reportType);
 		setPeriod(report.period);
 		setFilters(report.filters);
-		setGrouping(report.groupingMode ?? DEFAULT_REPORT_GROUPING);
+		setGrouping(groupings.grouping);
+		setCashFlowGrouping(groupings.cashFlowGrouping);
 		// Not saved, so a load returns it to its default.
 		setComparison(DEFAULT_REPORT_COMPARISON);
-		setCashFlowGrouping(DEFAULT_CASH_FLOW_GROUPING);
 		setIncludeCurrentMonth(false);
 		setSavedReport(report);
 		setLoads((count) => count + 1);
@@ -194,7 +215,6 @@ export function Reports({
 				savedReports={
 					<SavedReportsMenu
 						budgetId={budgetId}
-						reportTypes={SAVABLE_REPORT_TYPES}
 						loaded={savedReport}
 						modified={modified}
 						onLoad={loadReport}
@@ -211,8 +231,7 @@ export function Reports({
 					/>
 				}
 				saveReport={
-					!readOnly &&
-					savable && (
+					!readOnly && (
 						<>
 							{savedReport && (
 								<SaveChangesControl
@@ -266,20 +285,19 @@ export function Reports({
 					<ReportComparisonSelect value={comparison} onChange={setComparison} />
 				}
 				exportControl={
-					exportable && (
-						<ReportExportMenu
-							// A failed export's message belongs to the report it was for.
-							key={`${tab.type}:${loads}`}
-							budgetId={budgetId}
-							request={{
-								report: exportable,
-								period,
-								filters,
-								grouping,
-								includeCurrentMonth,
-							}}
-						/>
-					)
+					<ReportExportMenu
+						// A failed export's message belongs to the report it was for.
+						key={`${tab.type}:${loads}`}
+						budgetId={budgetId}
+						request={{
+							report: tab.type,
+							period,
+							filters,
+							grouping,
+							includeCurrentMonth,
+							cashFlowGrouping,
+						}}
+					/>
 				}
 			/>
 			{savedReport && <RemovedFiltersNotice report={savedReport} />}

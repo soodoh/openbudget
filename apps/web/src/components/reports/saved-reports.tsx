@@ -15,10 +15,7 @@ import {
 	DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
-import {
-	REPORT_TYPE_LABELS,
-	type ReportType,
-} from "@/lib/contracts/report-types";
+import { REPORT_TYPE_LABELS } from "@/lib/contracts/report-types";
 import {
 	type ReportSetup,
 	SAVED_REPORT_NAME_MAX_LENGTH,
@@ -32,8 +29,6 @@ import {
 
 type MenuProps = {
 	budgetId: string;
-	/** The reports the page can open; Saved Reports of other types are left out. */
-	reportTypes: readonly ReportType[];
 	/** The report loaded or saved last. */
 	loaded: SavedReport | null;
 	/** Whether the page has moved on from `loaded`. */
@@ -55,7 +50,7 @@ export function SavedReportsMenu({
 	onRenamed: (report: SavedReport) => void;
 	onDeleted: (reportId: string) => void;
 }) {
-	const { budgetId, reportTypes, loaded, modified } = props;
+	const { budgetId, loaded, modified } = props;
 	const [managing, setManaging] = useState(false);
 	const trigger = useRef<HTMLButtonElement>(null);
 	return (
@@ -99,7 +94,6 @@ export function SavedReportsMenu({
 			{!readOnly && (
 				<SavedReportManager
 					budgetId={budgetId}
-					reportTypes={reportTypes}
 					open={managing}
 					onClose={() => setManaging(false)}
 					returnFocus={trigger}
@@ -112,15 +106,9 @@ export function SavedReportsMenu({
 }
 
 /** Mounted only while the menu is open, so each opening gets a fresh list. */
-function SavedReportItems({
-	budgetId,
-	reportTypes,
-	loaded,
-	onLoad,
-	onManage,
-}: MenuProps) {
-	const { data, isError } = useSavedReports(budgetId);
-	if (!data)
+function SavedReportItems({ budgetId, loaded, onLoad, onManage }: MenuProps) {
+	const { data: reports, isError } = useSavedReports(budgetId);
+	if (!reports)
 		return isError ? (
 			<p role="alert" className="px-1.5 py-1 text-sm text-destructive">
 				Unable to load Saved Reports.
@@ -130,9 +118,6 @@ function SavedReportItems({
 				Loading Saved Reports…
 			</p>
 		);
-	const reports = data.filter(({ reportType }) =>
-		reportTypes.includes(reportType),
-	);
 	if (reports.length === 0)
 		return <DropdownMenuItem disabled>No Saved Reports yet.</DropdownMenuItem>;
 	const list = (

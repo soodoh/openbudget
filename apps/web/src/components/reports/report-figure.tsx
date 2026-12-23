@@ -14,7 +14,16 @@ export interface ReportFigureSource {
 	/** What the figure is, without its amount. */
 	title: string;
 	target: ReportDrillDownTargetInput;
+	/**
+	 * The DOM id of a chart to keep in view above the drawer, wherever the figure
+	 * is; without one, the figure itself is kept in view.
+	 */
+	chartId?: string;
 }
+
+/** Keeps what the drawer scrolls to clear of the command bar and the drawer. */
+export const CLEAR_OF_DRAWER =
+	"scroll-mt-[calc(var(--report-bar-height,6rem)+1rem)] scroll-mb-[calc(45svh+1rem)]";
 
 /** Opens the drawer, and names the figure it is showing. */
 export const ReportDrillDownContext = createContext<{
@@ -25,17 +34,13 @@ export const ReportDrillDownContext = createContext<{
 /** What makes a button open the drawer for a figure. */
 export function useReportFigureButton() {
 	const { openId, open } = use(ReportDrillDownContext);
-	return ({ id, title, target }: ReportFigureSource) => ({
-		description: `Show transactions for ${title}`,
+	return (figure: ReportFigureSource) => ({
+		description: `Show transactions for ${figure.title}`,
 		props: {
-			id,
-			"aria-current": openId === id || undefined,
-			onClick: () => open({ id, title, target }),
-			// Keeps a focused figure clear of the command bar and the drawer.
-			className:
-				openId !== null
-					? "scroll-mt-28 scroll-mb-[calc(45svh+1rem)]"
-					: undefined,
+			id: figure.id,
+			"aria-current": openId === figure.id || undefined,
+			onClick: () => open(figure),
+			className: openId !== null ? CLEAR_OF_DRAWER : undefined,
 		},
 	});
 }

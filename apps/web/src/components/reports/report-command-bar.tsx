@@ -38,6 +38,19 @@ const presetGroups = [
 	{ label: "Rolling windows", presets: REPORT_ROLLING_PRESETS },
 ] as const;
 
+/** Tells the page around the bar its height, for `CLEAR_OF_DRAWER` to leave. */
+function shareBarHeight(bar: HTMLElement | null) {
+	if (!bar) return;
+	const observer = new ResizeObserver(() =>
+		bar.parentElement?.style.setProperty(
+			"--report-bar-height",
+			`${bar.offsetHeight}px`,
+		),
+	);
+	observer.observe(bar);
+	return () => observer.disconnect();
+}
+
 /**
  * The controls every report shares, kept in view while the report scrolls. The
  * app shell looks for this `data-slot` to let the bar stick to the window.
@@ -59,7 +72,7 @@ export function ReportCommandBar({
 	onPeriodChange: (period: ReportPeriod) => void;
 	/** The menu that loads Saved Reports. */
 	savedReports: React.ReactNode;
-	/** The control that saves the report, for the members and reports that can. */
+	/** The control that saves the report, for the members who can. */
 	saveReport: React.ReactNode;
 	/** The filter control. */
 	filters: React.ReactNode;
@@ -69,11 +82,12 @@ export function ReportCommandBar({
 	spendFromGoal: React.ReactNode;
 	/** The control for what headline figures are compared with. */
 	comparison: React.ReactNode;
-	/** The control that downloads the report, on the reports that can be. */
+	/** The control that downloads the report. */
 	exportControl: React.ReactNode;
 }) {
 	return (
 		<section
+			ref={shareBarHeight}
 			data-slot="report-command-bar"
 			aria-label="Report controls"
 			className="sticky top-2 z-20 flex flex-wrap items-center gap-2 rounded-xl border bg-card/95 p-2 shadow-sm backdrop-blur"

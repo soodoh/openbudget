@@ -287,6 +287,106 @@ it("lets a Viewer load a report and explore, without a save control or changing 
 		.toMatchObject({ filters: FOOD_WITHOUT_STORE_B });
 });
 
+const spendingGroups = page.getByRole("combobox", {
+	name: "Group spending by",
+});
+const spendFromGoal = page.getByRole("checkbox", {
+	name: "Include Spend from Goal",
+});
+
+it("saves Cash Flow's grouping, dates, filters and Spend from Goal, and loads them back", async () => {
+	const { requests, urls } = stubReports({ mode: "forecast" });
+	await renderReportsPage("?report=cash_flow");
+	await spendingGroups.selectOptions("Flex Bucket");
+	await page.getByRole("button", { name: "Date preset: This Month" }).click();
+	await reportItem("Last 3 Months").click();
+	await setFilter("Payees", "Exclude Payee Store B");
+	await spendFromGoal.click();
+	await saveAs("Flow");
+	await expect.element(button("Saved Report: Flow")).toBeInTheDocument();
+	const setup = {
+		reportType: "cash_flow",
+		groupingMode: "flex_bucket",
+		period: { kind: "relative", preset: "last_3_months" },
+		filters: reportFiltersInput.parse({
+			exclude: { payeeIds: ["store-b"] },
+			includeSpendFromGoal: true,
+		}),
+	};
+	expect(sent(requests, "POST")).toEqual([
+		{ url: SAVED_REPORTS_URL, body: { ...setup, name: "Flow" } },
+	]);
+	expect(modified.elements()).toHaveLength(0);
+
+	await spendFromGoal.click();
+	await expect.element(modified).toBeVisible();
+	await spendFromGoal.click();
+	await expect.element(modified).not.toBeInTheDocument();
+	await spendingGroups.selectOptions("Group → Category");
+	await saveChanges.click();
+	await expect.element(modified).not.toBeInTheDocument();
+	expect(sent(requests, "PATCH")).toMatchObject([
+		{ body: { ...setup, groupingMode: "group_to_category" } },
+	]);
+
+	await spendingGroups.selectOptions("Category");
+	await spendFromGoal.click();
+	await tab("Net Worth").click();
+	await load("Flow");
+	await expect
+		.element(tab("Cash Flow"))
+		.toHaveAttribute("aria-selected", "true");
+	await expect.element(spendingGroups).toHaveValue("group_to_category");
+	await expect.element(spendFromGoal).toBeChecked();
+	await expect
+		.poll(() => lastQuery(urls(), "cash-flow"))
+		.toEqual({
+			preset: "last_3_months",
+			grouping: "group_to_category",
+			filters: {
+				include: {},
+				exclude: { payeeIds: ["store-b"] },
+				includeSpendFromGoal: true,
+			},
+			comparison: "prior_period",
+		});
+	expect(modified.elements()).toHaveLength(0);
+});
+
+it("lets a Viewer load a Cash Flow report, explore it and open its transactions, but not save", async () => {
+	const { requests } = stubReports({
+		role: "viewer",
+		savedReports: savedReportsStub([
+			saved({
+				name: "Flow",
+				reportType: "cash_flow",
+				groupingMode: "group_to_category",
+				filters: FOOD_WITHOUT_STORE_B,
+			}),
+		]),
+	});
+	await renderReportsPage();
+	await load("Flow");
+	await expect.element(spendingGroups).toHaveValue("group_to_category");
+	await spendingGroups.selectOptions("Category");
+	await expect.element(modified).toBeVisible();
+	await page.getByRole("button", { name: /^Acme: / }).click();
+	await expect
+		.element(page.getByRole("dialog", { name: "Transactions for Acme" }))
+		.toBeVisible();
+	for (const name of ["Save Report", "Save changes"]) {
+		expect(button(name).elements(), name).toHaveLength(0);
+	}
+	await page.getByRole("button", { name: /^Saved Report/ }).click();
+	await expect.element(reportItem(/^Flow/)).toBeVisible();
+	expect(
+		page.getByRole("menuitem", { name: "Manage Saved Reports" }).elements(),
+	).toHaveLength(0);
+	expect(
+		requests.mock.calls.filter(([, init]) => (init?.method ?? "GET") !== "GET"),
+	).toEqual([]);
+});
+
 it("returns Include current month and the comparison to their defaults on load", async () => {
 	stubReports({
 		savedReports: savedReportsStub([
@@ -320,10 +420,6 @@ it.each(["editor", "viewer"] as const)(
 	async (role) => {
 		stubReports({
 			role,
-			// Cash Flow can't be saved yet, so there is none to load.
-			savedReports: savedReportsStub([
-				saved({ name: "Flow", reportType: "cash_flow" }),
-			]),
 		});
 		await renderReportsPage();
 		await menuButton.click();

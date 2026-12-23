@@ -1,4 +1,5 @@
 import { useId } from "react";
+import { CASH_FLOW_DIAGRAM_ID } from "@/components/reports/cash-flow-sankey";
 import { useReportFigureButton } from "@/components/reports/report-figure";
 import type { CashFlowNode, CashFlowReport } from "@/lib/contracts/cash-flow";
 import { formatReportPercent } from "@/lib/contracts/report-presentation";
@@ -11,23 +12,6 @@ const KIND_SUBLABELS: Partial<Record<CashFlowNode["kind"], string>> = {
 	group: "Category Group",
 	savings: "Income not spent",
 };
-
-/**
- * What the Flow Breakdown lists: where the Cash Pool's money goes, and the
- * Deficit that tops it up.
- */
-export function cashFlowBreakdownNodes({
-	nodes,
-	links,
-}: Pick<CashFlowReport, "nodes" | "links">): CashFlowNode[] {
-	const poolId = nodes.find(({ kind }) => kind === "pool")?.id;
-	const fed = new Set(
-		links
-			.filter(({ sourceId }) => sourceId === poolId)
-			.map(({ targetId }) => targetId),
-	);
-	return nodes.filter(({ id, kind }) => kind === "deficit" || fed.has(id));
-}
 
 /**
  * The rows that stand for what the diagram points at: a row's own node, the row
@@ -105,6 +89,7 @@ export function CashFlowBreakdown({
 							id: `cash-flow-row-${node.id}`,
 							title: node.label,
 							target: node.drillDown,
+							chartId: CASH_FLOW_DIAGRAM_ID,
 						});
 						const sublabel = node.sublabel ?? KIND_SUBLABELS[node.kind];
 						return (

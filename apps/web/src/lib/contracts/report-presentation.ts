@@ -1,4 +1,5 @@
 /** Labels and figures that a report on screen and its export must share. */
+import type { CashFlowNode, CashFlowReport } from "./cash-flow";
 import {
 	DASHBOARD_ACCOUNT_FAMILIES,
 	type DashboardAccountFamily,
@@ -33,6 +34,23 @@ export function incomeRowName({
 	name,
 }: Pick<IncomeExpenseIncomeRow, "source" | "name">): string {
 	return name ?? (source === "payee" ? "No Payee" : "Uncategorized Income");
+}
+
+/**
+ * What the Flow Breakdown lists: where the Cash Pool's money goes, and the
+ * Deficit that tops it up.
+ */
+export function cashFlowBreakdownNodes({
+	nodes,
+	links,
+}: Pick<CashFlowReport, "nodes" | "links">): CashFlowNode[] {
+	const poolId = nodes.find(({ kind }) => kind === "pool")?.id;
+	const fed = new Set(
+		links
+			.filter(({ sourceId }) => sourceId === poolId)
+			.map(({ targetId }) => targetId),
+	);
+	return nodes.filter(({ id, kind }) => kind === "deficit" || fed.has(id));
 }
 
 export type NetWorthSide = "assets" | "liabilities";

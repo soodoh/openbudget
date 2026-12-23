@@ -350,6 +350,61 @@ describe("Fresh Start Saved Reports", () => {
 		expect(copy.filters.exclude.flexBuckets).toEqual(["fixed"]);
 	});
 
+	it.each([
+		{
+			targetMode: "zero_based",
+			groupings: ["category_group", "group_to_category"],
+			settings: {},
+		},
+		{
+			targetMode: "forecast",
+			groupings: ["flex_bucket", "group_to_category"],
+			settings: { includeSpendFromGoal: true },
+		},
+	] as const)(
+		"carries Cash Flow's Flex Bucket grouping and Spend from Goal only into Forecast Mode (to $targetMode)",
+		({ targetMode, groupings, settings }) => {
+			createSource("forecast");
+			const period = {
+				kind: "fixed",
+				startDate: "2026-03-01",
+				endDate: "2026-03-31",
+			} as const;
+			for (const groupingMode of [
+				"flex_bucket",
+				"group_to_category",
+			] as const) {
+				save(groupingMode, {
+					reportType: "cash_flow",
+					groupingMode,
+					period,
+					filters: {
+						include: { payeeIds: [null] },
+						includeSpendFromGoal: true,
+					},
+				});
+			}
+
+			const fresh = freshStart(targetMode);
+
+			expect(reports.list(fresh.id)).toMatchObject(
+				groupings.map((groupingMode) => ({
+					reportType: "cash_flow",
+					groupingMode,
+					period,
+				})),
+			);
+			for (const { filters } of storedReports(fresh.id)) {
+				expect(filters).toEqual(
+					reportFiltersInput.parse({
+						include: { payeeIds: [null] },
+						...settings,
+					}),
+				);
+			}
+		},
+	);
+
 	it("drops filters for specific members when Member Attribution is reset", () => {
 		createSource("zero_based");
 		save("Bo and shared", {

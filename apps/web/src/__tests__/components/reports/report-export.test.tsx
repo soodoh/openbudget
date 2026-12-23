@@ -90,6 +90,28 @@ it("exports Income vs. Expense with Include current month as it is shown", async
 		]);
 });
 
+it("exports Cash Flow by its own grouping, which other reports leave out", async () => {
+	const { urls } = await renderWithExports();
+	await page.getByRole("tab", { name: "Cash Flow" }).click();
+	await exportAs("CSV");
+	await page
+		.getByRole("combobox", { name: "Group spending by" })
+		.selectOptions("Group → Category");
+	await exportAs("TSV");
+	await page.getByRole("tab", { name: "Net Worth" }).click();
+	await exportAs("CSV");
+
+	await expect
+		.poll(urls)
+		.toEqual([
+			exportUrl("preset=this_month&report=cash_flow&format=csv"),
+			exportUrl(
+				"preset=this_month&report=cash_flow&format=tsv&cashFlowGrouping=group_to_category",
+			),
+			exportUrl("preset=this_month&report=net_worth&format=csv"),
+		]);
+});
+
 it("shows the server's refusal, until another report is chosen", async () => {
 	const { downloads } = await renderWithExports(() =>
 		Response.json({ error: EXPORTS_DISABLED_MESSAGE }, { status: 403 }),

@@ -348,6 +348,10 @@ const GROUPINGS = {
 	zero_based: ["payee"],
 	forecast: ["category", "payee"],
 } as const;
+const CASH_FLOW_GROUPINGS = {
+	zero_based: ["category_group", "category", "group_to_category"],
+	forecast: ["category_group", "category", "group_to_category", "flex_bucket"],
+} as const;
 const CASES = (["zero_based", "forecast"] as const).flatMap((mode) => [
 	{ mode, reportType: "spending_breakdown", groupingMode: null },
 	{ mode, reportType: "spending_trends", groupingMode: null },
@@ -357,7 +361,11 @@ const CASES = (["zero_based", "forecast"] as const).flatMap((mode) => [
 		groupingMode,
 	})),
 	{ mode, reportType: "net_worth", groupingMode: null },
-	{ mode, reportType: "cash_flow", groupingMode: null },
+	...CASH_FLOW_GROUPINGS[mode].map((groupingMode) => ({
+		mode,
+		reportType: "cash_flow",
+		groupingMode,
+	})),
 ]);
 
 it.each(CASES)(
@@ -386,6 +394,7 @@ it.each(CASES)(
 							payeeIds: [null, ids.storeB],
 						},
 						tagMatch: "all",
+						...(mode === "forecast" && { includeSpendFromGoal: true }),
 					};
 		const input = {
 			name: "Mine",
@@ -409,6 +418,20 @@ it.each(CASES)(
 		expect(await list(budgetId)).toEqual([saved]);
 	},
 );
+
+it("gives a Cash Flow report saved without a grouping the default one", async () => {
+	const { budgetId } = setupBudget("zero_based");
+	const { id } = await create(budgetId, {
+		reportType: "cash_flow",
+		groupingMode: "category",
+	});
+	// As the API stored it before Cash Flow groupings could be saved.
+	db.update(schema.savedReport).set({ groupingMode: null }).run();
+
+	expect(await list(budgetId)).toMatchObject([
+		{ id, reportType: "cash_flow", groupingMode: "category_group" },
+	]);
+});
 
 it("stores a preset or dates, never both, and who saved it", async () => {
 	const { budgetId } = setupBudget("zero_based");
@@ -477,6 +500,26 @@ it.each<[string, BudgetMode, Record<string, unknown>]>([
 		{ reportType: "net_worth", groupingMode: "category" },
 	],
 	[
+		"Cash Flow by Flex Bucket in Zero-Based Mode",
+		"zero_based",
+		{ reportType: "cash_flow", groupingMode: "flex_bucket" },
+	],
+	[
+		"Cash Flow by Payee",
+		"forecast",
+		{ reportType: "cash_flow", groupingMode: "payee" },
+	],
+	[
+		"Cash Flow without a grouping",
+		"forecast",
+		{ reportType: "cash_flow", groupingMode: null },
+	],
+	[
+		"Income vs. Expense by a Cash Flow grouping",
+		"forecast",
+		{ reportType: "income_expense", groupingMode: "category_group" },
+	],
+	[
 		"a Payee filter on Net Worth",
 		"forecast",
 		{ reportType: "net_worth", filters: { exclude: { payeeIds: [null] } } },
@@ -528,6 +571,35 @@ it("keeps Saved Reports, and what their filters name, inside their Budget", asyn
 	activeUserId = "outsider";
 	expect((await get(home.budgetId)).status).toBe(403);
 	expect((await post(home.budgetId, setup())).status).toBe(403);
+});
+
+it("lets only an Owner and an Editor change a Cash Flow report a Viewer can load", async () => {
+	const { budgetId } = setupBudget("forecast");
+	const input = setup({
+		reportType: "cash_flow",
+		groupingMode: "flex_bucket",
+		filters: { includeSpendFromGoal: true },
+	});
+	const { name: _, ...changes } = { ...input, groupingMode: "category" };
+	for (const role of ["owner", "editor"]) {
+		activeUserId = role;
+		const { id } = await (await post(budgetId, input)).json();
+		expect((await patch(budgetId, id, changes)).status).toBe(200);
+		expect((await reorder(budgetId, [id])).status).toBe(200);
+		expect((await remove(budgetId, id)).status).toBe(200);
+	}
+	const saved = await (await post(budgetId, input)).json();
+
+	activeUserId = "viewer";
+	expect((await post(budgetId, input)).status).toBe(403);
+	expect((await patch(budgetId, saved.id, changes)).status).toBe(403);
+	expect((await reorder(budgetId, [saved.id])).status).toBe(403);
+	expect((await remove(budgetId, saved.id)).status).toBe(403);
+	expect(await list(budgetId)).toEqual([saved]);
+	expect(saved).toMatchObject({
+		groupingMode: "flex_bucket",
+		filters: { includeSpendFromGoal: true },
+	});
 });
 
 it("lets an Owner save, and refuses a Viewer", async () => {

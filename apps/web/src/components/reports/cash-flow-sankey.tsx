@@ -1,4 +1,4 @@
-import { type ReactElement, useMemo } from "react";
+import { type KeyboardEvent, type ReactElement, use, useMemo } from "react";
 import {
 	layOutCashFlow,
 	type PlacedLink,
@@ -9,6 +9,11 @@ import {
 	SANKEY_WIDTH,
 } from "@/components/reports/cash-flow-layout";
 import {
+	CLEAR_OF_DRAWER,
+	ReportDrillDownContext,
+	useReportFigureButton,
+} from "@/components/reports/report-figure";
+import {
 	Tooltip,
 	TooltipContent,
 	TooltipTrigger,
@@ -17,11 +22,15 @@ import type { CashFlowReport } from "@/lib/contracts/cash-flow";
 import { formatReportPercent } from "@/lib/contracts/report-presentation";
 import { cn } from "@/lib/utils";
 
+export const CASH_FLOW_DIAGRAM_ID = "cash-flow-diagram";
+
 const LABEL_GAP = 10;
 /** About what fits beside a node; the tooltip and accessible name have it all. */
 const LABEL_LENGTH = 29;
 /** About what fits above a node when inner columns stand side by side. */
 const NARROW_LABEL_LENGTH = 16;
+
+const bandId = (id: string) => `cash-flow-band-${id}`;
 
 function shortLabel(label: string, length: number): string {
 	const characters = [...label];
@@ -50,8 +59,9 @@ function describeBand(
 /**
  * The Cash Flow Report as a Sankey diagram: income on the left, through the Cash
  * Pool and any Flex Buckets or Category Groups, to spending and Net Savings on
- * the right. Pointing at a node or ribbon, or focusing a node, dims everything
- * it isn't directly part of.
+ * the right. Pointing at a node or ribbon, or focusing it, dims everything it
+ * isn't directly part of, and clicking it opens its transactions. The diagram is
+ * smaller while they are open, and scrolls if it still doesn't fit above them.
  */
 export function CashFlowSankey({
 	report: { nodes, links, totalFlow },
@@ -68,30 +78,71 @@ export function CashFlowSankey({
 	activeId: string | null;
 	onActiveChange: (id: string | null) => void;
 }) {
-	const layout = useMemo(() => layOutCashFlow(nodes, links), [nodes, links]);
+	const { openId } = use(ReportDrillDownContext);
+	const compact = openId !== null;
+	const figureButton = useReportFigureButton();
+	const layout = useMemo(
+		() => layOutCashFlow(nodes, links, { compact }),
+		[nodes, links, compact],
+	);
 	const related = relatedIds(layout.links, activeId);
 	// A new report may no longer have what was pointed at.
 	const dims =
 		activeId !== null &&
 		[...layout.nodes, ...layout.links].some(({ id }) => id === activeId);
-	const band = (id: string) => ({
-		className: cn(
-			"outline-none transition-opacity motion-reduce:transition-none",
-			dims && !related.has(id) && "opacity-20",
-		),
-		onPointerEnter: () => onActiveChange(id),
-		onPointerLeave: () => onActiveChange(null),
-	});
+	/** Pointed at, or the one whose transactions are open. */
+	const isLit = (id: string) => activeId === id || openId === bandId(id);
+	const band = ({ id, label, drillDown }: PlacedNode | PlacedLink) => {
+		const { description, props } = figureButton({
+			id: bandId(id),
+			title: label,
+			target: drillDown,
+			chartId: CASH_FLOW_DIAGRAM_ID,
+		});
+		return {
+			...props,
+			role: "button",
+			tabIndex: 0,
+			"aria-description": description,
+			className: cn(
+				"cursor-pointer outline-none transition-opacity motion-reduce:transition-none",
+				dims && !related.has(id) && "opacity-20",
+			),
+			onKeyDown: (event: KeyboardEvent) => {
+				if (event.key !== "Enter" && event.key !== " ") return;
+				// Space would scroll the page.
+				event.preventDefault();
+				props.onClick();
+			},
+			onPointerEnter: () => onActiveChange(id),
+			onPointerLeave: () => onActiveChange(null),
+			onFocus: () => onActiveChange(id),
+			onBlur: () => onActiveChange(null),
+		};
+	};
 	const lastColumn = Math.max(...layout.nodes.map(({ column }) => column));
 
 	return (
-		<div className="overflow-x-auto">
+		<div
+			id={CASH_FLOW_DIAGRAM_ID}
+			className={cn(
+				"overflow-x-auto",
+				compact && [
+					CLEAR_OF_DRAWER,
+					"max-h-[max(8rem,calc(55svh-var(--report-bar-height,6rem)-2rem))] overflow-y-auto",
+				],
+			)}
+		>
 			{/* biome-ignore lint/a11y/useSemanticElements: an SVG is no fieldset. */}
 			<svg
 				role="group"
 				aria-label="Cash flow diagram"
 				viewBox={`0 0 ${SANKEY_WIDTH} ${layout.height}`}
-				className="h-auto w-full min-w-[640px]"
+				className={cn(
+					"h-auto w-full min-w-[640px]",
+					// No larger than its own units, so more of it fits.
+					compact && "mx-auto max-w-[720px]",
+				)}
 			>
 				<g className="fill-muted-foreground text-[11px] font-medium">
 					<text x={0} y={12}>
@@ -113,14 +164,12 @@ export function CashFlowSankey({
 							label={link.label}
 							description={description}
 							trigger={
-								// biome-ignore lint/a11y/noInteractiveElementToNoninteractiveRole: it only describes itself.
 								<path
-									{...band(link.id)}
-									role="img"
+									{...band(link)}
 									aria-label={description.name}
 									d={link.path}
 									fill={link.color}
-									fillOpacity={activeId === link.id ? 0.6 : 0.35}
+									fillOpacity={isLit(link.id) ? 0.6 : 0.35}
 								/>
 							}
 						/>
@@ -138,15 +187,7 @@ export function CashFlowSankey({
 							label={node.label}
 							description={description}
 							trigger={
-								// biome-ignore lint/a11y/noInteractiveElementToNoninteractiveRole: it only describes itself.
-								<g
-									{...band(node.id)}
-									role="img"
-									aria-label={description.name}
-									tabIndex={0}
-									onFocus={() => onActiveChange(node.id)}
-									onBlur={() => onActiveChange(null)}
-								>
+								<g {...band(node)} aria-label={description.name}>
 									<rect
 										x={node.x}
 										y={node.y}
@@ -154,7 +195,7 @@ export function CashFlowSankey({
 										height={node.height}
 										fill={node.color}
 										className={cn(
-											activeId === node.id && "stroke-foreground stroke-2",
+											isLit(node.id) && "stroke-foreground stroke-2",
 										)}
 									/>
 									<NodeLabel

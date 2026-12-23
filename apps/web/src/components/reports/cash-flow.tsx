@@ -1,10 +1,12 @@
 import { useId, useState } from "react";
 import {
 	CashFlowBreakdown,
-	cashFlowBreakdownNodes,
 	highlightedRowIds,
 } from "@/components/reports/cash-flow-breakdown";
-import { CashFlowSankey } from "@/components/reports/cash-flow-sankey";
+import {
+	CASH_FLOW_DIAGRAM_ID,
+	CashFlowSankey,
+} from "@/components/reports/cash-flow-sankey";
 import {
 	IsolateGroupPills,
 	isolatableGroups,
@@ -34,7 +36,10 @@ import {
 } from "@/lib/contracts/cash-flow";
 import type { BudgetMode } from "@/lib/contracts/common";
 import { reportSavingsRate } from "@/lib/contracts/report-comparison";
-import { formatReportPercent } from "@/lib/contracts/report-presentation";
+import {
+	cashFlowBreakdownNodes,
+	formatReportPercent,
+} from "@/lib/contracts/report-presentation";
 import { useCashFlow } from "@/lib/hooks/use-reports";
 import { cn } from "@/lib/utils";
 
@@ -430,6 +435,7 @@ function PositiveInflowPills({
 							id: `cash-flow-inflow-${categoryId}`,
 							title: categoryName,
 							target: drillDown,
+							chartId: CASH_FLOW_DIAGRAM_ID,
 						});
 						return (
 							<li key={categoryId} className="max-w-full">

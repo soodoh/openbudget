@@ -71,9 +71,14 @@ export function DrillDownDrawer({
 
 	useEffect(() => {
 		drawer.current?.focus({ preventScroll: true });
-		// The drawer may have opened over the figure it explains.
-		document.getElementById(figure.id)?.scrollIntoView({ block: "nearest" });
-	}, [figure.id]);
+		// The drawer may have opened over the figure it explains, or its chart.
+		const source = document.getElementById(figure.id);
+		const chart = figure.chartId && document.getElementById(figure.chartId);
+		if (chart) chart.scrollIntoView({ block: "nearest" });
+		if (!chart || chart.contains(source)) {
+			source?.scrollIntoView({ block: "nearest", inline: "nearest" });
+		}
+	}, [figure.id, figure.chartId]);
 
 	return (
 		<div
