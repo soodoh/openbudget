@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { db } from "@/db";
-import { requireBudgetAccess } from "@/lib/auth-middleware";
+import { requireCaughtUpBudget } from "@/lib/caught-up-budget";
 import { readReportComparison, respondWithReport } from "@/lib/report-route";
 import { ReportService } from "@/lib/services/report-service";
 
@@ -12,7 +12,7 @@ export const Route = createFileRoute(
 	server: {
 		handlers: {
 			GET: async ({ request, params }) => {
-				await requireBudgetAccess(request, params.budgetId, "viewer");
+				await requireCaughtUpBudget(request, params.budgetId, "viewer");
 				return respondWithReport(request, (period, filters, searchParams) =>
 					reportService.getNetWorth(
 						params.budgetId,

@@ -137,21 +137,23 @@ export class ScheduledTransactionService {
 		return toDtos(this.db, [requireSchedule(this.db, budgetId, scheduleId)])[0];
 	}
 
+	/**
+	 * Whether `catchUp` may have something to post, without writing. Never false
+	 * when it does; an overdue schedule on a closed account stays true.
+	 */
+	hasDue(budgetId: string, now = new Date()): boolean {
+		const { timezone } = requireBudget(this.db, budgetId);
+		const today = getTodayInTimezone(timezone, now);
+		return selectDueSchedules(this.db, budgetId, today).get() !== undefined;
+	}
+
 	catchUp(budgetId: string, now = new Date()): void {
 		this.db.transaction(
 			(tx) => {
 				const { timezone } = requireBudget(tx, budgetId);
 				const today = getTodayInTimezone(timezone, now);
 				const policy = loadReviewPolicy(tx, budgetId);
-				const due = selectSchedules(
-					tx,
-					budgetId,
-					and(
-						eq(scheduledTransaction.status, "active"),
-						eq(scheduledTransaction.autoPost, true),
-						lte(scheduledTransaction.nextDate, today),
-					),
-				).all();
+				const due = selectDueSchedules(tx, budgetId, today).all();
 				for (const schedule of due) {
 					let posting: ReturnType<typeof prepareOccurrence>;
 					try {
@@ -832,6 +834,19 @@ type ScheduleRow = ReturnType<
 	ReturnType<typeof selectSchedules>["all"]
 >[number];
 
+/** Active auto-post schedules whose next occurrence is on or before `today`. */
+function selectDueSchedules(db: Db, budgetId: string, today: Day) {
+	return selectSchedules(
+		db,
+		budgetId,
+		and(
+			eq(scheduledTransaction.status, "active"),
+			eq(scheduledTransaction.autoPost, true),
+			lte(scheduledTransaction.nextDate, today),
+		),
+	);
+}
+
 function toDto(
 	{ closed: _closed, ...row }: ScheduleRow,
 	tags: TagReference[],
@@ -1275,13 +1290,15 @@ function writeOccurrence(
 		reconciled: false,
 		reviewStatus: review.reviewStatus,
 		reviewerId: review.reviewerId,
-		scheduledTransactionId: schedule.id,
 		entryKind: "normal",
 	} as const;
-	const entries = [
+	const entries: (typeof transaction.$inferInsert)[] = [
 		{
 			...occurrence,
 			id: transactionId,
+			// Only this primary row: a transfer counterpart never resolves the
+			// occurrence on its own.
+			scheduledTransactionId: schedule.id,
 			accountId: account.id,
 			amount: schedule.amount,
 			payeeId: destination ? null : schedule.payeeId,

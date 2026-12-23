@@ -71,6 +71,7 @@ import {
 	insertAccount,
 	postSystemBalanceEntry,
 } from "@/lib/services/account-service";
+import { catchUpDuePostings } from "@/lib/services/due-postings";
 import { disableAutoInterest } from "@/lib/services/loan-account-profile";
 import {
 	type DbExecutor,
@@ -234,7 +235,10 @@ export class BankAccountLinkService {
 		const input = ledgerInput(linkBankAccountsInput, draft);
 		const connection = requireBankConnection(this.db, budgetId, connectionId);
 		const now = this.now();
-		const today = budgetToday(this.db, budgetId, now);
+		// Before `planLinks`, whose default Sync Start Date follows the account's
+		// latest transaction: posted later, a loan's interest could import twice.
+		const ledger = catchUpDuePostings(this.db, budgetId, now);
+		const { today } = ledger;
 		const planned = this.planLinks(budgetId, connection, input, today);
 
 		const opened = openCredentials(deps.vault(), connection);
@@ -324,7 +328,7 @@ export class BankAccountLinkService {
 								syncStartDate: link.syncStartDate,
 							})
 							.run();
-						disableAutoInterest(tx, accountId);
+						disableAutoInterest(tx, ledger, accountId);
 					}
 					// A new account's Starting Balance carries the bank's balance:
 					// before the sync for Balance Only (so no adjustment is needed),

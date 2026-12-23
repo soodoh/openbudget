@@ -258,7 +258,7 @@ describe("ScheduledTransactionService", () => {
 			({ accountId }) => accountId === "brokerage",
 		);
 		expect(cash).toMatchObject({
-			scheduledTransactionId: transfer.id,
+			scheduledTransactionId: null,
 			amount: 1500,
 			cleared: true,
 			tags: transfer.tags,
@@ -273,7 +273,7 @@ describe("ScheduledTransactionService", () => {
 			transferTransactionId: cash.id,
 		});
 		expect(brokerage).toMatchObject({
-			scheduledTransactionId: split.id,
+			scheduledTransactionId: null,
 			amount: 500,
 			cleared: false,
 			memo: "Savings",
@@ -805,6 +805,36 @@ describe("ScheduledTransactionService", () => {
 		expect(ledger.list("budget").transactions).toEqual([]);
 	});
 
+	it("keeps the schedule off the counterpart of a split transfer added to a posted transaction", () => {
+		const bill = service.create("budget", base);
+		const { transactionId } = service.postOccurrence(
+			"budget",
+			bill.id,
+			bill.nextDate,
+		);
+		const ledger = new TransactionService(db);
+		ledger.update("budget", transactionId, {
+			categoryId: null,
+			splits: [
+				{ amount: -1000, transferAccountId: "cash" },
+				{ amount: -500, categoryId: "rent" },
+			],
+		});
+
+		expect(
+			ledger
+				.list("budget")
+				.transactions.map(({ accountId, scheduledTransactionId }) => [
+					accountId,
+					scheduledTransactionId,
+				])
+				.sort(),
+		).toEqual([
+			["cash", null],
+			["checking", bill.id],
+		]);
+	});
+
 	it("lists schedules sharing a nextDate in creation order, not id order", () => {
 		const first = service.create("budget", { ...base, memo: "first" });
 		const second = service.create("budget", { ...base, memo: "second" });
@@ -1299,7 +1329,7 @@ describe("ScheduledTransactionService", () => {
 				payeeId: null,
 				date: "2024-01-31",
 				memo: "Sweep",
-				scheduledTransactionId: schedule.id,
+				scheduledTransactionId: null,
 				transferTransactionId: source.id,
 				tags: schedule.tags,
 			});

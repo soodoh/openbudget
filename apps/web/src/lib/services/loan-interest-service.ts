@@ -27,6 +27,14 @@ type DueLoan = ReturnType<typeof selectDueLoans>[number];
 export class LoanInterestService {
 	constructor(private readonly db: LedgerDb) {}
 
+	/** Whether `catchUp` has a due month to handle, without writing. */
+	hasDue(budgetId: string, now = new Date()): boolean {
+		const today = budgetValuationDate(this.db, budgetId, now);
+		return selectDueLoans(this.db, budgetId, today).some(
+			(loan) => findDueMonths(this.db, loan, today) !== null,
+		);
+	}
+
 	/**
 	 * One transaction for each due date after both the loan's
 	 * `interestStartsAfter` day and its `lastInterestPostedMonth`, up to today
@@ -78,22 +86,33 @@ function selectDueLoans(db: DbExecutor, budgetId: string, today: Day) {
 		.all();
 }
 
+/**
+ * The months still to post through `today`: each one after `handled`, up to
+ * `through`. Null when there are none, as when this month's due date is ahead.
+ */
+function findDueMonths(db: DbExecutor, loan: DueLoan, today: Day) {
+	// Only a loan from before auto-interest has no start day: the upgrade
+	// stamped its `updatedAt`, and it starts after that day.
+	const startsAfter =
+		loan.interestStartsAfter ??
+		budgetValuationDate(db, loan.budgetId, loan.updatedAt);
+	const beforeStart = lastDueMonth(startsAfter, loan.paymentDueDay);
+	const last = loan.lastInterestPostedMonth;
+	const handled = last && last > beforeStart ? last : beforeStart;
+	const through = lastDueMonth(today, loan.paymentDueDay);
+	return handled < through ? { startsAfter, handled, through } : null;
+}
+
 function postDueMonths(
 	tx: DbExecutor,
 	loan: DueLoan,
 	today: Day,
 	policy: ReviewPolicy,
 ): void {
-	// Only a loan from before auto-interest has no start day: the upgrade
-	// stamped its `updatedAt`, and it starts after that day.
-	const startsAfter =
-		loan.interestStartsAfter ??
-		budgetValuationDate(tx, loan.budgetId, loan.updatedAt);
-	const beforeStart = lastDueMonth(startsAfter, loan.paymentDueDay);
-	const last = loan.lastInterestPostedMonth;
-	let handled = last && last > beforeStart ? last : beforeStart;
-	const through = lastDueMonth(today, loan.paymentDueDay);
-	if (handled >= through) return;
+	const due = findDueMonths(tx, loan, today);
+	if (!due) return;
+	const { startsAfter, through } = due;
+	let { handled } = due;
 	while (handled < through) {
 		handled = addMonths(handled, 1);
 		postMonth(tx, loan, clampDayToMonth(handled, loan.paymentDueDay), policy);
