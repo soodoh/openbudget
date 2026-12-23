@@ -15,11 +15,13 @@ import {
 	compareStrategies,
 	type PayoffDebt,
 	type PayoffPlan,
+	ROLLOVER_STRATEGIES,
 	type RolloverStrategy,
 	type StrategyComparison,
 } from "@/lib/planning/loan-planner";
 import { cn } from "@/lib/utils";
 import { AddTermsButton } from "./add-terms-button";
+import { TimeMachine } from "./time-machine";
 import { type PlannerLoan, payoffTerms } from "./use-planner-loans";
 
 /** The Arena's item ID in the planner rail, which no account ID can be. */
@@ -44,11 +46,6 @@ export const DEFAULT_ARENA_INPUTS: ArenaInputs = {
  * no amount away under **Hide Amounts**.
  */
 const SLIDER_STOPS = 80;
-
-const ROLLOVER_STRATEGIES = [
-	"avalanche",
-	"snowball",
-] as const satisfies readonly RolloverStrategy[];
 
 type ComparedDebt = PayoffDebt & { name: string; isMortgage: boolean };
 
@@ -402,6 +399,12 @@ function Comparison({
 					))}
 				</CardContent>
 			</Card>
+			<TimeMachine
+				plans={plans}
+				debts={debts}
+				currentMonth={currentMonth}
+				currency={currency}
+			/>
 		</>
 	);
 }

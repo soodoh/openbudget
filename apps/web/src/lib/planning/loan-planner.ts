@@ -275,6 +275,11 @@ export function comparePayoffStrategies({
 /** The strategies that roll freed minimums over, as **Strategy Arena** compares them. */
 export type RolloverStrategy = Exclude<PayoffStrategy, "minimums">;
 
+export const ROLLOVER_STRATEGIES = [
+	"avalanche",
+	"snowball",
+] as const satisfies readonly RolloverStrategy[];
+
 export interface StrategyComparison {
 	/** Against Minimums Only; null when either plan is never debt-free. */
 	interestSaved: Record<RolloverStrategy, Minor | null>;
