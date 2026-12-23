@@ -425,6 +425,33 @@ console.log(z);`,
 		).toEqual(["lib/migration/commit.ts", "lib/services/split-lines.ts"]);
 	});
 
+	it("reads and classifies report lines only through report-lines", () => {
+		const calls = (name: string, source: string) =>
+			new RegExp(`(?<!function )\\b${name}\\s*\\(`).test(source);
+		expect(calls("classify", "return classify(line)")).toBe(true);
+		expect(calls("classify", "export function classify(line) {}")).toBe(false);
+		expect(calls("classify", 'import { classify } from "./classify";')).toBe(
+			false,
+		);
+
+		const reportsDir = join(servicesDir, "reports");
+		const callers = (name: string) =>
+			readdirSync(reportsDir)
+				.filter((file) =>
+					calls(name, readFileSync(join(reportsDir, file), "utf8")),
+				)
+				.sort();
+		expect(
+			callers("loadOnBudgetVisibleNormalLineItems"),
+			"Read a report's lines with loadReportLines, which applies its filters",
+		).toEqual(["report-lines.ts"]);
+		// Cash Flow's exclusions classify transfers that the loader leaves out.
+		expect(
+			callers("classifyReportLine"),
+			"Take a line's role from loadReportLines, which applies its filters",
+		).toEqual(["cash-flow-exclusions.ts", "report-lines.ts"]);
+	});
+
 	it("uses canonical contract constants instead of inline enum literals in schema.ts", () => {
 		const schemaSource = readFileSync(join(srcRoot, "db/schema.ts"), "utf8");
 		const inlineEnums = [...schemaSource.matchAll(/enum:\s*\[/g)];

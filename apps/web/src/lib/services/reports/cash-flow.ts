@@ -6,14 +6,12 @@ import {
 	type CashFlowGrouping,
 	type CashFlowLink,
 	type CashFlowNode,
-	type CashFlowPositiveInflow,
 	type CashFlowReport,
 } from "@/lib/contracts/cash-flow";
 import {
 	FLEX_BUCKET_LABELS,
 	FLEX_BUCKETS,
 	type FlexBucket,
-	type Minor,
 } from "@/lib/contracts/common";
 import { reportSavingsRate } from "@/lib/contracts/report-comparison";
 import type { ReportDateRange } from "@/lib/contracts/report-period";
@@ -26,13 +24,15 @@ import { loadForecastStructure } from "../forecast-structure";
 import {
 	type LedgerCategoryMeta,
 	type LedgerReadDb,
-	loadBudgetLedgerContext,
 	loadExpenseGroups,
-	loadOnBudgetVisibleNormalLineItems,
 } from "../ledger-line-items";
-import { classifyReportLine } from "./classify-report-line";
 import type { ReportFilter } from "./report-filter";
-import { positiveInflows } from "./spending-breakdown";
+import {
+	loadReportLines,
+	type NetFlow,
+	type NetFlows,
+	type ReportLine,
+} from "./report-lines";
 
 /** As in Income vs. Expense, and no Category Group's color. */
 const INCOME_COLOR = "var(--primary)";
@@ -44,14 +44,6 @@ const FLEX_BUCKET_COLORS: Record<FlexBucket, string> = {
 	non_monthly: "var(--series-7)",
 	flex: "var(--series-1)",
 };
-
-/** The lines of one Payee, Category or Category Group, netted. */
-interface Flow {
-	amount: Minor;
-	count: number;
-}
-/** Under a Payee, Category or Category Group ID; `null` is none. */
-type Flows = Map<string | null, Flow>;
 
 type Band = Omit<CashFlowNode, "column" | "percentOfFlow">;
 
@@ -78,34 +70,23 @@ export function computeCashFlow(
 	filter: ReportFilter,
 	grouping: CashFlowGrouping,
 ): Omit<CashFlowReport, "excludedCounts"> {
-	const { mode, categoryById } = loadBudgetLedgerContext(db, budgetId);
-	const income: Flows = new Map();
-	const expenses: Flows = new Map();
-	for (const line of loadOnBudgetVisibleNormalLineItems(
-		db,
-		budgetId,
-		startDate,
-		endDate,
-	).filter(filter.matchesLine)) {
-		const role = classifyReportLine(line, mode, categoryById, filter);
-		if (role === "income") {
-			const source = mode === "zero_based" ? line.payeeId : line.categoryId;
-			addFlow(income, source, { amount: line.amount, count: 1 });
-		} else if (role === "expense") {
-			addFlow(expenses, line.categoryId, { amount: -line.amount, count: 1 });
-		}
-	}
-	// Payees never appear here: a Zero-Based income line is always positive.
-	const leftOutIncome = dropNonPositive(income);
-	const leftOutExpenses = dropNonPositive(expenses);
+	const report = loadReportLines(db, budgetId, { startDate, endDate }, filter);
+	const { mode, categoryById } = report;
+	const incomeByCategory = report.netByCategory("income");
+	const { counted: expenses, leftOut: leftOutExpenses } =
+		report.netByCategory("expense");
+	const income =
+		mode === "zero_based"
+			? incomeByPayee(report.lines)
+			: incomeByCategory.counted;
 	const leftOutCategoryIds = [
-		...leftOutIncome.keys(),
+		...incomeByCategory.leftOut.keys(),
 		...leftOutExpenses.keys(),
 	];
 
 	const totals = {
-		income: sumFlows(income),
-		expenses: sumFlows(expenses),
+		income: sumFlows(income.values()),
+		expenses: sumFlows(expenses.values()),
 	};
 	const net = totals.income.amount - totals.expenses.amount;
 	const deficit = Math.max(0, -net);
@@ -172,42 +153,42 @@ export function computeCashFlow(
 			color: POOL_COLOR,
 			kind: "pool",
 		}),
-		positiveInflowCategories: netInflows(leftOutExpenses, categoryById),
+		positiveInflowCategories: report
+			.positiveInflowCategories()
+			.map((category) => ({
+				...category,
+				transactionCount: leftOutExpenses.get(category.categoryId)?.count ?? 0,
+				drillDown: {
+					role: "net_inflow",
+					filters: { include: { categoryIds: [category.categoryId] } },
+				},
+			})),
 	};
 }
 
-/** The Positive Inflow Categories among the expense Categories left out. */
-function netInflows(
-	leftOut: Flows,
-	categoryById: Map<string, LedgerCategoryMeta>,
-): CashFlowPositiveInflow[] {
-	const netExpense = new Map(
-		[...leftOut].map(([id, { amount }]) => [id, amount]),
-	);
-	return positiveInflows(netExpense, categoryById).map((category) => ({
-		...category,
-		transactionCount: leftOut.get(category.categoryId)?.count ?? 0,
-		drillDown: {
-			role: "net_inflow",
-			filters: { include: { categoryIds: [category.categoryId] } },
-		},
-	}));
+/**
+ * Zero-Based income under each Payee's ID; `null` is no Payee. Its lines are
+ * always positive, so no Payee is ever left out.
+ */
+function incomeByPayee(lines: readonly ReportLine[]): NetFlows {
+	const income = new Map<string | null, NetFlow>();
+	for (const { role, payeeId, amount } of lines) {
+		if (role === "income") addFlow(income, payeeId, { amount, count: 1 });
+	}
+	return income;
 }
 
-function addFlow(flows: Flows, id: string | null, { amount, count }: Flow) {
+function addFlow<Id>(
+	flows: Map<Id, NetFlow>,
+	id: Id,
+	{ amount, count }: NetFlow,
+) {
 	const flow = flows.get(id) ?? { amount: 0, count: 0 };
 	flows.set(id, { amount: flow.amount + amount, count: flow.count + count });
 }
 
-/** Removes the flows that net to nothing or less, and returns them. */
-function dropNonPositive(flows: Flows): Flows {
-	const dropped = new Map([...flows].filter(([, { amount }]) => amount <= 0));
-	for (const id of dropped.keys()) flows.delete(id);
-	return dropped;
-}
-
-function sumFlows(flows: Flows): Flow {
-	return [...flows.values()].reduce(
+function sumFlows(flows: Iterable<NetFlow>): NetFlow {
+	return [...flows].reduce(
 		(sum, { amount, count }) => ({
 			amount: sum.amount + amount,
 			count: sum.count + count,
@@ -228,7 +209,7 @@ function byAmount(a: Band, b: Band): number {
 function incomeBand(
 	id: string,
 	label: string,
-	{ amount, count }: Flow,
+	{ amount, count }: NetFlow,
 	filters: CashFlowDrillDownTarget["filters"],
 ): Band {
 	return {
@@ -244,7 +225,7 @@ function incomeBand(
 
 /** Forecast Mode income: each income Category, and Uncategorized Income. */
 function incomeCategoryBands(
-	income: Flows,
+	income: NetFlows,
 	categoryById: Map<string, LedgerCategoryMeta>,
 ): Band[] {
 	return [...income]
@@ -267,7 +248,7 @@ function incomeCategoryBands(
 }
 
 /** Zero-Based income (Ready to Assign): the top Payees, then Other Income. */
-function payeeBands(income: Flows, payeeNames: Map<string, string>): Band[] {
+function payeeBands(income: NetFlows, payeeNames: Map<string, string>): Band[] {
 	const ranked = [...income]
 		.map(([id, flow]) => ({
 			id,
@@ -294,7 +275,7 @@ function payeeBands(income: Flows, payeeNames: Map<string, string>): Band[] {
 			...incomeBand(
 				"other",
 				"Other Income",
-				sumFlows(new Map(rest.map(({ id, flow }) => [id, flow]))),
+				sumFlows(rest.map(({ flow }) => flow)),
 				{ exclude: { payeeIds: top.map(({ id }) => id) } },
 			),
 			sublabel: `${rest.length} smaller sources`,
@@ -318,7 +299,7 @@ function loadPayeeNames(
 
 /** Spending by Category or Category Group, with Uncategorized among them. */
 function expenseUses(
-	expenses: Flows,
+	expenses: NetFlows,
 	grouping: CashFlowGrouping,
 	categoryById: Map<string, LedgerCategoryMeta>,
 	groups: { id: string }[],
@@ -369,14 +350,14 @@ function expenseUses(
 /** One Category's net spending. */
 interface CategorySpending {
 	category: LedgerCategoryMeta;
-	flow: Flow;
+	flow: NetFlow;
 }
 
 function groupBands(
 	spending: CategorySpending[],
 	groupColor: (groupId: string) => string,
 ): Band[] {
-	const flows: Flows = new Map();
+	const flows = new Map<string, NetFlow>();
 	const names = new Map<string, string>();
 	for (const { category, flow } of spending) {
 		addFlow(flows, category.groupId, flow);
@@ -412,9 +393,7 @@ function flexBucketUses(
 			({ category }) => bucketByCategory.get(category.id) === bucket,
 		);
 		if (inBucket.length === 0) return [];
-		const total = sumFlows(
-			new Map(inBucket.map(({ category, flow }) => [category.id, flow])),
-		);
+		const total = sumFlows(inBucket.map(({ flow }) => flow));
 		const band: Band = {
 			id: `bucket:${bucket}`,
 			label: FLEX_BUCKET_LABELS[bucket],

@@ -9,23 +9,24 @@ export type LineRole = "income" | "expense" | "excluded";
 
 export interface ClassifyReportLineOptions {
 	/**
-	 * Counts **Spend from Goal** purchases as spending. By default they are
+	 * Counts **Spend from Goal** purchases as spending. Without it they are
 	 * excluded in **Forecast Mode**, so a Goal-funded purchase never inflates
 	 * **Actual**. **Zero-Based Mode** has no Goals, so it changes nothing there.
 	 */
-	includeSpendFromGoal?: boolean;
+	includeSpendFromGoal: boolean;
 }
 
 /**
  * The one place a ledger line is classified as income, expense or excluded
- * (ADR-0002). Every report and Forecast Actual use it. An inflow to an expense
- * Category stays `expense`, so it nets against spending as a refund.
+ * (ADR-0002). Reports reach it through `report-lines.ts`, and Forecast Actual
+ * calls it directly. An inflow to an expense Category stays `expense`, so it nets
+ * against spending as a refund.
  */
 export function classifyReportLine(
 	line: EffectiveLedgerLineItem,
 	mode: BudgetMode,
 	categoryById: Map<string, LedgerCategoryMeta>,
-	{ includeSpendFromGoal = false }: ClassifyReportLineOptions = {},
+	{ includeSpendFromGoal }: ClassifyReportLineOptions,
 ): LineRole {
 	if (mode === "forecast" && !includeSpendFromGoal && isSpendFromGoal(line)) {
 		return "excluded";

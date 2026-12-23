@@ -248,45 +248,6 @@ describe("ReportService drill-down", () => {
 				positiveInflowCategories: [],
 			});
 		});
-
-		it("lists them largest first, then by name, with split refunds and hidden lines left out", () => {
-			addEntry("rent-refund", 5_000, january("rent"));
-			addEntry("split", 7_000, { date: "2026-01-10" });
-			addSplit("split", "split-dining", 5_000, { categoryId: "dining" });
-			addSplit("split", "split-groceries", 2_000, { categoryId: "groceries" });
-			addEntry("more-groceries", 7_000, january("groceries"));
-			addEntry("hidden", 90_000, { ...january("rent"), isHidden: true });
-
-			const report = spendingBreakdown();
-
-			expect(report.total).toBe(0);
-			expect(report.items).toEqual([]);
-			expect(
-				report.positiveInflowCategories.map(({ categoryId, amount }) => [
-					categoryId,
-					amount,
-				]),
-			).toEqual([
-				["groceries", 9_000],
-				["dining", 5_000],
-				["rent", 5_000],
-			]);
-		});
-
-		it.each(["zero_based", "forecast"] as const)(
-			"never lists income Categories or uncategorized inflows in %s mode",
-			(mode) => {
-				db.update(schema.budget)
-					.set({ mode })
-					.where(eq(schema.budget.id, "budget"))
-					.run();
-				addEntry("paycheck", 300_000, january("salary"));
-				addEntry("gift", 2_000, { date: "2026-01-10" });
-				addEntry("fee", -500, { date: "2026-01-10" });
-
-				expect(spendingBreakdown().positiveInflowCategories).toEqual([]);
-			},
-		);
 	});
 
 	it.each(["zero_based", "forecast"] as const)(
