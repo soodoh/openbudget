@@ -588,6 +588,23 @@ describe("RecurringDetectionService", () => {
 			},
 		);
 
+		const BILLS_ON_THE_5TH = [
+			"2025-12-05",
+			"2026-01-05",
+			"2026-02-05",
+			"2026-03-05",
+			"2026-04-06",
+			"2026-05-05",
+		];
+		const BILLS_ON_THE_1ST = [
+			"2026-03-02",
+			"2026-04-01",
+			"2026-05-01",
+			"2026-06-01",
+			"2026-07-01",
+			"2026-08-03",
+			"2026-09-01",
+		];
 		it.each([
 			{
 				name: "bills on the 31st",
@@ -642,42 +659,93 @@ describe("RecurringDetectionService", () => {
 				oneOff: "2025-03-28",
 				today: "2025-08-05",
 			},
-		])(
-			"keeps the month-end bill, not a one-off row on the 28th: $name",
-			({ bills, oneOff, today }) => {
-				for (const [index, date] of bills.entries()) {
-					ledgerRow({ payeeId: "power", date, amount: -9_000 - index * 100 });
-				}
-				fee(oneOff);
-				const [candidate] = detect(new Date(`${today}T12:00:00Z`));
-				expect(candidate.history.map(({ date }) => date)).toEqual(bills);
-				expect(candidate.maxAmount).toBe(-9_000);
+			{
+				name: "bills on the 5th, one moved by a weekend",
+				bills: BILLS_ON_THE_5TH,
+				oneOff: "2026-05-06",
+				today: "2026-05-07",
 			},
-		);
-
-		const BILLS_ON_THE_5TH = [
-			"2025-12-05",
-			"2026-01-05",
-			"2026-02-05",
-			"2026-03-05",
-			"2026-04-06",
-			"2026-05-05",
-		];
-		const BILLS_ON_THE_1ST = [
-			"2026-03-02",
-			"2026-04-01",
-			"2026-05-01",
-			"2026-06-01",
-			"2026-07-01",
-			"2026-08-03",
-			"2026-09-01",
-		];
-		it.each([
-			{ bills: BILLS_ON_THE_5TH, oneOff: "2026-05-06", today: "2026-05-07" },
-			{ bills: BILLS_ON_THE_1ST, oneOff: "2026-09-02", today: "2026-09-05" },
-			{ bills: BILLS_ON_THE_1ST, oneOff: "2026-09-03", today: "2026-09-05" },
+			{
+				name: "bills on the 1st, two moved by weekends",
+				bills: BILLS_ON_THE_1ST,
+				oneOff: "2026-09-02",
+				today: "2026-09-05",
+			},
+			{
+				name: "bills on the 1st, two moved by weekends",
+				bills: BILLS_ON_THE_1ST,
+				oneOff: "2026-09-03",
+				today: "2026-09-05",
+			},
+			{
+				name: "bills every 28 days",
+				bills: [
+					"2026-01-05",
+					"2026-02-02",
+					"2026-03-02",
+					"2026-03-30",
+					"2026-04-27",
+					"2026-05-25",
+				],
+				oneOff: "2026-06-01",
+				today: "2026-06-02",
+			},
+			{
+				name: "bills every 29 days",
+				bills: [
+					"2026-01-05",
+					"2026-02-03",
+					"2026-03-04",
+					"2026-04-02",
+					"2026-05-01",
+					"2026-05-30",
+				],
+				oneOff: "2026-06-01",
+				today: "2026-06-02",
+			},
+			{
+				name: "bills every 30 days",
+				bills: [
+					"2026-05-01",
+					"2026-05-31",
+					"2026-06-30",
+					"2026-07-30",
+					"2026-08-29",
+					"2026-09-28",
+					"2026-10-28",
+				],
+				oneOff: "2026-10-30",
+				today: "2026-10-31",
+			},
+			{
+				name: "bills every 90 days",
+				bills: [
+					"2025-01-05",
+					"2025-04-05",
+					"2025-07-04",
+					"2025-10-02",
+					"2025-12-31",
+					"2026-03-31",
+				],
+				oneOff: "2026-04-03",
+				today: "2026-04-04",
+			},
+			{
+				name: "weekly bills, one moved by a holiday",
+				bills: [
+					"2026-04-20",
+					"2026-04-27",
+					"2026-05-04",
+					"2026-05-11",
+					"2026-05-18",
+					"2026-05-26",
+					"2026-06-01",
+				],
+				oneOff: "2026-06-02",
+				today: "2026-06-03",
+			},
 		])(
-			"keeps the on-time bill after a weekend moved one, not a one-off row on $oneOff",
+			"keeps every bill, not a one-off row on $oneOff: $name",
 			({ bills, oneOff, today }) => {
 				for (const [index, date] of bills.entries()) {
 					ledgerRow({ payeeId: "power", date, amount: -9_000 - index * 100 });

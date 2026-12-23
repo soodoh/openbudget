@@ -31,7 +31,6 @@ import {
 } from "../contracts/common";
 import type { DetectedRecurringCandidateDto } from "../contracts/recurring";
 import {
-	advanceScheduledDate,
 	averageIntervalDays,
 	getTodayInTimezone,
 	usesAnchorDay,
@@ -312,24 +311,54 @@ function daysFromAnchor(date: Day, anchorDay: number): number {
 	);
 }
 
+/** Days from `date` to the nearest of the dates `interval` days apart from `origin`. */
+function daysFromInterval(date: Day, origin: Day, interval: number): number {
+	const past = dayDistance(origin, date) % interval;
+	return Math.min(past, interval - past);
+}
+
+/** How many days a date falls from the nearest date a stream is due. */
+type DriftOf = (date: Day) => number;
+
 /**
- * The steadiest chain when a month-based `frequency` is due on `anchorDay`.
- * Other cadences have no anchor (null): each row is due one interval after the
- * one before it. Either way a row's drift depends on at most the row before
- * it, so the steadiest chain ending at each row is all that needs keeping.
+ * The due dates a stream of `rows` on `frequency` may follow: each row's day
+ * of month for month-based cadences, and every number of days the cadence
+ * allows (bills every 28 or 30 days are monthly too), counted from each row.
+ * All are measured from one fixed point, so one bill moved by a weekend
+ * doesn't move the dates the others are due.
  */
-function findAnchoredChain(
+function possibleDueDates(
+	rows: DetectionRow[],
+	frequency: DetectedRecurringFrequency,
+): DriftOf[] {
+	const dates = [...new Set(rows.map(({ date }) => date))];
+	const dueDates: DriftOf[] = [];
+	if (usesAnchorDay(frequency)) {
+		for (const anchorDay of new Set(dates.map(dayOfMonth))) {
+			dueDates.push((date) => daysFromAnchor(date, anchorDay));
+		}
+	}
+	const { minGap, maxGap } = CADENCES[frequency];
+	for (let interval = minGap; interval <= maxGap; interval++) {
+		for (const origin of dates) {
+			dueDates.push((date) => daysFromInterval(date, origin, interval));
+		}
+	}
+	return dueDates;
+}
+
+/**
+ * The steadiest chain on `frequency` for one choice of due dates. A row's
+ * drift doesn't depend on the rows before it, so the steadiest chain ending at
+ * each row is all that needs keeping.
+ */
+function findChainOnDueDates(
 	rows: DetectionRow[],
 	frequency: DetectedRecurringFrequency,
 	today: Day,
-	anchorDay: number | null,
+	driftOf: DriftOf,
 ): CadenceChain | null {
 	const { minGap, maxGap } = CADENCES[frequency];
-	const driftOf = (row: DetectionRow, previous: DetectionRow | null) => {
-		if (anchorDay !== null) return daysFromAnchor(row.date, anchorDay);
-		const expected = previous && advanceScheduledDate(previous.date, frequency);
-		return expected ? dayDistance(expected, row.date) : 0;
-	};
 	/** The steadiest chain ending at each row. */
 	const endingAt: (CadenceChain | null)[] = [];
 	for (const [index, row] of rows.entries()) {
@@ -339,7 +368,7 @@ function findAnchoredChain(
 				row,
 				previous: null,
 				skipped: index,
-				drift: driftOf(row, null),
+				drift: driftOf(row.date),
 				amountChange: 0,
 			});
 		}
@@ -352,7 +381,7 @@ function findAnchoredChain(
 				row,
 				previous,
 				skipped: previous.skipped + skipped,
-				drift: previous.drift + driftOf(row, previous.row),
+				drift: previous.drift + driftOf(row.date),
 				amountChange:
 					previous.amountChange + Math.abs(row.amount - previous.row.amount),
 			});
@@ -371,9 +400,7 @@ function findAnchoredChain(
 /**
  * The steadiest way to read `rows` (oldest first) as one stream on
  * `frequency` that isn't overdue today, leaving out only isolated rows: never
- * two in a row. The caller decides how many it may leave out. Month-based
- * cadences try each row's day of month as the due day, so one bill moved by a
- * weekend doesn't move the day the others are measured from. Between rows of
+ * two in a row. The caller decides how many it may leave out. Between rows of
  * one date that fit equally well, the later in `rows` stays.
  */
 function findCadenceChain(
@@ -381,14 +408,15 @@ function findCadenceChain(
 	frequency: DetectedRecurringFrequency,
 	today: Day,
 ): CadenceChain | null {
-	const anchorDays = usesAnchorDay(frequency)
-		? [...new Set(rows.map(({ date }) => dayOfMonth(date)))]
-		: [null];
-	return steadiest(
-		anchorDays.flatMap(
-			(anchorDay) => findAnchoredChain(rows, frequency, today, anchorDay) ?? [],
-		),
-	);
+	const chains: CadenceChain[] = [];
+	for (const driftOf of possibleDueDates(rows, frequency)) {
+		const chain = findChainOnDueDates(rows, frequency, today, driftOf);
+		// Due dates only choose which rows to leave out: with no chain, or none
+		// left out, the others give the same answer.
+		if (!chain || chain.skipped === 0) return chain;
+		chains.push(chain);
+	}
+	return steadiest(chains);
 }
 
 /** A chain's rows, oldest first. */
