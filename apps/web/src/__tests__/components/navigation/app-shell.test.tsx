@@ -285,6 +285,30 @@ it("scopes account names, totals and breadcrumbs to the newly selected budget wh
 	expect(router.state.location.pathname).toBe("/");
 });
 
+it.each([1280, 390])(
+	"centers the header divider beside the sidebar button at %ipx",
+	async (width) => {
+		stubWorkspaceFetch((url) => {
+			if (url === "/api/budgets") return Response.json(budgets);
+			if (url === "/api/budgets/a/accounts") return Response.json([]);
+			throw new Error(`Unexpected request ${url}`);
+		});
+		await renderShell(width);
+		const divider = page.getByRole("separator");
+		await expect.element(divider).toBeVisible();
+		const toggle = page
+			.getByRole("main")
+			.getByRole("button", { name: "Toggle Sidebar" });
+		const center = (element: Element) => {
+			const { top, height } = element.getBoundingClientRect();
+			return top + height / 2;
+		};
+
+		expect(divider.element().getBoundingClientRect().height).toBe(16);
+		expect(center(divider.element())).toBeCloseTo(center(toggle.element()), 0);
+	},
+);
+
 it("opens Account Settings from the user menu and names it in the breadcrumb", async () => {
 	stubWorkspaceFetch((url) => {
 		if (url === "/api/budgets") return Response.json(budgets);
