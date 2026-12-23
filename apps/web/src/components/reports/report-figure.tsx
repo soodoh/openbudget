@@ -21,9 +21,12 @@ export interface ReportFigureSource {
 	chartId?: string;
 }
 
+/** Sets the drawer's height, for it and for what has to stay clear of it. */
+export const DRAWER_HEIGHT = "[--report-drawer-height:max(45svh,14rem)]";
+
 /** Keeps what the drawer scrolls to clear of the command bar and the drawer. */
 export const CLEAR_OF_DRAWER =
-	"scroll-mt-[calc(var(--report-bar-height,6rem)+1rem)] scroll-mb-[calc(45svh+1rem)]";
+	"scroll-mt-[calc(var(--report-bar-height,6rem)+1rem)] scroll-mb-[calc(var(--report-drawer-height)+1rem)]";
 
 /** Opens the drawer, and names the figure it is showing. */
 export const ReportDrillDownContext = createContext<{

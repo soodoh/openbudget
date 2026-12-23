@@ -1,5 +1,5 @@
 import { useId } from "react";
-import { CASH_FLOW_DIAGRAM_ID } from "@/components/reports/cash-flow-sankey";
+import { rowFigure } from "@/components/reports/cash-flow-figures";
 import { useReportFigureButton } from "@/components/reports/report-figure";
 import type { CashFlowNode, CashFlowReport } from "@/lib/contracts/cash-flow";
 import { formatReportPercent } from "@/lib/contracts/report-presentation";
@@ -85,12 +85,7 @@ export function CashFlowBreakdown({
 						const {
 							description,
 							props: { onClick, className, ...button },
-						} = figureButton({
-							id: `cash-flow-row-${node.id}`,
-							title: node.label,
-							target: node.drillDown,
-							chartId: CASH_FLOW_DIAGRAM_ID,
-						});
+						} = figureButton(rowFigure(node));
 						const sublabel = node.sublabel ?? KIND_SUBLABELS[node.kind];
 						return (
 							// The button in it is the keyboard's way to the same click.

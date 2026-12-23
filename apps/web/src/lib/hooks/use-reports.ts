@@ -1,4 +1,9 @@
-import { hashKey, useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import {
+	hashKey,
+	skipToken,
+	useInfiniteQuery,
+	useQuery,
+} from "@tanstack/react-query";
 import {
 	type CashFlowGrouping,
 	type CashFlowReport,
@@ -70,6 +75,7 @@ function useComparedReport<T>(
 	comparison: ReportComparisonKind,
 	fallbackMessage: string,
 	setViewParams?: (params: URLSearchParams) => void,
+	options?: { refetchOnMount?: boolean },
 ) {
 	const reportKey = hashKey(queryKey.slice(0, -1));
 	return useQuery({
@@ -92,6 +98,7 @@ function useComparedReport<T>(
 				? previous
 				: undefined,
 		enabled: Boolean(budgetId),
+		...options,
 	});
 }
 
@@ -154,6 +161,7 @@ export function useCashFlow(
 	filters: ReportFilters,
 	grouping: CashFlowGrouping,
 	comparison: ReportComparisonKind,
+	options?: { refetchOnMount?: boolean },
 ) {
 	return useComparedReport<CashFlowReport>(
 		budgetId,
@@ -164,6 +172,7 @@ export function useCashFlow(
 		comparison,
 		"Failed to fetch cash flow report",
 		(params) => setCashFlowGroupingParam(params, grouping),
+		options,
 	);
 }
 
@@ -186,13 +195,14 @@ export function useNetWorth(
 
 /**
  * The ledger lines behind one figure, a page at a time. A new search keeps the
- * figure's previous rows until its own arrive; a new figure doesn't.
+ * figure's previous rows until its own arrive; a new figure doesn't. Asks for
+ * nothing while the `target` is `null`.
  */
 export function useReportDrillDown(
 	budgetId: string,
 	period: ReportPeriod,
 	filters: ReportFilters,
-	target: ReportDrillDownTargetInput,
+	target: ReportDrillDownTargetInput | null,
 	search: string,
 ) {
 	const queryKey = queryKeys.reportDrillDown(
@@ -206,14 +216,21 @@ export function useReportDrillDown(
 	return useInfiniteQuery({
 		queryKey,
 		initialPageParam: undefined as string | undefined,
-		queryFn: ({ pageParam }) => {
-			const params = reportParams(period, filters);
-			setReportDrillDownParams(params, { target, search, cursor: pageParam });
-			return fetchReport<ReportDrillDown>(
-				`/api/budgets/${budgetId}/reports/drill-down?${params}`,
-				"Failed to fetch the transactions behind this figure",
-			);
-		},
+		queryFn:
+			target === null
+				? skipToken
+				: ({ pageParam }: { pageParam: string | undefined }) => {
+						const params = reportParams(period, filters);
+						setReportDrillDownParams(params, {
+							target,
+							search,
+							cursor: pageParam,
+						});
+						return fetchReport<ReportDrillDown>(
+							`/api/budgets/${budgetId}/reports/drill-down?${params}`,
+							"Failed to fetch the transactions behind this figure",
+						);
+					},
 		getNextPageParam: ({ nextCursor }) => nextCursor ?? undefined,
 		placeholderData: (previous, previousQuery) =>
 			previousQuery &&

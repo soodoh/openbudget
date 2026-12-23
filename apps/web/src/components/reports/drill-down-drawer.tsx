@@ -18,6 +18,7 @@ import { REVIEW_STATUS_LABELS } from "@/lib/contracts/common";
 import type {
 	ReportDrillDownRole,
 	ReportDrillDownRow,
+	ReportDrillDownTargetInput,
 } from "@/lib/contracts/report-drill-down";
 import type { ReportFilters } from "@/lib/contracts/report-filters";
 import type { ReportPeriod } from "@/lib/contracts/report-period";
@@ -44,6 +45,9 @@ export function DrillDownDrawer({
 	period,
 	filters,
 	figure,
+	target = figure.target,
+	targetError = null,
+	gone = false,
 	onClose,
 }: {
 	budgetId: string;
@@ -51,18 +55,28 @@ export function DrillDownDrawer({
 	period: ReportPeriod;
 	filters: ReportFilters;
 	figure: ReportFigureSource;
+	/**
+	 * The figure's current target, for a report whose data can change it; `null`
+	 * while there is none.
+	 */
+	target?: ReportDrillDownTargetInput | null;
+	/** Why there is no current target. */
+	targetError?: Error | null;
+	/** The report has loaded without the figure. */
+	gone?: boolean;
 	onClose: () => void;
 }) {
 	const [search, setSearch] = useState("");
 	const term = search.trim();
 	const {
 		data,
-		error,
+		error: rowsError,
 		hasNextPage,
 		isFetchingNextPage,
 		isPlaceholderData,
 		fetchNextPage,
-	} = useReportDrillDown(budgetId, period, filters, figure.target, term);
+	} = useReportDrillDown(budgetId, period, filters, target, term);
+	const error = targetError ?? rowsError;
 	const money = useReportAmount(currency);
 	const titleId = useId();
 	const drawer = useRef<HTMLDivElement>(null);
@@ -90,7 +104,7 @@ export function DrillDownDrawer({
 			onKeyDown={(event) => {
 				if (event.key === "Escape") onClose();
 			}}
-			className="@container sticky bottom-0 z-10 mt-auto flex h-[45svh] min-h-56 min-w-0 flex-col rounded-t-xl border bg-card shadow-[0_-4px_16px_rgb(0_0_0/0.12)] outline-none focus-visible:border-ring"
+			className="@container sticky bottom-0 z-10 mt-auto flex h-(--report-drawer-height) min-w-0 flex-col rounded-t-xl border bg-card shadow-[0_-4px_16px_rgb(0_0_0/0.12)] outline-none focus-visible:border-ring"
 		>
 			<div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b px-3 py-2">
 				<h2
@@ -106,9 +120,7 @@ export function DrillDownDrawer({
 						className="order-2 text-sm tabular-nums"
 					>
 						<span className="text-muted-foreground">
-							{figure.target.role
-								? TOTAL_LABELS[figure.target.role]
-								: "Net"}{" "}
+							{target?.role ? TOTAL_LABELS[target.role] : "Net"}{" "}
 						</span>
 						<span className="font-semibold">{money(summary.total)}</span>
 					</p>
@@ -138,18 +150,23 @@ export function DrillDownDrawer({
 					>
 						{summary
 							? rowCountText(summary, term !== "")
-							: !error && "Loading…"}
+							: !error && !gone && "Loading…"}
 					</p>
 				</div>
 			</div>
-			{figure.target.role === "net_worth" && (
+			{target?.role === "net_worth" && (
 				<p className="border-b px-3 py-1.5 text-xs text-muted-foreground">
 					Valuation and snapshot changes have no transactions, so this total can
 					differ from the change in Net Worth.
 				</p>
 			)}
 			<div className="min-h-0 flex-1 overflow-auto">
-				{!summary ? (
+				{gone ? (
+					<p className="p-6 text-center text-sm text-muted-foreground">
+						This figure isn't in the report with these dates, filters and
+						grouping.
+					</p>
+				) : !summary ? (
 					error ? (
 						<div className="p-3">
 							<ReportError error={error} />

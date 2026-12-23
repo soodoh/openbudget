@@ -1,5 +1,9 @@
 import { type KeyboardEvent, type ReactElement, use, useMemo } from "react";
 import {
+	bandFigure,
+	CASH_FLOW_DIAGRAM_ID,
+} from "@/components/reports/cash-flow-figures";
+import {
 	layOutCashFlow,
 	type PlacedLink,
 	type PlacedNode,
@@ -22,15 +26,11 @@ import type { CashFlowReport } from "@/lib/contracts/cash-flow";
 import { formatReportPercent } from "@/lib/contracts/report-presentation";
 import { cn } from "@/lib/utils";
 
-export const CASH_FLOW_DIAGRAM_ID = "cash-flow-diagram";
-
 const LABEL_GAP = 10;
 /** About what fits beside a node; the tooltip and accessible name have it all. */
 const LABEL_LENGTH = 29;
 /** About what fits above a node when inner columns stand side by side. */
 const NARROW_LABEL_LENGTH = 16;
-
-const bandId = (id: string) => `cash-flow-band-${id}`;
 
 function shortLabel(label: string, length: number): string {
 	const characters = [...label];
@@ -91,14 +91,11 @@ export function CashFlowSankey({
 		activeId !== null &&
 		[...layout.nodes, ...layout.links].some(({ id }) => id === activeId);
 	/** Pointed at, or the one whose transactions are open. */
-	const isLit = (id: string) => activeId === id || openId === bandId(id);
-	const band = ({ id, label, drillDown }: PlacedNode | PlacedLink) => {
-		const { description, props } = figureButton({
-			id: bandId(id),
-			title: label,
-			target: drillDown,
-			chartId: CASH_FLOW_DIAGRAM_ID,
-		});
+	const isLit = (placed: PlacedNode | PlacedLink) =>
+		activeId === placed.id || openId === bandFigure(placed).id;
+	const band = (placed: PlacedNode | PlacedLink) => {
+		const { id } = placed;
+		const { description, props } = figureButton(bandFigure(placed));
 		return {
 			...props,
 			role: "button",
@@ -129,7 +126,7 @@ export function CashFlowSankey({
 				"overflow-x-auto",
 				compact && [
 					CLEAR_OF_DRAWER,
-					"max-h-[max(8rem,calc(55svh-var(--report-bar-height,6rem)-2rem))] overflow-y-auto",
+					"max-h-[max(5rem,calc(100svh-var(--report-drawer-height)-var(--report-bar-height,6rem)-2rem))] overflow-y-auto",
 				],
 			)}
 		>
@@ -169,7 +166,7 @@ export function CashFlowSankey({
 									aria-label={description.name}
 									d={link.path}
 									fill={link.color}
-									fillOpacity={isLit(link.id) ? 0.6 : 0.35}
+									fillOpacity={isLit(link) ? 0.6 : 0.35}
 								/>
 							}
 						/>
@@ -194,9 +191,7 @@ export function CashFlowSankey({
 										width={SANKEY_NODE_WIDTH}
 										height={node.height}
 										fill={node.color}
-										className={cn(
-											isLit(node.id) && "stroke-foreground stroke-2",
-										)}
+										className={cn(isLit(node) && "stroke-foreground stroke-2")}
 									/>
 									<NodeLabel
 										node={node}

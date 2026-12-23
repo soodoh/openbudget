@@ -10,6 +10,7 @@ import {
 	renderReportsPage,
 	stubReports,
 } from "@/__tests__/components/reports/reports-harness";
+import type { CashFlowNode, CashFlowReport } from "@/lib/contracts/cash-flow";
 import type { BudgetMode } from "@/lib/contracts/common";
 
 beforeEach(() => page.viewport(1280, 800));
@@ -505,14 +506,160 @@ it("asks for transactions under the report's filters, with Spend from Goal", asy
 	});
 });
 
+/** Each drill-down request's filters, dates and target, oldest first. */
+const drillDownQueries = (urls: string[]) =>
+	urls
+		.filter((url) => url.includes("/reports/drill-down?"))
+		.map((url) => {
+			const params = new URLSearchParams(url.split("?")[1]);
+			return {
+				preset: params.get("preset"),
+				filters: JSON.parse(params.get("filters") ?? "null"),
+				target: JSON.parse(params.get("target") ?? "null"),
+			};
+		});
+/** `report` with the drill-down target of the node called `id` replaced. */
+const withTarget = (
+	report: CashFlowReport,
+	id: string,
+	drillDown: CashFlowNode["drillDown"],
+): CashFlowReport => ({
+	...report,
+	nodes: report.nodes.map((node) =>
+		node.id === id ? { ...node, drillDown } : node,
+	),
+});
+async function excludeStoreB(filters = "Filters") {
+	await page.getByRole("button", { name: filters, exact: true }).click();
+	await page.getByRole("button", { name: /^Payees/ }).click();
+	await page.getByRole("button", { name: "Exclude Payee Store B" }).click();
+	await userEvent.keyboard("{Escape}");
+	await expect
+		.element(page.getByLabelText("Search filters"))
+		.not.toBeInTheDocument();
+}
+
+it("asks for the open band's new target when the filters or dates change it", async () => {
+	const excluding = (...payeeIds: string[]) => ({
+		role: "income" as const,
+		filters: { exclude: { payeeIds } },
+	});
+	const { urls } = await openCashFlow(
+		(params) =>
+			withTarget(
+				WORKED_EXAMPLE,
+				"income:other",
+				params.get("preset") === "last_month"
+					? excluding("coda")
+					: params.has("filters")
+						? excluding("beta")
+						: excluding("acme"),
+			),
+		"zero_based",
+	);
+	await node("Other Income").click();
+	const total = drawer.getByTestId("drill-down-total");
+	await expect.element(total).toBeVisible();
+	// The drawer reads the report on screen; it doesn't fetch it again.
+	expect(
+		urls().filter((url) => url.includes("/reports/cash-flow?")),
+	).toHaveLength(1);
+
+	await excludeStoreB();
+	await expect.poll(() => drillDownQueries(urls())).toHaveLength(2);
+	await page.getByRole("button", { name: "Date preset: This Month" }).click();
+	await page.getByRole("menuitemradio", { name: "Last Month" }).click();
+	await expect.poll(() => drillDownQueries(urls())).toHaveLength(3);
+	await expect.element(total).toBeVisible();
+
+	const filters = { include: {}, exclude: { payeeIds: ["store-b"] } };
+	// No request pairs an old target with new filters or dates.
+	expect(drillDownQueries(urls())).toEqual([
+		{ preset: "this_month", filters: null, target: excluding("acme") },
+		{ preset: "this_month", filters, target: excluding("beta") },
+		{ preset: "last_month", filters, target: excluding("coda") },
+	]);
+	await expect
+		.element(node("Other Income"))
+		.toHaveAttribute("aria-current", "true");
+});
+
+it("asks for the Cash Pool's new target when Spend from Goal changes it", async () => {
+	const leavingOut = { filters: { exclude: { categoryIds: ["clothing"] } } };
+	const { urls } = await openCashFlow((params) =>
+		params.get("filters")?.includes("includeSpendFromGoal")
+			? makeFlexCashFlow(true)
+			: withTarget(makeFlexCashFlow(false), "pool", leavingOut),
+	);
+	await node("Cash Pool").click();
+	await expect.element(drawer).toBeVisible();
+	await spendFromGoal.click();
+	await expect.poll(() => drillDownQueries(urls())).toHaveLength(2);
+	expect(drillDownQueries(urls())).toMatchObject([
+		{ filters: null, target: leavingOut },
+		{ filters: { includeSpendFromGoal: true }, target: {} },
+	]);
+	expect(drillDownQueries(urls())[1].target).toEqual({});
+});
+
+it("says when a change removes the open band, and lists it again once it is back", async () => {
+	const { urls } = await openCashFlow(
+		(params) => (params.has("filters") ? DEFICIT : WORKED_EXAMPLE),
+		"zero_based",
+	);
+	await node("Other Income").click();
+	const total = drawer.getByTestId("drill-down-total");
+	await expect.element(total).toBeVisible();
+
+	await excludeStoreB();
+	const gone = drawer.getByText(
+		"This figure isn't in the report with these dates, filters and grouping.",
+	);
+	await expect.element(gone).toBeVisible();
+	await expect.element(total).not.toBeInTheDocument();
+	await expect.element(drawer.getByRole("status")).toHaveTextContent("");
+	expect(drillDownQueries(urls())).toHaveLength(1);
+
+	await excludeStoreB("Filters 1 active");
+	await expect.element(total).toBeVisible();
+	await expect.element(gone).not.toBeInTheDocument();
+
+	await excludeStoreB();
+	await expect.element(gone).toBeVisible();
+	await page.getByRole("button", { name: "Close transactions" }).click();
+	await expect
+		.element(page.getByRole("tabpanel", { name: "Cash Flow" }))
+		.toHaveFocus();
+});
+
+it("shows the report's error in the drawer instead of loading forever", async () => {
+	const { requests } = await openCashFlow(WORKED_EXAMPLE, "zero_based");
+	await node("Other Income").click();
+	await expect.element(drawer.getByTestId("drill-down-total")).toBeVisible();
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async (url: string) =>
+			url.includes("/reports/cash-flow?")
+				? Response.json({ error: "Payee not found" }, { status: 404 })
+				: requests(url),
+		),
+	);
+	await excludeStoreB();
+	await expect
+		.element(drawer.getByRole("alert"))
+		.toHaveTextContent("Payee not found");
+});
+
 it.each([
-	[1280, 800],
-	[1280, 600],
-	[390, 844],
-	[360, 640],
+	[1280, 800, 120],
+	[1280, 600, 120],
+	// Too short for a drawer of 45% to reach its least height.
+	[1280, 440, 80],
+	[390, 844, 120],
+	[360, 640, 120],
 ])(
 	"keeps the diagram between the command bar and the drawer at %ix%i, whatever is clicked",
-	async (width, height) => {
+	async (width, height, leastCanvas) => {
 		await renderReportsInShell(width, {
 			height,
 			reportType: "cash_flow",
@@ -543,7 +690,7 @@ it.each([
 			expect(canvas().bottom, name).toBeLessThanOrEqual(
 				drawer.element().getBoundingClientRect().top,
 			);
-			expect(canvas().height, name).toBeGreaterThanOrEqual(120);
+			expect(canvas().height, name).toBeGreaterThanOrEqual(leastCanvas);
 			expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
 		}
 	},

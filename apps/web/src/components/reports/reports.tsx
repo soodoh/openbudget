@@ -4,6 +4,7 @@ import {
 	CashFlow,
 	CashFlowGroupingSelect,
 } from "@/components/reports/cash-flow";
+import { CashFlowDrillDown } from "@/components/reports/cash-flow-drill-down";
 import { DrillDownDrawer } from "@/components/reports/drill-down-drawer";
 import { IncomeExpense } from "@/components/reports/income-expense";
 import { NetWorth } from "@/components/reports/net-worth";
@@ -11,6 +12,7 @@ import { ReportCommandBar } from "@/components/reports/report-command-bar";
 import { ReportComparisonSelect } from "@/components/reports/report-comparison";
 import { ReportExportMenu } from "@/components/reports/report-export-menu";
 import {
+	DRAWER_HEIGHT,
 	ReportDrillDownContext,
 	type ReportFigureSource,
 } from "@/components/reports/report-figure";
@@ -167,6 +169,15 @@ export function Reports({
 	);
 	const activePanel = useRef<HTMLDivElement>(null);
 
+	const drawerProps = drillDown && {
+		budgetId,
+		currency,
+		period,
+		filters,
+		figure: drillDown.figure,
+		onClose: closeDrillDown,
+	};
+
 	function closeDrillDown() {
 		// A filter may have removed the figure since it was clicked.
 		const figure = openId === null ? null : document.getElementById(openId);
@@ -197,6 +208,7 @@ export function Reports({
 		<div
 			className={cn(
 				"mx-auto max-w-6xl space-y-5",
+				DRAWER_HEIGHT,
 				// Fills the page under the app header, so the drawer sits at its bottom.
 				drillDown &&
 					"flex min-h-[calc(100svh-5.5rem)] flex-col md:min-h-[calc(100svh-6.5rem)]",
@@ -359,17 +371,17 @@ export function Reports({
 					</Tabs.Panel>
 				))}
 			</Tabs.Root>
-			{drillDown && (
-				<DrillDownDrawer
-					key={drillDown.opening}
-					budgetId={budgetId}
-					currency={currency}
-					period={period}
-					filters={filters}
-					figure={drillDown.figure}
-					onClose={closeDrillDown}
-				/>
-			)}
+			{drawerProps &&
+				(tab.type === "cash_flow" ? (
+					<CashFlowDrillDown
+						key={drillDown.opening}
+						{...drawerProps}
+						grouping={cashFlowGrouping}
+						comparison={comparison}
+					/>
+				) : (
+					<DrillDownDrawer key={drillDown.opening} {...drawerProps} />
+				))}
 		</div>
 	);
 }
