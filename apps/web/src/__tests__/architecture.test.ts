@@ -147,6 +147,39 @@ function findStartupImportProblems(
 	return problems;
 }
 
+const budgetRoutesDir = join(srcRoot, "routes/api/budgets");
+
+// GET routes that answer without posting what is due first, relative to
+// `$budgetId/`. None of them shows a balance, spending or the Review Queue.
+const READS_WITHOUT_CATCH_UP = [
+	"$budgetId.ts",
+	"accounts/$accountId.snapshots.ts",
+	"attachments/$attachmentId.ts",
+	"bank-sync/index.ts",
+	"bank-sync/pending/index.ts",
+	"dashboard/preferences.ts",
+	"focused-views/index.ts",
+	"imports/mappings.ts",
+	"investments/$accountId.holdings.ts",
+	"investments/$accountId.transactions.ts",
+	"invites/index.ts",
+	"market-data.ts",
+	"members/index.ts",
+	"payees/$payeeId.ts",
+	"payees/index.ts",
+	"recent-moves.ts",
+	"rules/index.ts",
+	"rules/matches.ts",
+	"saved-reports/index.ts",
+	"scheduled-transactions/$scheduleId.link-candidates.ts",
+	"starred-accounts.ts",
+	"tags/$tagId.ts",
+	"tags/index.ts",
+	"targets/index.ts",
+	"transactions/$transactionId.attachments.ts",
+	"transactions/$transactionId.ts",
+];
+
 // Component visual specs capture through this helper, relative to `visual/`.
 const CAPTURE_HELPER = "capture.ts";
 
@@ -483,6 +516,42 @@ console.log(z);`,
 			// into a new Budget, so no Transaction Rules and no Payee learning.
 			"lib/migration/commit.ts": 1,
 		});
+	});
+
+	it("catches up due postings before every in-app read, except the listed ones", () => {
+		const readsWithoutCatchUp: string[] = [];
+		for (const file of readdirSync(budgetRoutesDir, { recursive: true })) {
+			const path = String(file).replaceAll("\\", "/");
+			if (!path.startsWith("$budgetId") || !path.endsWith(".ts")) continue;
+			const source = readFileSync(join(budgetRoutesDir, path), "utf8");
+			if (
+				/\bGET\s*[:(]/.test(source) &&
+				!source.includes("requireCaughtUpBudget(")
+			) {
+				readsWithoutCatchUp.push(path.replace(/^\$budgetId\//, ""));
+			}
+		}
+		expect(
+			readsWithoutCatchUp.sort(),
+			"An in-app GET that shows ledger-derived figures must call requireCaughtUpBudget (lib/caught-up-budget.ts), or it leaves out what is due. Otherwise list it in READS_WITHOUT_CATCH_UP, and remove it from there once it catches up.",
+		).toEqual([...READS_WITHOUT_CATCH_UP].sort());
+	});
+
+	it("keeps the due-postings catch-up out of /api/v1", () => {
+		const apiV1Dir = join(srcRoot, "lib/api-v1");
+		const offenders = readdirSync(apiV1Dir, { recursive: true })
+			.map((file) => String(file).replaceAll("\\", "/"))
+			.filter(
+				(path) =>
+					/\.tsx?$/.test(path) &&
+					/["'/](?:due-postings|caught-up-budget)["']/.test(
+						readFileSync(join(apiV1Dir, path), "utf8"),
+					),
+			);
+		expect(
+			offenders,
+			"Posting what is due writes to the ledger and advances the Budget Revision, which a `read` token must not do (ADR-0008). The server's scheduled tick or the next in-app load posts it.",
+		).toEqual([]);
 	});
 
 	it("finds visual captures that bypass the shared helpers", () => {

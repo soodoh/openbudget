@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
+import { makeAccount } from "../../account-fixture";
 import {
 	registerApi as api,
 	makeAttachment,
 	makeTransaction,
+	registerBudgetId,
 	renderRegister,
 	stubRegisterApi,
 } from "./register-harness";
@@ -23,10 +25,11 @@ const png = () => new File([PNG_BYTES], "receipt.png", { type: "image/png" });
 const pdf = () =>
 	new File([PDF_BYTES], "invoice.pdf", { type: "application/pdf" });
 
-async function openPanel() {
-	await page
-		.getByRole("button", { name: "Attachments for Hardware Store" })
-		.click();
+const addButton = () =>
+	page.getByRole("button", { name: "Add attachment for Hardware Store" });
+
+async function openPanel(trigger = addButton()) {
+	await trigger.click();
 	return page.getByRole("dialog", { name: "Attachments" });
 }
 
@@ -109,7 +112,12 @@ describe("Register Attachments panel", () => {
 			},
 		});
 		renderRegister();
-		const panel = await openPanel();
+		const badge = page.getByRole("button", {
+			name: "2 attachments for Hardware Store",
+		});
+		await expect.element(badge).toBeVisible();
+		await expect.element(addButton()).not.toBeInTheDocument();
+		const panel = await openPanel(badge);
 
 		await expect.element(panel.getByText("receipt.png")).toBeVisible();
 		await expect.element(panel.getByText("2 KiB")).toBeVisible();
@@ -132,6 +140,28 @@ describe("Register Attachments panel", () => {
 		await expect
 			.element(panel.getByRole("button", { name: /^Delete / }))
 			.not.toBeInTheDocument();
+	});
+
+	it("lets an Editor add an Attachment to a row on a closed account", async () => {
+		const { attachmentUploads } = stubRegisterApi("editor", [tx], {
+			accounts: [
+				makeAccount({
+					id: tx.accountId,
+					budgetId: registerBudgetId,
+					name: "Checking",
+					type: "checking",
+					closed: true,
+				}),
+			],
+		});
+		renderRegister();
+		const panel = await openPanel();
+
+		await userEvent.upload(panel.getByLabelText("Choose files to attach"), [
+			png(),
+		]);
+		await expect.element(panel.getByText("receipt.png")).toBeVisible();
+		expect(attachmentUploads.map((file) => file.name)).toEqual(["receipt.png"]);
 	});
 
 	it.each([

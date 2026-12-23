@@ -400,10 +400,12 @@ the price and FX rate caches.
 
 Tests build an older backup with `backupAtVersion(backup, version)`
 (`__tests__/lib/backup-format-contract.ts`), which keeps the envelope and only
-the sections `BACKUP_FORMAT_CONTRACTS[version]` froze, not by deleting sections
-by hand. A damaged-file test adds that one deliberate change: it deletes the
-section it means to drop, or copies back the newer section it means to smuggle
-in. A new version then needs no edits to the older-version fixtures.
+the sections and row fields `BACKUP_FORMAT_CONTRACTS[version]` froze, not by
+deleting newer sections or fields by hand. Newer fields are removed inside JSON
+columns too, where the contract lists their paths. A damaged-file test adds that
+one deliberate change: it deletes the section it means to drop, or copies back
+the newer section it means to smuggle in. A new version then needs no edits to
+the older-version fixtures.
 
 Restore applies the app's Target rules, not copies of them.
 `isAcceptedTargetDefinition` (`lib/planning/target-definition.ts`) runs a
@@ -449,7 +451,9 @@ Scheduled Transactions come back whole: splits, tags, transfers, `status`,
 `nextDate` and `autoPost`, plus the posting history
 (`scheduledTransactionOccurrences`, including skipped and linked occurrences
 and the transaction a linked one points at) and each posted transaction's
-`scheduledTransactionId`. Occurrences restore after transactions, since a
+`scheduledTransactionId`. Only a posting's primary row names its schedule;
+older backups also name it on the transfer counterparts, which
+`dropCounterpartScheduleLinks` clears without a warning. Occurrences restore after transactions, since a
 linked one refers to a transaction. The posting history is what stops the lazy catch-up
 (`ScheduledTransactionService.catchUp`) from posting an occurrence that already
 posted. A file older than the posting history restores its schedules with an

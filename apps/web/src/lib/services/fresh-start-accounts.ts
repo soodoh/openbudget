@@ -16,6 +16,7 @@ import {
 	isHoldingsValuedAccount,
 } from "@/lib/contracts/investments";
 import type { LoanTerms } from "@/lib/contracts/loans";
+import type { CaughtUpLedger } from "./due-postings";
 import { requireFreshStartOwner } from "./forecast-fresh-start";
 import { loanTermsColumns } from "./loan-account-profile";
 import type { DbExecutor } from "./payee-service";
@@ -44,14 +45,15 @@ export interface AccountCarryOver {
  * and cash settlement balance, and any leftover ledger balance stays behind.
  * Every other account, `Balance Only` ones included, keeps its ledger balance,
  * and inactive Holdings stay behind. A **Loan Account** also keeps its terms.
- * The one rule behind both the review step and the copy.
+ * The one rule behind both the review step and the copy. Interest on the copy
+ * starts after today, so the source's `ledger` must already hold what is due.
  */
 export function readAccountCarryOvers(
 	db: DbExecutor,
-	sourceBudgetId: string,
+	ledger: CaughtUpLedger,
 ): AccountCarryOver[] {
 	const openAccounts = and(
-		eq(financialAccount.budgetId, sourceBudgetId),
+		eq(financialAccount.budgetId, ledger.budgetId),
 		eq(financialAccount.closed, false),
 	);
 	const holdingsByAccount = new Map<
@@ -134,11 +136,11 @@ export function readAccountCarryOvers(
  */
 export function readFreshStartInvestmentAccounts(
 	db: DbExecutor,
-	sourceBudgetId: string,
+	ledger: CaughtUpLedger,
 	actorRole: BudgetRole,
 ): FreshStartInvestmentAccount[] {
 	requireFreshStartOwner(actorRole);
-	return readAccountCarryOvers(db, sourceBudgetId)
+	return readAccountCarryOvers(db, ledger)
 		.filter(({ account }) => isInvestmentAccountType(account.type))
 		.map(({ account, holdings, openingBalance }) => ({
 			accountId: account.id,

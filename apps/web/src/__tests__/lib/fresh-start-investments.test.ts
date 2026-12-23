@@ -4,6 +4,7 @@ import * as schema from "@/db/schema";
 import type { BudgetMode } from "@/lib/contracts/common";
 import { AccountService } from "@/lib/services/account-service";
 import { BudgetService } from "@/lib/services/budget-service";
+import { catchUpDuePostings } from "@/lib/services/due-postings";
 import { ExportService } from "@/lib/services/export-service";
 import { readFreshStartInvestmentAccounts } from "@/lib/services/fresh-start-accounts";
 import { InvestmentService } from "@/lib/services/investment-service";
@@ -179,7 +180,13 @@ describe("Fresh Start and Investment Accounts", () => {
 			const { budgetId, rothId, old401kId } = await seedSource(from);
 			const before = backupOf(budgetId);
 
-			expect(readFreshStartInvestmentAccounts(db, budgetId, "owner")).toEqual([
+			expect(
+				readFreshStartInvestmentAccounts(
+					db,
+					catchUpDuePostings(db, budgetId),
+					"owner",
+				),
+			).toEqual([
 				{
 					accountId: rothId,
 					name: "Roth IRA",
@@ -300,10 +307,11 @@ describe("Fresh Start and Investment Accounts", () => {
 		const { id } = budgets.create("owner", { name: "Cash only" });
 		accounts.create(id, { name: "Checking", type: "checking" }, "owner");
 
-		expect(readFreshStartInvestmentAccounts(db, id, "owner")).toEqual([]);
+		const ledger = catchUpDuePostings(db, id);
+		expect(readFreshStartInvestmentAccounts(db, ledger, "owner")).toEqual([]);
 		for (const role of ["editor", "viewer"] as const)
-			expect(() => readFreshStartInvestmentAccounts(db, id, role)).toThrowError(
-				expect.objectContaining({ status: 403 }),
-			);
+			expect(() =>
+				readFreshStartInvestmentAccounts(db, ledger, role),
+			).toThrowError(expect.objectContaining({ status: 403 }));
 	});
 });

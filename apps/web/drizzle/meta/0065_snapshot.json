@@ -1,8 +1,8 @@
 {
+  "id": "12901416-230d-44a5-bded-1a90f2639fe6",
+  "prevId": "38f42316-5391-4657-889d-cebb657ef337",
   "version": "6",
   "dialect": "sqlite",
-  "id": "28f16ca2-4b2a-4ae5-8c44-769df89dbc04",
-  "prevId": "38f42316-5391-4657-889d-cebb657ef337",
   "tables": {
     "account": {
       "name": "account",
@@ -113,15 +113,15 @@
         "account_user_id_user_id_fk": {
           "name": "account_user_id_user_id_fk",
           "tableFrom": "account",
-          "tableTo": "user",
           "columnsFrom": [
             "user_id"
           ],
+          "tableTo": "user",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -198,15 +198,15 @@
         "account_balance_snapshot_account_id_financial_account_id_fk": {
           "name": "account_balance_snapshot_account_id_financial_account_id_fk",
           "tableFrom": "account_balance_snapshot",
-          "tableTo": "financial_account",
           "columnsFrom": [
             "account_id"
           ],
+          "tableTo": "financial_account",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -344,28 +344,28 @@
         "bank_account_link_bank_connection_id_bank_connection_id_fk": {
           "name": "bank_account_link_bank_connection_id_bank_connection_id_fk",
           "tableFrom": "bank_account_link",
-          "tableTo": "bank_connection",
           "columnsFrom": [
             "bank_connection_id"
           ],
+          "tableTo": "bank_connection",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         },
         "bank_account_link_account_id_financial_account_id_fk": {
           "name": "bank_account_link_account_id_financial_account_id_fk",
           "tableFrom": "bank_account_link",
-          "tableTo": "financial_account",
           "columnsFrom": [
             "account_id"
           ],
+          "tableTo": "financial_account",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -530,15 +530,15 @@
         "bank_connection_budget_id_budget_id_fk": {
           "name": "bank_connection_budget_id_budget_id_fk",
           "tableFrom": "bank_connection",
-          "tableTo": "budget",
           "columnsFrom": [
             "budget_id"
           ],
+          "tableTo": "budget",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -740,15 +740,15 @@
         "budget_created_by_user_id_fk": {
           "name": "budget_created_by_user_id_fk",
           "tableFrom": "budget",
-          "tableTo": "user",
           "columnsFrom": [
             "created_by"
           ],
+          "tableTo": "user",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -850,41 +850,41 @@
         "budget_invite_budget_id_budget_id_fk": {
           "name": "budget_invite_budget_id_budget_id_fk",
           "tableFrom": "budget_invite",
-          "tableTo": "budget",
           "columnsFrom": [
             "budget_id"
           ],
+          "tableTo": "budget",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         },
         "budget_invite_created_by_user_id_user_id_fk": {
           "name": "budget_invite_created_by_user_id_user_id_fk",
           "tableFrom": "budget_invite",
-          "tableTo": "user",
           "columnsFrom": [
             "created_by_user_id"
           ],
+          "tableTo": "user",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "set null"
         },
         "budget_invite_redeemed_by_user_id_user_id_fk": {
           "name": "budget_invite_redeemed_by_user_id_user_id_fk",
           "tableFrom": "budget_invite",
-          "tableTo": "user",
           "columnsFrom": [
             "redeemed_by_user_id"
           ],
+          "tableTo": "user",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "set null"
         }
       },
       "compositePrimaryKeys": {},
@@ -973,15 +973,15 @@
         "budget_market_data_setting_budget_id_budget_id_fk": {
           "name": "budget_market_data_setting_budget_id_budget_id_fk",
           "tableFrom": "budget_market_data_setting",
-          "tableTo": "budget",
           "columnsFrom": [
             "budget_id"
           ],
+          "tableTo": "budget",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -1066,28 +1066,28 @@
         "budget_member_budget_id_budget_id_fk": {
           "name": "budget_member_budget_id_budget_id_fk",
           "tableFrom": "budget_member",
-          "tableTo": "budget",
           "columnsFrom": [
             "budget_id"
           ],
+          "tableTo": "budget",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         },
         "budget_member_user_id_user_id_fk": {
           "name": "budget_member_user_id_user_id_fk",
           "tableFrom": "budget_member",
-          "tableTo": "user",
           "columnsFrom": [
             "user_id"
           ],
+          "tableTo": "user",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -1203,15 +1203,15 @@
         "budget_move_log_budget_id_budget_id_fk": {
           "name": "budget_move_log_budget_id_budget_id_fk",
           "tableFrom": "budget_move_log",
-          "tableTo": "budget",
           "columnsFrom": [
             "budget_id"
           ],
+          "tableTo": "budget",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -1371,28 +1371,28 @@
         "category_group_id_category_group_id_fk": {
           "name": "category_group_id_category_group_id_fk",
           "tableFrom": "category",
-          "tableTo": "category_group",
           "columnsFrom": [
             "group_id"
           ],
+          "tableTo": "category_group",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         },
         "category_linked_account_id_financial_account_id_fk": {
           "name": "category_linked_account_id_financial_account_id_fk",
           "tableFrom": "category",
-          "tableTo": "financial_account",
           "columnsFrom": [
             "linked_account_id"
           ],
+          "tableTo": "financial_account",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "set null"
         }
       },
       "compositePrimaryKeys": {},
@@ -1547,15 +1547,15 @@
         "category_group_budget_id_budget_id_fk": {
           "name": "category_group_budget_id_budget_id_fk",
           "tableFrom": "category_group",
-          "tableTo": "budget",
           "columnsFrom": [
             "budget_id"
           ],
+          "tableTo": "budget",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -1713,28 +1713,28 @@
         "financial_account_budget_id_budget_id_fk": {
           "name": "financial_account_budget_id_budget_id_fk",
           "tableFrom": "financial_account",
-          "tableTo": "budget",
           "columnsFrom": [
             "budget_id"
           ],
+          "tableTo": "budget",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         },
         "financial_account_attributed_user_id_user_id_fk": {
           "name": "financial_account_attributed_user_id_user_id_fk",
           "tableFrom": "financial_account",
-          "tableTo": "user",
           "columnsFrom": [
             "attributed_user_id"
           ],
+          "tableTo": "user",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "set null"
         }
       },
       "compositePrimaryKeys": {},
@@ -1803,15 +1803,15 @@
         "focused_view_budget_id_budget_id_fk": {
           "name": "focused_view_budget_id_budget_id_fk",
           "tableFrom": "focused_view",
-          "tableTo": "budget",
           "columnsFrom": [
             "budget_id"
           ],
+          "tableTo": "budget",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -1849,28 +1849,28 @@
         "focused_view_category_focused_view_id_focused_view_id_fk": {
           "name": "focused_view_category_focused_view_id_focused_view_id_fk",
           "tableFrom": "focused_view_category",
-          "tableTo": "focused_view",
           "columnsFrom": [
             "focused_view_id"
           ],
+          "tableTo": "focused_view",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         },
         "focused_view_category_category_id_category_id_fk": {
           "name": "focused_view_category_category_id_category_id_fk",
           "tableFrom": "focused_view_category",
-          "tableTo": "category",
           "columnsFrom": [
             "category_id"
           ],
+          "tableTo": "category",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {
@@ -2006,41 +2006,41 @@
         "forecast_plan_entry_budget_id_budget_id_fk": {
           "name": "forecast_plan_entry_budget_id_budget_id_fk",
           "tableFrom": "forecast_plan_entry",
-          "tableTo": "budget",
           "columnsFrom": [
             "budget_id"
           ],
+          "tableTo": "budget",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         },
         "forecast_plan_entry_category_id_category_id_fk": {
           "name": "forecast_plan_entry_category_id_category_id_fk",
           "tableFrom": "forecast_plan_entry",
-          "tableTo": "category",
           "columnsFrom": [
             "category_id"
           ],
+          "tableTo": "category",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         },
         "forecast_plan_entry_category_group_id_category_group_id_fk": {
           "name": "forecast_plan_entry_category_group_id_category_group_id_fk",
           "tableFrom": "forecast_plan_entry",
-          "tableTo": "category_group",
           "columnsFrom": [
             "category_group_id"
           ],
+          "tableTo": "category_group",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -2184,67 +2184,67 @@
         "forecast_rollover_move_budget_id_budget_id_fk": {
           "name": "forecast_rollover_move_budget_id_budget_id_fk",
           "tableFrom": "forecast_rollover_move",
-          "tableTo": "budget",
           "columnsFrom": [
             "budget_id"
           ],
+          "tableTo": "budget",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         },
         "forecast_rollover_move_from_category_id_category_id_fk": {
           "name": "forecast_rollover_move_from_category_id_category_id_fk",
           "tableFrom": "forecast_rollover_move",
-          "tableTo": "category",
           "columnsFrom": [
             "from_category_id"
           ],
+          "tableTo": "category",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         },
         "forecast_rollover_move_from_category_group_id_category_group_id_fk": {
           "name": "forecast_rollover_move_from_category_group_id_category_group_id_fk",
           "tableFrom": "forecast_rollover_move",
-          "tableTo": "category_group",
           "columnsFrom": [
             "from_category_group_id"
           ],
+          "tableTo": "category_group",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         },
         "forecast_rollover_move_to_category_id_category_id_fk": {
           "name": "forecast_rollover_move_to_category_id_category_id_fk",
           "tableFrom": "forecast_rollover_move",
-          "tableTo": "category",
           "columnsFrom": [
             "to_category_id"
           ],
+          "tableTo": "category",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         },
         "forecast_rollover_move_to_category_group_id_category_group_id_fk": {
           "name": "forecast_rollover_move_to_category_group_id_category_group_id_fk",
           "tableFrom": "forecast_rollover_move",
-          "tableTo": "category_group",
           "columnsFrom": [
             "to_category_group_id"
           ],
+          "tableTo": "category_group",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -2348,41 +2348,41 @@
         "forecast_rollover_reset_budget_id_budget_id_fk": {
           "name": "forecast_rollover_reset_budget_id_budget_id_fk",
           "tableFrom": "forecast_rollover_reset",
-          "tableTo": "budget",
           "columnsFrom": [
             "budget_id"
           ],
+          "tableTo": "budget",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         },
         "forecast_rollover_reset_category_id_category_id_fk": {
           "name": "forecast_rollover_reset_category_id_category_id_fk",
           "tableFrom": "forecast_rollover_reset",
-          "tableTo": "category",
           "columnsFrom": [
             "category_id"
           ],
+          "tableTo": "category",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         },
         "forecast_rollover_reset_category_group_id_category_group_id_fk": {
           "name": "forecast_rollover_reset_category_group_id_category_group_id_fk",
           "tableFrom": "forecast_rollover_reset",
-          "tableTo": "category_group",
           "columnsFrom": [
             "category_group_id"
           ],
+          "tableTo": "category_group",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -2598,15 +2598,15 @@
         "goal_budget_id_budget_id_fk": {
           "name": "goal_budget_id_budget_id_fk",
           "tableFrom": "goal",
-          "tableTo": "budget",
           "columnsFrom": [
             "budget_id"
           ],
+          "tableTo": "budget",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -2690,28 +2690,28 @@
         "goal_fund_allocation_goal_id_goal_id_fk": {
           "name": "goal_fund_allocation_goal_id_goal_id_fk",
           "tableFrom": "goal_fund_allocation",
-          "tableTo": "goal",
           "columnsFrom": [
             "goal_id"
           ],
+          "tableTo": "goal",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         },
         "goal_fund_allocation_account_id_financial_account_id_fk": {
           "name": "goal_fund_allocation_account_id_financial_account_id_fk",
           "tableFrom": "goal_fund_allocation",
-          "tableTo": "financial_account",
           "columnsFrom": [
             "account_id"
           ],
+          "tableTo": "financial_account",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -2822,41 +2822,41 @@
         "goal_liability_link_goal_id_goal_id_fk": {
           "name": "goal_liability_link_goal_id_goal_id_fk",
           "tableFrom": "goal_liability_link",
-          "tableTo": "goal",
           "columnsFrom": [
             "goal_id"
           ],
+          "tableTo": "goal",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         },
         "goal_liability_link_account_id_financial_account_id_fk": {
           "name": "goal_liability_link_account_id_financial_account_id_fk",
           "tableFrom": "goal_liability_link",
-          "tableTo": "financial_account",
           "columnsFrom": [
             "account_id"
           ],
+          "tableTo": "financial_account",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         },
         "goal_liability_link_expense_category_id_category_id_fk": {
           "name": "goal_liability_link_expense_category_id_category_id_fk",
           "tableFrom": "goal_liability_link",
-          "tableTo": "category",
           "columnsFrom": [
             "expense_category_id"
           ],
+          "tableTo": "category",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "set null"
         }
       },
       "compositePrimaryKeys": {},
@@ -2931,15 +2931,15 @@
         "import_mapping_budget_id_budget_id_fk": {
           "name": "import_mapping_budget_id_budget_id_fk",
           "tableFrom": "import_mapping",
-          "tableTo": "budget",
           "columnsFrom": [
             "budget_id"
           ],
+          "tableTo": "budget",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -3067,15 +3067,15 @@
         "investment_holding_account_id_financial_account_id_fk": {
           "name": "investment_holding_account_id_financial_account_id_fk",
           "tableFrom": "investment_holding",
-          "tableTo": "financial_account",
           "columnsFrom": [
             "account_id"
           ],
+          "tableTo": "financial_account",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -3204,28 +3204,28 @@
         "investment_transaction_account_id_financial_account_id_fk": {
           "name": "investment_transaction_account_id_financial_account_id_fk",
           "tableFrom": "investment_transaction",
-          "tableTo": "financial_account",
           "columnsFrom": [
             "account_id"
           ],
+          "tableTo": "financial_account",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         },
         "investment_transaction_holding_id_investment_holding_id_fk": {
           "name": "investment_transaction_holding_id_investment_holding_id_fk",
           "tableFrom": "investment_transaction",
-          "tableTo": "investment_holding",
           "columnsFrom": [
             "holding_id"
           ],
+          "tableTo": "investment_holding",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "set null"
         }
       },
       "compositePrimaryKeys": {},
@@ -3240,13 +3240,6 @@
           "type": "text",
           "primaryKey": true,
           "notNull": true,
-          "autoincrement": false
-        },
-        "paired_category_id": {
-          "name": "paired_category_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
           "autoincrement": false
         },
         "apr_basis_points": {
@@ -3320,41 +3313,20 @@
           "default": "(cast(unixepoch('subsecond') * 1000 as integer))"
         }
       },
-      "indexes": {
-        "loan_account_profile_paired_category_id_unique": {
-          "name": "loan_account_profile_paired_category_id_unique",
-          "columns": [
-            "paired_category_id"
-          ],
-          "isUnique": true
-        }
-      },
+      "indexes": {},
       "foreignKeys": {
         "loan_account_profile_account_id_financial_account_id_fk": {
           "name": "loan_account_profile_account_id_financial_account_id_fk",
           "tableFrom": "loan_account_profile",
-          "tableTo": "financial_account",
           "columnsFrom": [
             "account_id"
           ],
+          "tableTo": "financial_account",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "loan_account_profile_paired_category_id_category_id_fk": {
-          "name": "loan_account_profile_paired_category_id_category_id_fk",
-          "tableFrom": "loan_account_profile",
-          "tableTo": "category",
-          "columnsFrom": [
-            "paired_category_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -3445,15 +3417,15 @@
         "market_data_provider_config_budget_id_budget_id_fk": {
           "name": "market_data_provider_config_budget_id_budget_id_fk",
           "tableFrom": "market_data_provider_config",
-          "tableTo": "budget",
           "columnsFrom": [
             "budget_id"
           ],
+          "tableTo": "budget",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -3616,15 +3588,15 @@
         "monthly_budget_category_id_category_id_fk": {
           "name": "monthly_budget_category_id_category_id_fk",
           "tableFrom": "monthly_budget",
-          "tableTo": "category",
           "columnsFrom": [
             "category_id"
           ],
+          "tableTo": "category",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -3716,28 +3688,28 @@
         "payee_budget_id_budget_id_fk": {
           "name": "payee_budget_id_budget_id_fk",
           "tableFrom": "payee",
-          "tableTo": "budget",
           "columnsFrom": [
             "budget_id"
           ],
+          "tableTo": "budget",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         },
         "payee_auto_category_id_category_id_fk": {
           "name": "payee_auto_category_id_category_id_fk",
           "tableFrom": "payee",
-          "tableTo": "category",
           "columnsFrom": [
             "auto_category_id"
           ],
+          "tableTo": "category",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "set null"
         }
       },
       "compositePrimaryKeys": {},
@@ -3855,28 +3827,28 @@
         "pending_transaction_account_id_financial_account_id_fk": {
           "name": "pending_transaction_account_id_financial_account_id_fk",
           "tableFrom": "pending_transaction",
-          "tableTo": "financial_account",
           "columnsFrom": [
             "account_id"
           ],
+          "tableTo": "financial_account",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         },
         "pending_transaction_bank_connection_id_bank_connection_id_fk": {
           "name": "pending_transaction_bank_connection_id_bank_connection_id_fk",
           "tableFrom": "pending_transaction",
-          "tableTo": "bank_connection",
           "columnsFrom": [
             "bank_connection_id"
           ],
+          "tableTo": "bank_connection",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -3985,15 +3957,15 @@
         "personal_access_token_user_id_user_id_fk": {
           "name": "personal_access_token_user_id_user_id_fk",
           "tableFrom": "personal_access_token",
-          "tableTo": "user",
           "columnsFrom": [
             "user_id"
           ],
+          "tableTo": "user",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -4031,28 +4003,28 @@
         "personal_access_token_budget_token_id_personal_access_token_id_fk": {
           "name": "personal_access_token_budget_token_id_personal_access_token_id_fk",
           "tableFrom": "personal_access_token_budget",
-          "tableTo": "personal_access_token",
           "columnsFrom": [
             "token_id"
           ],
+          "tableTo": "personal_access_token",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         },
         "personal_access_token_budget_budget_id_budget_id_fk": {
           "name": "personal_access_token_budget_budget_id_budget_id_fk",
           "tableFrom": "personal_access_token_budget",
-          "tableTo": "budget",
           "columnsFrom": [
             "budget_id"
           ],
+          "tableTo": "budget",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {
@@ -4135,41 +4107,41 @@
         "recurring_detection_dismissal_budget_id_budget_id_fk": {
           "name": "recurring_detection_dismissal_budget_id_budget_id_fk",
           "tableFrom": "recurring_detection_dismissal",
-          "tableTo": "budget",
           "columnsFrom": [
             "budget_id"
           ],
+          "tableTo": "budget",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         },
         "recurring_detection_dismissal_payee_id_payee_id_fk": {
           "name": "recurring_detection_dismissal_payee_id_payee_id_fk",
           "tableFrom": "recurring_detection_dismissal",
-          "tableTo": "payee",
           "columnsFrom": [
             "payee_id"
           ],
+          "tableTo": "payee",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "set null"
         },
         "recurring_detection_dismissal_dismissed_by_user_id_fk": {
           "name": "recurring_detection_dismissal_dismissed_by_user_id_fk",
           "tableFrom": "recurring_detection_dismissal",
-          "tableTo": "user",
           "columnsFrom": [
             "dismissed_by"
           ],
+          "tableTo": "user",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "set null"
         }
       },
       "compositePrimaryKeys": {},
@@ -4294,28 +4266,28 @@
         "saved_report_budget_id_budget_id_fk": {
           "name": "saved_report_budget_id_budget_id_fk",
           "tableFrom": "saved_report",
-          "tableTo": "budget",
           "columnsFrom": [
             "budget_id"
           ],
+          "tableTo": "budget",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         },
         "saved_report_created_by_user_id_user_id_fk": {
           "name": "saved_report_created_by_user_id_user_id_fk",
           "tableFrom": "saved_report",
-          "tableTo": "user",
           "columnsFrom": [
             "created_by_user_id"
           ],
+          "tableTo": "user",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "set null"
         }
       },
       "compositePrimaryKeys": {},
@@ -4470,54 +4442,54 @@
         "scheduled_transaction_account_id_financial_account_id_fk": {
           "name": "scheduled_transaction_account_id_financial_account_id_fk",
           "tableFrom": "scheduled_transaction",
-          "tableTo": "financial_account",
           "columnsFrom": [
             "account_id"
           ],
+          "tableTo": "financial_account",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         },
         "scheduled_transaction_transfer_account_id_financial_account_id_fk": {
           "name": "scheduled_transaction_transfer_account_id_financial_account_id_fk",
           "tableFrom": "scheduled_transaction",
-          "tableTo": "financial_account",
           "columnsFrom": [
             "transfer_account_id"
           ],
+          "tableTo": "financial_account",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "set null"
         },
         "scheduled_transaction_payee_id_payee_id_fk": {
           "name": "scheduled_transaction_payee_id_payee_id_fk",
           "tableFrom": "scheduled_transaction",
-          "tableTo": "payee",
           "columnsFrom": [
             "payee_id"
           ],
+          "tableTo": "payee",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "set null"
         },
         "scheduled_transaction_category_id_category_id_fk": {
           "name": "scheduled_transaction_category_id_category_id_fk",
           "tableFrom": "scheduled_transaction",
-          "tableTo": "category",
           "columnsFrom": [
             "category_id"
           ],
+          "tableTo": "category",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "set null"
         }
       },
       "compositePrimaryKeys": {},
@@ -4570,28 +4542,28 @@
         "scheduled_transaction_occurrence_scheduled_transaction_id_scheduled_transaction_id_fk": {
           "name": "scheduled_transaction_occurrence_scheduled_transaction_id_scheduled_transaction_id_fk",
           "tableFrom": "scheduled_transaction_occurrence",
-          "tableTo": "scheduled_transaction",
           "columnsFrom": [
             "scheduled_transaction_id"
           ],
+          "tableTo": "scheduled_transaction",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         },
         "scheduled_transaction_occurrence_linked_transaction_id_transaction_id_fk": {
           "name": "scheduled_transaction_occurrence_linked_transaction_id_transaction_id_fk",
           "tableFrom": "scheduled_transaction_occurrence",
-          "tableTo": "transaction",
           "columnsFrom": [
             "linked_transaction_id"
           ],
+          "tableTo": "transaction",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "set null"
         }
       },
       "compositePrimaryKeys": {
@@ -4688,54 +4660,54 @@
         "scheduled_transaction_split_scheduled_transaction_id_scheduled_transaction_id_fk": {
           "name": "scheduled_transaction_split_scheduled_transaction_id_scheduled_transaction_id_fk",
           "tableFrom": "scheduled_transaction_split",
-          "tableTo": "scheduled_transaction",
           "columnsFrom": [
             "scheduled_transaction_id"
           ],
+          "tableTo": "scheduled_transaction",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         },
         "scheduled_transaction_split_category_id_category_id_fk": {
           "name": "scheduled_transaction_split_category_id_category_id_fk",
           "tableFrom": "scheduled_transaction_split",
-          "tableTo": "category",
           "columnsFrom": [
             "category_id"
           ],
+          "tableTo": "category",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "set null"
         },
         "scheduled_transaction_split_payee_id_payee_id_fk": {
           "name": "scheduled_transaction_split_payee_id_payee_id_fk",
           "tableFrom": "scheduled_transaction_split",
-          "tableTo": "payee",
           "columnsFrom": [
             "payee_id"
           ],
+          "tableTo": "payee",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "set null"
         },
         "scheduled_transaction_split_transfer_account_id_financial_account_id_fk": {
           "name": "scheduled_transaction_split_transfer_account_id_financial_account_id_fk",
           "tableFrom": "scheduled_transaction_split",
-          "tableTo": "financial_account",
           "columnsFrom": [
             "transfer_account_id"
           ],
+          "tableTo": "financial_account",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "set null"
         }
       },
       "compositePrimaryKeys": {},
@@ -4773,28 +4745,28 @@
         "scheduled_transaction_split_tag_split_id_scheduled_transaction_split_id_fk": {
           "name": "scheduled_transaction_split_tag_split_id_scheduled_transaction_split_id_fk",
           "tableFrom": "scheduled_transaction_split_tag",
-          "tableTo": "scheduled_transaction_split",
           "columnsFrom": [
             "split_id"
           ],
+          "tableTo": "scheduled_transaction_split",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         },
         "scheduled_transaction_split_tag_tag_id_tag_id_fk": {
           "name": "scheduled_transaction_split_tag_tag_id_tag_id_fk",
           "tableFrom": "scheduled_transaction_split_tag",
-          "tableTo": "tag",
           "columnsFrom": [
             "tag_id"
           ],
+          "tableTo": "tag",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {
@@ -4840,28 +4812,28 @@
         "scheduled_transaction_tag_scheduled_transaction_id_scheduled_transaction_id_fk": {
           "name": "scheduled_transaction_tag_scheduled_transaction_id_scheduled_transaction_id_fk",
           "tableFrom": "scheduled_transaction_tag",
-          "tableTo": "scheduled_transaction",
           "columnsFrom": [
             "scheduled_transaction_id"
           ],
+          "tableTo": "scheduled_transaction",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         },
         "scheduled_transaction_tag_tag_id_tag_id_fk": {
           "name": "scheduled_transaction_tag_tag_id_tag_id_fk",
           "tableFrom": "scheduled_transaction_tag",
-          "tableTo": "tag",
           "columnsFrom": [
             "tag_id"
           ],
+          "tableTo": "tag",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {
@@ -4957,15 +4929,15 @@
         "session_user_id_user_id_fk": {
           "name": "session_user_id_user_id_fk",
           "tableFrom": "session",
-          "tableTo": "user",
           "columnsFrom": [
             "user_id"
           ],
+          "tableTo": "user",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -5040,15 +5012,15 @@
         "sync_tombstone_budget_id_budget_id_fk": {
           "name": "sync_tombstone_budget_id_budget_id_fk",
           "tableFrom": "sync_tombstone",
-          "tableTo": "budget",
           "columnsFrom": [
             "budget_id"
           ],
+          "tableTo": "budget",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -5110,15 +5082,15 @@
         "synced_transaction_tombstone_account_id_financial_account_id_fk": {
           "name": "synced_transaction_tombstone_account_id_financial_account_id_fk",
           "tableFrom": "synced_transaction_tombstone",
-          "tableTo": "financial_account",
           "columnsFrom": [
             "account_id"
           ],
+          "tableTo": "financial_account",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -5219,15 +5191,15 @@
         "tag_budget_id_budget_id_fk": {
           "name": "tag_budget_id_budget_id_fk",
           "tableFrom": "tag",
-          "tableTo": "budget",
           "columnsFrom": [
             "budget_id"
           ],
+          "tableTo": "budget",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -5373,15 +5345,15 @@
         "target_category_id_category_id_fk": {
           "name": "target_category_id_category_id_fk",
           "tableFrom": "target",
-          "tableTo": "category",
           "columnsFrom": [
             "category_id"
           ],
+          "tableTo": "category",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -5443,15 +5415,15 @@
         "target_snooze_category_id_target_category_id_fk": {
           "name": "target_snooze_category_id_target_category_id_fk",
           "tableFrom": "target_snooze",
-          "tableTo": "target",
           "columnsFrom": [
             "category_id"
           ],
+          "tableTo": "target",
           "columnsTo": [
             "category_id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -5774,106 +5746,106 @@
         "transaction_account_id_financial_account_id_fk": {
           "name": "transaction_account_id_financial_account_id_fk",
           "tableFrom": "transaction",
-          "tableTo": "financial_account",
           "columnsFrom": [
             "account_id"
           ],
+          "tableTo": "financial_account",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         },
         "transaction_payee_id_payee_id_fk": {
           "name": "transaction_payee_id_payee_id_fk",
           "tableFrom": "transaction",
-          "tableTo": "payee",
           "columnsFrom": [
             "payee_id"
           ],
+          "tableTo": "payee",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "set null"
         },
         "transaction_category_id_category_id_fk": {
           "name": "transaction_category_id_category_id_fk",
           "tableFrom": "transaction",
-          "tableTo": "category",
           "columnsFrom": [
             "category_id"
           ],
+          "tableTo": "category",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "set null"
         },
         "transaction_scheduled_transaction_id_scheduled_transaction_id_fk": {
           "name": "transaction_scheduled_transaction_id_scheduled_transaction_id_fk",
           "tableFrom": "transaction",
-          "tableTo": "scheduled_transaction",
           "columnsFrom": [
             "scheduled_transaction_id"
           ],
+          "tableTo": "scheduled_transaction",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "set null"
         },
         "transaction_reviewer_id_user_id_fk": {
           "name": "transaction_reviewer_id_user_id_fk",
           "tableFrom": "transaction",
-          "tableTo": "user",
           "columnsFrom": [
             "reviewer_id"
           ],
+          "tableTo": "user",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "set null"
         },
         "transaction_attributed_user_id_user_id_fk": {
           "name": "transaction_attributed_user_id_user_id_fk",
           "tableFrom": "transaction",
-          "tableTo": "user",
           "columnsFrom": [
             "attributed_user_id"
           ],
+          "tableTo": "user",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "set null"
         },
         "transaction_goal_id_goal_id_fk": {
           "name": "transaction_goal_id_goal_id_fk",
           "tableFrom": "transaction",
-          "tableTo": "goal",
           "columnsFrom": [
             "goal_id"
           ],
+          "tableTo": "goal",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "set null"
         },
         "transaction_bank_connection_id_bank_connection_id_fk": {
           "name": "transaction_bank_connection_id_bank_connection_id_fk",
           "tableFrom": "transaction",
-          "tableTo": "bank_connection",
           "columnsFrom": [
             "bank_connection_id"
           ],
+          "tableTo": "bank_connection",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "set null"
         }
       },
       "compositePrimaryKeys": {},
@@ -5982,41 +5954,41 @@
         "transaction_attachment_budget_id_budget_id_fk": {
           "name": "transaction_attachment_budget_id_budget_id_fk",
           "tableFrom": "transaction_attachment",
-          "tableTo": "budget",
           "columnsFrom": [
             "budget_id"
           ],
+          "tableTo": "budget",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         },
         "transaction_attachment_transaction_id_transaction_id_fk": {
           "name": "transaction_attachment_transaction_id_transaction_id_fk",
           "tableFrom": "transaction_attachment",
-          "tableTo": "transaction",
           "columnsFrom": [
             "transaction_id"
           ],
+          "tableTo": "transaction",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         },
         "transaction_attachment_uploaded_by_user_id_user_id_fk": {
           "name": "transaction_attachment_uploaded_by_user_id_user_id_fk",
           "tableFrom": "transaction_attachment",
-          "tableTo": "user",
           "columnsFrom": [
             "uploaded_by_user_id"
           ],
+          "tableTo": "user",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "set null"
         }
       },
       "compositePrimaryKeys": {},
@@ -6130,15 +6102,15 @@
         "transaction_rule_budget_id_budget_id_fk": {
           "name": "transaction_rule_budget_id_budget_id_fk",
           "tableFrom": "transaction_rule",
-          "tableTo": "budget",
           "columnsFrom": [
             "budget_id"
           ],
+          "tableTo": "budget",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -6190,15 +6162,15 @@
         "transaction_rule_apply_batch_budget_id_budget_id_fk": {
           "name": "transaction_rule_apply_batch_budget_id_budget_id_fk",
           "tableFrom": "transaction_rule_apply_batch",
-          "tableTo": "budget",
           "columnsFrom": [
             "budget_id"
           ],
+          "tableTo": "budget",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -6322,80 +6294,80 @@
         "transaction_split_transaction_id_transaction_id_fk": {
           "name": "transaction_split_transaction_id_transaction_id_fk",
           "tableFrom": "transaction_split",
-          "tableTo": "transaction",
           "columnsFrom": [
             "transaction_id"
           ],
+          "tableTo": "transaction",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         },
         "transaction_split_category_id_category_id_fk": {
           "name": "transaction_split_category_id_category_id_fk",
           "tableFrom": "transaction_split",
-          "tableTo": "category",
           "columnsFrom": [
             "category_id"
           ],
+          "tableTo": "category",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "set null"
         },
         "transaction_split_payee_id_payee_id_fk": {
           "name": "transaction_split_payee_id_payee_id_fk",
           "tableFrom": "transaction_split",
-          "tableTo": "payee",
           "columnsFrom": [
             "payee_id"
           ],
+          "tableTo": "payee",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "set null"
         },
         "transaction_split_transfer_transaction_id_transaction_id_fk": {
           "name": "transaction_split_transfer_transaction_id_transaction_id_fk",
           "tableFrom": "transaction_split",
-          "tableTo": "transaction",
           "columnsFrom": [
             "transfer_transaction_id"
           ],
+          "tableTo": "transaction",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "set null"
         },
         "transaction_split_attributed_user_id_user_id_fk": {
           "name": "transaction_split_attributed_user_id_user_id_fk",
           "tableFrom": "transaction_split",
-          "tableTo": "user",
           "columnsFrom": [
             "attributed_user_id"
           ],
+          "tableTo": "user",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "set null"
         },
         "transaction_split_goal_id_goal_id_fk": {
           "name": "transaction_split_goal_id_goal_id_fk",
           "tableFrom": "transaction_split",
-          "tableTo": "goal",
           "columnsFrom": [
             "goal_id"
           ],
+          "tableTo": "goal",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "set null"
         }
       },
       "compositePrimaryKeys": {},
@@ -6433,28 +6405,28 @@
         "transaction_split_tag_split_id_transaction_split_id_fk": {
           "name": "transaction_split_tag_split_id_transaction_split_id_fk",
           "tableFrom": "transaction_split_tag",
-          "tableTo": "transaction_split",
           "columnsFrom": [
             "split_id"
           ],
+          "tableTo": "transaction_split",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         },
         "transaction_split_tag_tag_id_tag_id_fk": {
           "name": "transaction_split_tag_tag_id_tag_id_fk",
           "tableFrom": "transaction_split_tag",
-          "tableTo": "tag",
           "columnsFrom": [
             "tag_id"
           ],
+          "tableTo": "tag",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {
@@ -6500,28 +6472,28 @@
         "transaction_tag_transaction_id_transaction_id_fk": {
           "name": "transaction_tag_transaction_id_transaction_id_fk",
           "tableFrom": "transaction_tag",
-          "tableTo": "transaction",
           "columnsFrom": [
             "transaction_id"
           ],
+          "tableTo": "transaction",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         },
         "transaction_tag_tag_id_tag_id_fk": {
           "name": "transaction_tag_tag_id_tag_id_fk",
           "tableFrom": "transaction_tag",
-          "tableTo": "tag",
           "columnsFrom": [
             "tag_id"
           ],
+          "tableTo": "tag",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {
@@ -6745,28 +6717,28 @@
         "user_budget_dashboard_pref_user_id_user_id_fk": {
           "name": "user_budget_dashboard_pref_user_id_user_id_fk",
           "tableFrom": "user_budget_dashboard_pref",
-          "tableTo": "user",
           "columnsFrom": [
             "user_id"
           ],
+          "tableTo": "user",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         },
         "user_budget_dashboard_pref_budget_id_budget_id_fk": {
           "name": "user_budget_dashboard_pref_budget_id_budget_id_fk",
           "tableFrom": "user_budget_dashboard_pref",
-          "tableTo": "budget",
           "columnsFrom": [
             "budget_id"
           ],
+          "tableTo": "budget",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -6804,28 +6776,28 @@
         "user_starred_account_user_id_user_id_fk": {
           "name": "user_starred_account_user_id_user_id_fk",
           "tableFrom": "user_starred_account",
-          "tableTo": "user",
           "columnsFrom": [
             "user_id"
           ],
+          "tableTo": "user",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         },
         "user_starred_account_account_id_financial_account_id_fk": {
           "name": "user_starred_account_account_id_financial_account_id_fk",
           "tableFrom": "user_starred_account",
-          "tableTo": "financial_account",
           "columnsFrom": [
             "account_id"
           ],
+          "tableTo": "financial_account",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {
@@ -6906,9 +6878,9 @@
   "views": {},
   "enums": {},
   "_meta": {
+    "columns": {},
     "schemas": {},
-    "tables": {},
-    "columns": {}
+    "tables": {}
   },
   "internal": {
     "indexes": {}

@@ -97,7 +97,12 @@ export const apiV1TransactionSchema = apiV1Component(
 				.string()
 				.nullable()
 				.describe("The transaction on the other side of a transfer"),
-			scheduled_transaction_id: z.string().nullable(),
+			scheduled_transaction_id: z
+				.string()
+				.nullable()
+				.describe(
+					"The scheduled transaction that posted this one; null on the other side of a transfer it posted",
+				),
 			import_id: z.string().nullable(),
 			entry_kind: z
 				.enum(ENTRY_KINDS)
