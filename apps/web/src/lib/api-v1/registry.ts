@@ -6,6 +6,7 @@ import {
 	upsertBalanceSnapshot,
 } from "./endpoints/accounts";
 import { getBudget, listBudgets } from "./endpoints/budgets";
+import { getCashFlowReport } from "./endpoints/cash-flow-report";
 import {
 	createCategory,
 	createCategoryGroup,
@@ -89,4 +90,5 @@ export const API_V1_ENDPOINTS: readonly ApiV1Endpoint[] = [
 	getSpendingReport,
 	getIncomeExpenseReport,
 	getNetWorthReport,
+	getCashFlowReport,
 ];
