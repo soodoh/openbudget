@@ -44,7 +44,7 @@ function describeBand(
 
 /**
  * The Cash Flow Report as a Sankey diagram: income on the left, through the Cash
- * Pool, to spending and Net Savings on the right. Pointing at a node or ribbon,
+ * Pool and any Flex Buckets, to spending and Net Savings on the right. Pointing at a node or ribbon,
  * or focusing a node, dims everything it isn't directly part of.
  */
 export function CashFlowSankey({

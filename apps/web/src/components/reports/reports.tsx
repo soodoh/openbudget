@@ -18,7 +18,10 @@ import {
 	activeReportFilters,
 	ReportFiltersPopover,
 } from "@/components/reports/report-filters-popover";
-import type { ReportProps } from "@/components/reports/report-layout";
+import {
+	type ReportProps,
+	SpendFromGoalCheckbox,
+} from "@/components/reports/report-layout";
 import {
 	RemovedFiltersNotice,
 	SaveChangesControl,
@@ -241,6 +244,7 @@ export function Reports({
 				grouping={
 					tab.type === "cash_flow" && (
 						<CashFlowGroupingSelect
+							mode={mode}
 							value={cashFlowGrouping}
 							onChange={setCashFlowGrouping}
 						/>
@@ -248,16 +252,14 @@ export function Reports({
 				}
 				spendFromGoal={
 					mode === "forecast" &&
-					tab.dimensions.includes("goal") && (
-						<label className="inline-flex h-8 items-center gap-2 px-1 text-sm">
-							<input
-								type="checkbox"
-								className="size-4 rounded border-input accent-primary"
-								checked={filters.includeSpendFromGoal === true}
-								onChange={(event) => includeSpendFromGoal(event.target.checked)}
-							/>
-							Include Spend from Goal
-						</label>
+					tab.dimensions.includes("goal") &&
+					// It has the control beside its diagram.
+					tab.type !== "cash_flow" && (
+						<SpendFromGoalCheckbox
+							className="h-8 px-1"
+							filters={filters}
+							onChange={includeSpendFromGoal}
+						/>
 					)
 				}
 				comparison={
@@ -333,6 +335,7 @@ export function Reports({
 									// The offer leaves with the empty report.
 									activePanel.current?.focus();
 								}}
+								onSpendFromGoalChange={includeSpendFromGoal}
 							/>
 						</ReportDrillDownContext>
 					</Tabs.Panel>
