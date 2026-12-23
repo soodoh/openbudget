@@ -14,7 +14,7 @@ import type {
 	TagFilterMode,
 	TransactionMatchState,
 } from "./common";
-import type { LoanTerms, LoanTermsPatch } from "./loans";
+import type { CardTerms, LoanTerms, LoanTermsPatch } from "./loans";
 
 export interface AccountSummary {
 	id: string;
@@ -38,6 +38,8 @@ export interface AccountSummary {
 	 * date; null for every other account.
 	 */
 	autoInterestEnabled: boolean | null;
+	/** A credit card **Budget Account**'s saved terms; null for every other account. */
+	cardTerms: CardTerms | null;
 	workingBalance: Minor;
 	clearedBalance: Minor;
 	unclearedBalance: Minor;
@@ -54,6 +56,8 @@ export interface CreateAccountInput {
 	cashSettlementBalance?: Minor;
 	/** **Loan Accounts** only. Terms left out start at zero, due on the 1st. */
 	loanTerms?: LoanTermsPatch;
+	/** Credit card **Budget Accounts** only. */
+	cardTerms?: CardTerms | null;
 	/** Negative for what a loan or other liability owes. */
 	openingBalance?: Minor;
 	openingDate?: Day;
@@ -70,6 +74,8 @@ export interface UpdateAccountInput {
 	loanTerms?: LoanTermsPatch;
 	/** **Loan Accounts** only. */
 	autoInterestEnabled?: boolean;
+	/** Credit card **Budget Accounts** only. `null` clears them. */
+	cardTerms?: CardTerms | null;
 	attributedUserId?: string | null;
 	/** With a changed `attributedUserId`, also re-attribute existing transactions. */
 	applyAttributionToExisting?: boolean;

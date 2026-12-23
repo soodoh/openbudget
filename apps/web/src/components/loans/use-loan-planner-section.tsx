@@ -24,7 +24,8 @@ export function useLoanPlannerSection({
 	timezone: string;
 	readOnly: boolean;
 }) {
-	const { loans, isPending, error } = usePlannerLoans(budgetId);
+	const currentMonth = currentBudgetMonth(timezone);
+	const { loans, isPending, error } = usePlannerLoans(budgetId, currentMonth);
 
 	return {
 		loans,
@@ -52,7 +53,8 @@ export function useLoanPlannerSection({
 			if (!loan) {
 				return (
 					<p className="text-sm text-muted-foreground">
-						This account isn't an open Loan Account.
+						This account isn't an open Loan Account or a card carrying a
+						balance.
 					</p>
 				);
 			}
@@ -61,7 +63,7 @@ export function useLoanPlannerSection({
 					key={accountId}
 					budgetId={budgetId}
 					loan={loan}
-					currentMonth={currentBudgetMonth(timezone)}
+					currentMonth={currentMonth}
 					currency={currency}
 					readOnly={readOnly}
 				/>
