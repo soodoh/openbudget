@@ -314,3 +314,104 @@ describe("EditAccountDialog", () => {
 		});
 	});
 });
+
+const CARD_TERMS = { aprBasisPoints: 1999, minimumPayment: 12_000 };
+
+const card = (overrides: Partial<AccountSummary> = {}) =>
+	makeAccount({
+		id: "visa",
+		budgetId: "household",
+		name: "Visa",
+		type: "credit_card",
+		...overrides,
+	}) as AccountSummary;
+
+describe("EditAccountDialog card terms", () => {
+	/** Renders the dialog and records each PATCH body. */
+	async function openCard(account: AccountSummary, hideAmounts = false) {
+		const patches: unknown[] = [];
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async (_url: string, init?: RequestInit) => {
+				patches.push(JSON.parse(String(init?.body)));
+				return Response.json(account);
+			}),
+		);
+		await renderDialog(account, vi.fn(), hideAmounts);
+		const dialog = page.getByRole("dialog", { name: "Edit Account" });
+		return {
+			patches,
+			dialog,
+			apr: dialog.getByLabelText("APR %"),
+			minimum: dialog.getByLabelText("Minimum Monthly Payment (USD)"),
+			save: () => dialog.getByRole("button", { name: "Save Changes" }).click(),
+		};
+	}
+
+	it.each<[string, typeof CARD_TERMS | null, string, string, unknown]>([
+		["adds", null, "19.99", "120", CARD_TERMS],
+		[
+			"changes",
+			CARD_TERMS,
+			"15",
+			"120.00",
+			{ aprBasisPoints: 1500, minimumPayment: 12_000 },
+		],
+		["clears", CARD_TERMS, "", "", null],
+	])("%s a card's terms", async (_, saved, aprText, minimumText, expected) => {
+		const { apr, minimum, save, patches } = await openCard(
+			card({ cardTerms: saved }),
+		);
+
+		await apr.fill(aprText);
+		await minimum.fill(minimumText);
+		await save();
+
+		await expect.poll(() => patches).toHaveLength(1);
+		expect(patches[0]).toEqual({
+			name: "Visa",
+			notes: null,
+			cardTerms: expected,
+		});
+	});
+
+	it.each([
+		["only an APR", "19.99", ""],
+		["only a minimum payment", "", "120"],
+	])("refuses %s", async (_, aprText, minimumText) => {
+		const { apr, minimum, save, dialog, patches } = await openCard(card());
+
+		await apr.fill(aprText);
+		await minimum.fill(minimumText);
+		await save();
+
+		await expect
+			.element(dialog.getByRole("alert"))
+			.toMatchTextContent("Enter both");
+		expect(patches).toEqual([]);
+	});
+
+	it("masks and locks the minimum payment under Hide Amounts", async () => {
+		const { minimum, save, patches } = await openCard(
+			card({ cardTerms: CARD_TERMS }),
+			true,
+		);
+
+		await expect.element(minimum).toBeDisabled();
+		await expect.element(minimum).toHaveValue(AMOUNT_MASK);
+		await save();
+
+		await expect.poll(() => patches).toHaveLength(1);
+		expect(patches[0]).toEqual({ name: "Visa", notes: null });
+	});
+
+	it.each<[string, Partial<AccountSummary>]>([
+		["a checking account", { type: "checking" }],
+		["an off-budget card", { onBudget: false }],
+	])("offers no card terms on %s", async (_, overrides) => {
+		const { dialog, apr } = await openCard(card(overrides));
+
+		await expect.element(dialog).toBeVisible();
+		await expect.element(apr).not.toBeInTheDocument();
+	});
+});

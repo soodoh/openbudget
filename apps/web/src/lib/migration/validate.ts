@@ -34,7 +34,12 @@ import {
 	createHoldingInputSchema,
 	manualPriceRefusal,
 } from "@/lib/contracts/investments";
-import { loanTermsRefusal, loanTermsSchema } from "@/lib/contracts/loans";
+import {
+	cardTermsRefusal,
+	cardTermsSchema,
+	loanTermsRefusal,
+	loanTermsSchema,
+} from "@/lib/contracts/loans";
 import {
 	canFundCardPayoff,
 	importMappingProblem,
@@ -70,6 +75,22 @@ function loanTermsProblem({
 		if (!parsed.success) return parsed.error.issues[0].message;
 	}
 	return loanTermsRefusal(type, loanTerms);
+}
+
+/** What `AccountService` would refuse about an account's card terms, or null. */
+function cardTermsProblem({
+	type,
+	onBudget,
+	cardTerms = null,
+}: NormalizedAccount): string | null {
+	if (cardTerms !== null) {
+		const parsed = cardTermsSchema.safeParse(cardTerms);
+		if (!parsed.success) {
+			const [{ path, message }] = parsed.error.issues;
+			return `${path.join(".")}: ${message}`;
+		}
+	}
+	return cardTermsRefusal(type, onBudget, cardTerms);
 }
 
 /** A Category Group kind rule for plan targets, with the wording of its refusal. */
@@ -169,6 +190,7 @@ export function validateNormalizedImport(
 				cashSettlementBalance: account.cashSettlementBalance,
 			}),
 			loanTermsProblem(account),
+			cardTermsProblem(account),
 		]);
 	}
 

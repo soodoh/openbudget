@@ -2267,6 +2267,53 @@ describe("validateNormalizedImport", () => {
 			});
 		});
 
+		describe("card terms", () => {
+			const cardTerms = { aprBasisPoints: 1999, minimumPayment: 12_000 };
+			const problems = (overrides: Partial<NormalizedAccount>) =>
+				validateNormalizedImport(
+					makeNormalizedImport({
+						accounts: [
+							makeAccount({
+								name: "Visa",
+								type: "credit_card",
+								onBudget: true,
+								cardTerms,
+								...overrides,
+							}),
+						],
+					}),
+				);
+
+			it("accepts them on a credit card Budget Account", () => {
+				expect(problems({})).toEqual([]);
+			});
+
+			const notACard = "Card terms apply only to credit card Budget Accounts";
+
+			it.each<[Partial<NormalizedAccount>, string]>([
+				[
+					{ cardTerms: { aprBasisPoints: 1999 } },
+					"minimumPayment: Payments must be integer minor units",
+				],
+				[
+					{ cardTerms: { minimumPayment: 12_000 } },
+					"aprBasisPoints: APR must be an integer in basis points",
+				],
+				[
+					{ cardTerms: { ...cardTerms, aprBasisPoints: 10_001 } },
+					"aprBasisPoints: APR cannot exceed 100%",
+				],
+				[
+					{ cardTerms: { ...cardTerms, minimumPayment: -1 } },
+					"minimumPayment: Payments must be nonnegative",
+				],
+				[{ type: "checking" }, notACard],
+				[{ onBudget: false }, notACard],
+			])("rejects %j", (overrides, message) => {
+				expect(problems(overrides)).toEqual([`Account "Visa": ${message}`]);
+			});
+		});
+
 		it("permits default holdings/0 investment columns on non-investment accounts", () => {
 			const data = makeNormalizedImport({
 				accounts: [

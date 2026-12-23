@@ -69,7 +69,7 @@ export interface LiabilityContext {
 	month: Month;
 	/** Every account of the Budget, in account order. */
 	accounts: readonly AccountSummary[];
-	/** **Loan Account** profile terms by account ID (`LoanTermsProvider`). */
+	/** The terms accounts save themselves, by account ID (`LoanTermsProvider`). */
 	loanTerms: ReadonlyMap<string, LiabilityTerms>;
 }
 

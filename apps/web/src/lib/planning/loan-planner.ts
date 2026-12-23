@@ -10,6 +10,15 @@ import { monthlyInterest } from "./loan-interest";
 /** Payoffs further out than this (50 years) have no projected date. */
 const MAX_PAYOFF_MONTHS = 600;
 
+/**
+ * What a credit card carries as debt: what it owes, less the cash already set
+ * aside to pay it (**Available** in its **Credit Card Payment Category**, which
+ * **Forecast Mode** has none of).
+ */
+export function carryingBalance(owed: Minor, setAside: Minor = 0): Minor {
+	return Math.max(0, owed - Math.max(0, setAside));
+}
+
 /** One debt (0 or more is owed) and the terms it is repaid on. */
 export interface PayoffDebt extends LiabilityTerms {
 	id: string;
