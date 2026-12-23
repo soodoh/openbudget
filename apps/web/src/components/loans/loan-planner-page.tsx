@@ -8,6 +8,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useAmountEditsLocked } from "@/lib/hide-amounts";
 import { cn } from "@/lib/utils";
+import { STRATEGY_ARENA_ID } from "./strategy-arena";
 import { useLoanPlannerSection } from "./use-loan-planner-section";
 
 export function LoanPlannerPage({
@@ -30,8 +31,13 @@ export function LoanPlannerPage({
 	const { loans, isPending, error } = planner;
 	const [selectedId, setSelectedId] = useState<string | null>(null);
 	const [mobileShowDetail, setMobileShowDetail] = useState(false);
-	const selected =
+	// The pick, else the first debt. Without any debt there is nothing to show.
+	const shownLoan =
 		loans.find(({ account }) => account.id === selectedId) ?? loans.at(0);
+	const selected =
+		shownLoan && selectedId === STRATEGY_ARENA_ID
+			? STRATEGY_ARENA_ID
+			: shownLoan?.account.id;
 
 	return (
 		<div className="space-y-4">
@@ -47,7 +53,7 @@ export function LoanPlannerPage({
 				</div>
 				<p className="text-xs text-muted-foreground">
 					See when each Loan Account and card balance is paid off at its minimum
-					payment.
+					payment, and compare strategies for paying them off together.
 				</p>
 			</div>
 
@@ -78,8 +84,8 @@ export function LoanPlannerPage({
 						<Card>
 							<CardContent className="divide-y p-0 text-xs">
 								<PlannerRailSectionView
-									section={planner.section(selected.account.id, (accountId) => {
-										setSelectedId(accountId);
+									section={planner.section(selected, (itemId) => {
+										setSelectedId(itemId);
 										setMobileShowDetail(true);
 									})}
 								/>
@@ -106,7 +112,7 @@ export function LoanPlannerPage({
 								Back to Loans list
 							</Button>
 						</div>
-						{planner.detail(selected.account.id)}
+						{planner.detail(selected)}
 					</section>
 				</div>
 			) : (

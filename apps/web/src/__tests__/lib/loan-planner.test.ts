@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
 	amortizeLoan,
 	comparePayoffStrategies,
+	compareStrategies,
 	type PayoffDebt,
 	type PayoffPlan,
 } from "@/lib/planning/loan-planner";
@@ -355,5 +356,50 @@ describe("comparePayoffStrategies", () => {
 				currentMonth: MONTH,
 			}).avalanche.payoffMonth;
 		expect(plan([AUTO, { ...MEDICAL, debtBalance: 0 }])).toBe("2029-03");
+	});
+});
+
+describe("compareStrategies", () => {
+	const compare = (debts: PayoffDebt[], extraMonthly = 20_000) =>
+		compareStrategies(
+			comparePayoffStrategies({ debts, extraMonthly, currentMonth: MONTH }),
+		);
+
+	it("measures each strategy against Minimums Only and each other", () => {
+		expect(compare([CARD, AUTO, MEDICAL])).toEqual({
+			interestSaved: { avalanche: 188_745, snowball: 174_909 },
+			interestDifference: { cheaper: "avalanche", amount: 13_836 },
+			snowballFirstPayoffLead: 11,
+		});
+	});
+
+	it("names Snowball when it is the cheaper plan", () => {
+		expect(compare([CARD, AUTO, MEDICAL, MORTGAGE]).interestDifference).toEqual(
+			{ cheaper: "snowball", amount: 40_760 },
+		);
+	});
+
+	it("names neither when both cost the same", () => {
+		expect(compare([AUTO])).toMatchObject({
+			interestDifference: { cheaper: null, amount: 0 },
+			snowballFirstPayoffLead: 0,
+		});
+	});
+
+	it("has no figure to give for a plan that is never debt-free", () => {
+		const stuck = debt({
+			debtBalance: 1_000_000,
+			aprBasisPoints: 2400,
+			minimumPayment: 10_000,
+		});
+		expect(compare([stuck], 0)).toEqual({
+			interestSaved: { avalanche: null, snowball: null },
+			interestDifference: null,
+			snowballFirstPayoffLead: null,
+		});
+		expect(compare([stuck], 20_000).interestSaved).toEqual({
+			avalanche: null,
+			snowball: null,
+		});
 	});
 });

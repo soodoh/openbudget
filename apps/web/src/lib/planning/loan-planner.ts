@@ -200,6 +200,60 @@ export function comparePayoffStrategies({
 	};
 }
 
+/** The strategies that roll freed minimums over, as **Strategy Arena** compares them. */
+export type RolloverStrategy = Exclude<PayoffStrategy, "minimums">;
+
+export interface StrategyComparison {
+	/** Against Minimums Only; null when either plan is never debt-free. */
+	interestSaved: Record<RolloverStrategy, Minor | null>;
+	/**
+	 * How much less interest the `cheaper` plan costs, which is neither when they
+	 * cost the same. Null when either plan is never debt-free.
+	 */
+	interestDifference: {
+		cheaper: RolloverStrategy | null;
+		amount: Minor;
+	} | null;
+	/**
+	 * Months by which Snowball pays off its first debt before Avalanche pays off
+	 * its own, negative when it is later. Null when either pays none off.
+	 */
+	snowballFirstPayoffLead: number | null;
+}
+
+/** What Avalanche and Snowball gain on Minimums Only and on each other. */
+export function compareStrategies({
+	minimums,
+	avalanche,
+	snowball,
+}: Record<PayoffStrategy, PayoffPlan>): StrategyComparison {
+	const saved = ({ totalInterest }: PayoffPlan) =>
+		minimums.totalInterest === null || totalInterest === null
+			? null
+			: minimums.totalInterest - totalInterest;
+	let interestDifference: StrategyComparison["interestDifference"] = null;
+	if (avalanche.totalInterest !== null && snowball.totalInterest !== null) {
+		const extra = avalanche.totalInterest - snowball.totalInterest;
+		interestDifference = {
+			cheaper: extra === 0 ? null : extra > 0 ? "snowball" : "avalanche",
+			amount: Math.abs(extra),
+		};
+	}
+	const avalancheFirst = avalanche.payoffOrder.at(0);
+	const snowballFirst = snowball.payoffOrder.at(0);
+	return {
+		interestSaved: {
+			avalanche: saved(avalanche),
+			snowball: saved(snowball),
+		},
+		interestDifference,
+		snowballFirstPayoffLead:
+			avalancheFirst && snowballFirst
+				? avalancheFirst.payoffMonths - snowballFirst.payoffMonths
+				: null,
+	};
+}
+
 /**
  * Pays several debts off from a fixed `monthlyPayment`, escrow and fees
  * included. The debts are ranked once, by what is owed in `currentMonth`.

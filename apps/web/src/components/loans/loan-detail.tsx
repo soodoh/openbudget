@@ -1,7 +1,4 @@
-import { useState } from "react";
 import { formatGoalMonth } from "@/components/goals/goal-projection-chart";
-import { EditAccountDialog } from "@/components/register/edit-account-dialog";
-import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ACCOUNT_TYPE_LABELS, type Month } from "@/lib/contracts/common";
 import { useAmountEditsLocked, useFormatAmount } from "@/lib/hide-amounts";
@@ -9,10 +6,11 @@ import {
 	amortizeLoan,
 	type LoanAmortization,
 } from "@/lib/planning/loan-planner";
+import { AddTermsButton } from "./add-terms-button";
 import { AmortizationSchedule } from "./amortization-schedule";
 import { formatApr } from "./format-apr";
 import { LoanInterestCard } from "./loan-interest-card";
-import { hasTerms, type PlannerLoan } from "./use-planner-loans";
+import { hasTerms, type PlannerLoan, payoffTerms } from "./use-planner-loans";
 
 /**
  * One debt at its current terms: payoff, **Amortization Schedule** and, for a
@@ -36,11 +34,7 @@ export function LoanDetail({
 	const formatAmount = useFormatAmount();
 	const { account, debtBalance } = loan;
 	const isCard = loan.kind === "card";
-	// A card has no escrow or fees.
-	const terms =
-		loan.kind === "loan"
-			? loan.terms
-			: loan.terms && { ...loan.terms, monthlyEscrowFees: 0 };
+	const terms = payoffTerms(loan);
 	const payoff =
 		terms && debtBalance > 0 && terms.minimumPayment > 0
 			? amortizeLoan({ id: account.id, debtBalance, ...terms }, currentMonth)
@@ -205,7 +199,6 @@ function MissingTerms({
 }) {
 	const amountLocked = useAmountEditsLocked(readOnly);
 	const isCard = loan.kind === "card";
-	const [editing, setEditing] = useState(false);
 
 	return (
 		<div className="space-y-2">
@@ -220,24 +213,15 @@ function MissingTerms({
 				</p>
 			) : (
 				<>
-					<Button
-						type="button"
-						size="sm"
+					<AddTermsButton
+						budgetId={budgetId}
+						loan={loan}
+						currency={currency}
 						disabled={amountLocked}
-						onClick={() => setEditing(true)}
-					>
-						{isCard ? "Add card terms" : "Add loan terms"}
-					</Button>
+					/>
 					{amountLocked && (
 						<p className="text-muted-foreground">Show amounts to add them.</p>
 					)}
-					<EditAccountDialog
-						budgetId={budgetId}
-						account={loan.account}
-						currency={currency}
-						open={editing}
-						onOpenChange={setEditing}
-					/>
 				</>
 			)}
 		</div>
