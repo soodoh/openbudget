@@ -11,8 +11,10 @@ import { listPendingTransactions } from "@/lib/bank-sync/pending-transactions";
 import type { CashFlowExcludedCounts } from "@/lib/contracts/cash-flow";
 import type { ReportDateRange } from "@/lib/contracts/report-period";
 import {
+	type EffectiveLedgerLineItem,
 	type LedgerReadDb,
 	loadBudgetLedgerContext,
+	loadOnBudgetVisibleNormalLineItems,
 } from "../ledger-line-items";
 import { classifyReportLine } from "./classify-report-line";
 import type { ReportFilter } from "./report-filter";
@@ -29,7 +31,14 @@ export function countCashFlowExclusions(
 	now: Date,
 ): CashFlowExcludedCounts {
 	const { mode, categoryById } = loadBudgetLedgerContext(db, budgetId);
-	const hidden = new Set<string>();
+	const lines = loadExcludableLines(db, budgetId, {
+		startDate,
+		endDate,
+	}).filter(filter.matchesLine);
+	const hiddenLines = lines.filter(({ isHidden }) => isHidden);
+	const hiddenIds = new Set(
+		hiddenLines.map(({ transactionId }) => transactionId),
+	);
 	const transfers = new Set<string>();
 	const creditCardPayments = new Set<string>();
 	for (const {
@@ -38,18 +47,14 @@ export function countCashFlowExclusions(
 		transferTransactionId,
 		counterpart,
 		...line
-	} of loadExcludableLines(db, budgetId, { startDate, endDate })) {
-		if (!filter.matchesLine(line)) continue;
-		if (isHidden) {
-			hidden.add(line.transactionId);
-			continue;
-		}
+	} of lines) {
+		if (isHidden) continue;
 		if (transferTransactionId === null) {
 			creditCardPayments.add(line.transactionId);
 			continue;
 		}
-		// Both sides of a transfer make the same key.
-		const pair = [line.transactionId, transferTransactionId].sort().join();
+		if (hiddenIds.has(transferTransactionId)) continue;
+		const pair = transferKey(line.transactionId, transferTransactionId);
 		const staysOnBudget = counterpart?.onBudget !== false;
 		if (
 			staysOnBudget &&
@@ -69,7 +74,67 @@ export function countCashFlowExclusions(
 		transfers: transfers.size,
 		creditCardPayments: creditCardPayments.size,
 		pending: countPending(db, budgetId, { startDate, endDate }, filter, now),
-		hidden: hidden.size,
+		hidden: countHidden(hiddenLines),
+		...countSpendFromGoal(db, budgetId, { startDate, endDate }, filter),
+	};
+}
+
+type ExcludableLine = ReturnType<typeof loadExcludableLines>[number];
+
+/** The same for both sides of a transfer. */
+function transferKey(...sides: [string, string]): string {
+	return sides.sort().join();
+}
+
+/** Hidden transactions, a transfer's two sides once. */
+function countHidden(lines: ExcludableLine[]): number {
+	const splitIds = new Set(
+		lines.flatMap(({ splitId, transactionId }) =>
+			splitId === null ? [] : transactionId,
+		),
+	);
+	return new Set(
+		lines.flatMap(({ transactionId, splitId, transferTransactionId }) => {
+			if (splitId !== null || transferTransactionId === null) {
+				return transactionId;
+			}
+			// The other side of a split transaction's line counts with it.
+			return splitIds.has(transferTransactionId)
+				? []
+				: transferKey(transactionId, transferTransactionId);
+		}),
+	).size;
+}
+
+/** The purchases that Include Spend from Goal would add to the report. */
+function countSpendFromGoal(
+	db: LedgerReadDb,
+	budgetId: string,
+	{ startDate, endDate }: ReportDateRange,
+	filter: ReportFilter,
+): Pick<CashFlowExcludedCounts, "spendFromGoal" | "spendFromGoalAmount"> {
+	const { mode, categoryById } = loadBudgetLedgerContext(db, budgetId);
+	const isLeftOut =
+		(includeSpendFromGoal: boolean) => (line: EffectiveLedgerLineItem) =>
+			classifyReportLine(line, mode, categoryById, { includeSpendFromGoal }) ===
+			"excluded";
+	const purchases = loadOnBudgetVisibleNormalLineItems(
+		db,
+		budgetId,
+		startDate,
+		endDate,
+	).filter(
+		(line) =>
+			filter.matchesLine(line) &&
+			isLeftOut(filter.includeSpendFromGoal)(line) &&
+			!isLeftOut(true)(line),
+	);
+	return {
+		spendFromGoal: purchases.length,
+		spendFromGoalAmount: purchases.reduce(
+			(total, { amount }) => total - amount,
+			0,
+		),
 	};
 }
 

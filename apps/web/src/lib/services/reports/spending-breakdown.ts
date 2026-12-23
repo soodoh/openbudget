@@ -57,7 +57,7 @@ function onlySpending(netExpense: Map<string | null, number>) {
  * The expense Categories whose refunds exceed their spending, largest first.
  * Uncategorized is never one: an uncategorized inflow is income.
  */
-function positiveInflows(
+export function positiveInflows(
 	netExpense: Map<string | null, number>,
 	categoryById: Map<string, LedgerCategoryMeta>,
 ): PositiveInflowCategory[] {

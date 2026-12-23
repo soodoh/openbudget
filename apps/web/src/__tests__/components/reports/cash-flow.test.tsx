@@ -3,6 +3,7 @@ import { type Locator, page, userEvent } from "vitest/browser";
 import {
 	type cashFlowStub,
 	makeCashFlow,
+	makeFlexCashFlow,
 } from "@/__tests__/components/reports/cash-flow-stub";
 import {
 	renderReportsPage,
@@ -90,6 +91,11 @@ const equation = () =>
 			term.parentElement?.querySelector("dd")?.textContent,
 		])
 		.filter(([label]) => label !== "Savings Rate");
+const barOf = (name: string) =>
+	node(name).element().querySelector("rect") as SVGRectElement;
+const bar = (name: string) => barOf(name).getBoundingClientRect();
+/** In the diagram's own units, as its ribbons are. */
+const barBox = (name: string) => barOf(name).getBBox();
 const opacity = (locator: Locator) =>
 	Number(getComputedStyle(locator.element()).opacity);
 
@@ -100,10 +106,6 @@ it("draws three columns of bands in proportion to their amounts", async () => {
 		.toHaveAccessibleName("Salary: $4,000.00, 80% of flow, 2 transactions");
 	await expect.element(diagram.getByText("$2,300.00 · 46%")).toBeVisible();
 
-	const bar = (name: string) =>
-		(
-			node(name).element().querySelector("rect") as SVGRectElement
-		).getBoundingClientRect();
 	const pool = bar("Cash Pool");
 	for (const [name, share] of [
 		["Salary", 0.8],
@@ -167,7 +169,7 @@ it("dims what a hovered node or ribbon isn't part of, and describes it", async (
 
 it("balances a surplus in the rail, with the savings rate's change", async () => {
 	await openCashFlow();
-	await expect.element(rail).toBeVisible();
+	await expect.element(rail.getByText("Balanced Pool")).toBeVisible();
 	expect(equation()).toEqual([
 		["Total Income", "$5,000.00"],
 		["Total Expenses", "$3,200.00"],
@@ -249,6 +251,159 @@ it("switches the grouping from the command bar, keeping the report in place", as
 	await expect.element(grouping).not.toBeInTheDocument();
 });
 
+const spendFromGoal = page.getByRole("checkbox", {
+	name: "Include Spend from Goal",
+});
+/** Answers with the worked example, as its Include Spend from Goal asks. */
+const flexExample = (params: URLSearchParams) =>
+	makeFlexCashFlow(
+		params.get("filters")?.includes("includeSpendFromGoal") ?? false,
+	);
+
+it("draws Flex Buckets as a fourth column, with ribbons that fan in and pass by", async () => {
+	const { urls } = await openCashFlow(flexExample);
+	await page
+		.getByRole("combobox", { name: "Group spending by" })
+		.selectOptions("Flex Bucket");
+	await expect.poll(() => urls().at(-1)).toContain("grouping=flex_bucket");
+	await expect.element(node("Fixed")).toBeVisible();
+	await expect
+		.element(diagram.getByText("Spending by Category Group"))
+		.toBeVisible();
+
+	expect(bar("Fixed").left).toBeGreaterThan(bar("Cash Pool").right);
+	expect(bar("Flex").left).toBe(bar("Fixed").left);
+	expect(bar("Home").left).toBeGreaterThan(bar("Fixed").right);
+	expect(bar("Net Savings").left).toBe(bar("Home").left);
+	// Savings skips the buckets, so its ribbon runs below them, not behind.
+	const flex = barBox("Flex");
+	const isOnRibbon = (y: number) =>
+		(node("Cash Pool → Net Savings").element() as SVGPathElement).isPointInFill(
+			new DOMPoint(flex.x + flex.width / 2, y),
+		);
+	expect(isOnRibbon(flex.y + flex.height - 1)).toBe(false);
+	expect(isOnRibbon(flex.y + flex.height + 20)).toBe(true);
+
+	await spendFromGoal.click();
+	await expect.element(node("Non-Monthly")).toBeVisible();
+	// The buckets' labels stay clear of the bars above them.
+	for (const [above, below] of [
+		["Fixed", "Non-Monthly"],
+		["Non-Monthly", "Flex"],
+	]) {
+		const label = node(below).element().querySelector("text") as SVGTextElement;
+		expect(label.getBoundingClientRect().top, below).toBeGreaterThanOrEqual(
+			bar(above).bottom,
+		);
+	}
+	// Lifestyle's two ribbons meet its bar one under the other, and fill it.
+	const lifestyle = barBox("Lifestyle");
+	const meets = (bucket: string, share: number) =>
+		(node(`${bucket} → Lifestyle`).element() as SVGPathElement).isPointInFill(
+			new DOMPoint(lifestyle.x - 0.1, lifestyle.y + lifestyle.height * share),
+		);
+	expect([0.02, 0.44, 0.47, 0.98].map((y) => meets("Non-Monthly", y))).toEqual([
+		true,
+		true,
+		false,
+		false,
+	]);
+	expect([0.02, 0.44, 0.47, 0.98].map((y) => meets("Flex", y))).toEqual([
+		false,
+		false,
+		true,
+		true,
+	]);
+	await node("Lifestyle").hover();
+	await expect.poll(() => opacity(node("Home"))).toBeLessThan(0.5);
+	for (const name of ["Non-Monthly", "Flex", "Flex → Lifestyle"]) {
+		await expect.poll(() => opacity(node(name)), { message: name }).toBe(1);
+	}
+});
+
+it("offers neither Flex Bucket nor Include Spend from Goal in Zero-Based Mode", async () => {
+	await openCashFlow(SURPLUS, "zero_based");
+	await expect.element(node("Living")).toBeVisible();
+	const options = page
+		.getByRole("combobox", { name: "Group spending by" })
+		.getByRole("option")
+		.elements()
+		.map(({ textContent }) => textContent);
+	expect(options).toEqual(["Category Group", "Category"]);
+	await expect.element(spendFromGoal).not.toBeInTheDocument();
+});
+
+it("includes Spend from Goal from the rail, keeping the focus there", async () => {
+	const { urls } = await openCashFlow(flexExample);
+	const strip = page.getByTestId("cash-flow-excluded");
+	await expect
+		.element(strip)
+		.toHaveTextContent(
+			"Not counted: 2 transfers · 1 credit card payment · 3 pending · 1 Spend from Goal ($1,000.00)",
+		);
+	await expect
+		.element(
+			rail.getByText(
+				"Leaves out 1 purchase paid for from a Goal, $1,000.00 in all.",
+			),
+		)
+		.toBeVisible();
+	// The one in the command bar is the other reports'.
+	expect(spendFromGoal.elements()).toHaveLength(1);
+	const toggle = rail.getByRole("checkbox", {
+		name: "Include Spend from Goal",
+	});
+	await expect.element(toggle).not.toBeChecked();
+	(toggle.element() as HTMLInputElement).focus();
+	await userEvent.keyboard(" ");
+
+	await expect.element(rail.getByText("+ Deficit Bridge")).toBeVisible();
+	await expect.element(toggle).toBeChecked();
+	await expect.element(toggle).toHaveFocus();
+	expect(urls().at(-1)).toContain("includeSpendFromGoal");
+	expect(equation()).toEqual([
+		["Total Income", "$4,000.00"],
+		["+ Deficit Bridge", "$400.00"],
+		["Total Expenses", "$4,400.00"],
+		["Balanced Pool", "$4,400.00"],
+	]);
+	await expect.element(strip).not.toMatchTextContent("Spend from Goal");
+});
+
+it("lists Positive Inflow Categories as pills that open their transactions", async () => {
+	const { urls } = await openCashFlow(
+		// Even when nothing flowed.
+		makeCashFlow([], [], {
+			positiveInflowCategories:
+				makeFlexCashFlow(false).positiveInflowCategories,
+		}),
+		"zero_based",
+	);
+	const pill = rail
+		.getByRole("list", { name: "Positive Inflow Categories" })
+		.getByRole("button", { name: "Clothing +$100.00" });
+	await pill.click();
+	await expect.element(pill).toHaveAttribute("aria-current", "true");
+	const request = urls().find((url) => url.includes("/reports/drill-down?"));
+	expect(
+		JSON.parse(new URLSearchParams(request?.split("?")[1]).get("target") ?? ""),
+	).toEqual({
+		role: "net_inflow",
+		filters: { include: { categoryIds: ["clothing"] } },
+	});
+});
+
+it("shows no pills or exclusions when there are none", async () => {
+	await openCashFlow();
+	await expect.element(node("Living")).toBeVisible();
+	await expect
+		.element(page.getByText("Positive Inflow Categories"))
+		.not.toBeInTheDocument();
+	await expect
+		.element(page.getByTestId("cash-flow-excluded"))
+		.not.toBeInTheDocument();
+});
+
 it("applies the filters, and says when nothing flowed", async () => {
 	const { urls } = await openCashFlow(makeCashFlow([], []));
 	await expect
@@ -283,7 +438,11 @@ it("offers Include Spend from Goal when only those purchases match", async () =>
 });
 
 it("masks every amount with Hide Amounts, keeping the shape and percentages", async () => {
-	await openCashFlow(DEFICIT);
+	await openCashFlow({
+		...DEFICIT,
+		excludedCounts: makeFlexCashFlow(false).excludedCounts,
+		positiveInflowCategories: makeFlexCashFlow(false).positiveInflowCategories,
+	});
 	await expect.element(node("Rent")).toBeVisible();
 	await page.getByRole("button", { name: "Hide Amounts" }).click();
 	await expect
@@ -296,11 +455,39 @@ it("masks every amount with Hide Amounts, keeping the shape and percentages", as
 	await expect
 		.element(tooltip)
 		.toHaveTextContent("Cash Pool → Rent •••••• · 66.7% of flow 1 transaction");
+	await expect
+		.element(rail.getByRole("button", { name: "Clothing +••••••" }))
+		.toBeVisible();
+	await expect
+		.element(rail.getByText(/^Leaves out 1 purchase .* •••••• in all\.$/))
+		.toBeVisible();
+	await expect
+		.element(page.getByTestId("cash-flow-excluded"))
+		.toMatchTextContent("1 Spend from Goal (••••••)");
 	const labels = [...document.querySelectorAll("[aria-label], [title]")].map(
 		(element) =>
 			`${element.getAttribute("aria-label")} ${element.getAttribute("title")}`,
 	);
 	expect([document.body.textContent, ...labels].join(" ")).not.toMatch(
+		/\$|\d\.\d\d/,
+	);
+});
+
+it("masks every amount among the Flex Buckets", async () => {
+	await openCashFlow(flexExample);
+	await expect.element(node("Fixed")).toBeVisible();
+	await page.getByRole("button", { name: "Hide Amounts" }).click();
+	await expect
+		.element(node("Fixed"))
+		.toHaveAccessibleName("Fixed: ••••••, 55% of flow, 1 transaction");
+	await node("Flex → Lifestyle").hover();
+	await expect
+		.element(tooltip)
+		.toHaveTextContent("Flex → Lifestyle •••••• · 30% of flow 1 transaction");
+	const names = [...document.querySelectorAll("[aria-label]")].map((element) =>
+		element.getAttribute("aria-label"),
+	);
+	expect([document.body.textContent, ...names].join(" ")).not.toMatch(
 		/\$|\d\.\d\d/,
 	);
 });

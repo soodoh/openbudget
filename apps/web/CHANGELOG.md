@@ -1,5 +1,11 @@
 # web
 
+## 0.75.0
+
+### Minor Changes
+
+- d630899: The Strategy Arena now charts total debt by month for Minimums Only, Avalanche and Snowball, and a Time Machine month slider shows what each debt still owes under Avalanche and Snowball in any future month.
+
 ## 0.74.0
 
 ### Minor Changes

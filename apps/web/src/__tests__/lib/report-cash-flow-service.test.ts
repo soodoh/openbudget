@@ -143,6 +143,34 @@ describe("ReportService Cash Flow", () => {
 		addEntry(income, null, { payeeId: id });
 	}
 
+	const FROM_TRIP = {
+		goalId: "trip",
+		goalLinkKind: "spend_from_goal",
+	} as const;
+	function addGoal() {
+		db.insert(schema.goal)
+			.values({
+				id: "trip",
+				budgetId: "budget",
+				name: "Trip",
+				kind: "save_up",
+				targetAmount: 100_000,
+			})
+			.run();
+	}
+
+	/** `living` plans By Group as Fixed; `food` has a Category in two buckets. */
+	function spreadFlexBuckets() {
+		db.update(schema.categoryGroup)
+			.set({ budgetingScope: "by_group", flexBucket: "fixed" })
+			.where(eq(schema.categoryGroup.id, "living"))
+			.run();
+		db.update(schema.category)
+			.set({ flexBucket: "non_monthly" })
+			.where(eq(schema.category.id, "dining"))
+			.run();
+	}
+
 	const reports = () => new ReportService(db, undefined, undefined, now);
 
 	function cashFlow({
@@ -165,7 +193,7 @@ describe("ReportService Cash Flow", () => {
 
 	/** Each node's label, amount and share, a column at a time. */
 	const columns = ({ nodes }: CashFlowReport) =>
-		[0, 1, 2].map((column) =>
+		[...new Set(nodes.map(({ column }) => column))].map((column) =>
 			nodes
 				.filter((node) => node.column === column)
 				.map(({ label, amount, percentOfFlow }) => [
@@ -203,7 +231,7 @@ describe("ReportService Cash Flow", () => {
 				({ sourceId }) => sourceId === node.id,
 			);
 			if (node.column > 0) expect(sum(inflow)).toBe(node.amount);
-			if (node.column === 0 || node === pool) {
+			if (["income", "deficit", "pool", "bucket"].includes(node.kind)) {
 				expect(sum(outflow)).toBe(node.amount);
 			}
 		}
@@ -231,6 +259,19 @@ describe("ReportService Cash Flow", () => {
 			totalFlow: 500_000,
 			savingsRate: 0.36,
 		});
+		expect(byGroup.positiveInflowCategories).toEqual([
+			{
+				categoryId: "supplies",
+				categoryName: "Home Supplies",
+				groupName: "Living",
+				amount: 4_000,
+				transactionCount: 2,
+				drillDown: {
+					role: "net_inflow",
+					filters: { include: { categoryIds: ["supplies"] } },
+				},
+			},
+		]);
 		expect(columns(byGroup)).toEqual([
 			[["Salary", 500_000, 100]],
 			[["Cash Pool", 500_000, 100]],
@@ -492,6 +533,8 @@ describe("ReportService Cash Flow", () => {
 				creditCardPayments: 2,
 				pending: 1,
 				hidden: 1,
+				spendFromGoal: 0,
+				spendFromGoalAmount: 0,
 			},
 		});
 		expectConserved(report);
@@ -512,6 +555,8 @@ describe("ReportService Cash Flow", () => {
 			creditCardPayments: 1,
 			pending: 0,
 			hidden: 0,
+			spendFromGoal: 0,
+			spendFromGoalAmount: 0,
 		});
 
 		const withoutFood = cashFlow({
@@ -530,6 +575,9 @@ describe("ReportService Cash Flow", () => {
 		["forecast", "category", {}],
 		["forecast", "category", { exclude: { categoryIds: ["rent"] } }],
 		["forecast", "category_group", { include: { accountIds: ["visa"] } }],
+		["forecast", "flex_bucket", {}],
+		["forecast", "flex_bucket", { includeSpendFromGoal: true }],
+		["forecast", "flex_bucket", { include: { flexBuckets: ["flex"] } }],
 		["zero_based", "category_group", {}],
 		["zero_based", "category", { exclude: { payeeIds: ["acme"] } }],
 	] as [BudgetMode, CashFlowGrouping, ReportFiltersInput][])(
@@ -538,6 +586,13 @@ describe("ReportService Cash Flow", () => {
 			setMode(mode);
 			addMixedMonth();
 			addEntry(-4_000, "bonus");
+			spreadFlexBuckets();
+			if (mode === "forecast") {
+				addGoal();
+				addEntry(-2_500, "dining", FROM_TRIP);
+				// Refunded on balance only while its Goal purchase is left out.
+				addEntry(-9_000, "supplies", FROM_TRIP);
+			}
 			for (const [index, name] of [
 				"Acme",
 				"Beta",
@@ -574,12 +629,24 @@ describe("ReportService Cash Flow", () => {
 					count: node.transactionCount,
 				});
 			}
-			// A ribbon is its outer node's share of the pool.
+			for (const inflow of report.positiveInflowCategories) {
+				expect(lines(inflow.drillDown), inflow.categoryName).toEqual({
+					total: inflow.amount,
+					count: inflow.transactionCount,
+				});
+			}
+			// A ribbon at the pool is its outer node's share of it.
 			const byId = new Map(report.nodes.map((node) => [node.id, node]));
 			for (const link of report.links) {
-				const outer = [link.sourceId, link.targetId]
-					.map((id) => byId.get(id))
-					.find((node) => node?.kind !== "pool");
+				const ends = [link.sourceId, link.targetId].map((id) => byId.get(id));
+				if (!ends.some((node) => node?.kind === "pool")) {
+					expect(lines(link.drillDown), link.label).toEqual({
+						total: link.amount,
+						count: link.transactionCount,
+					});
+					continue;
+				}
+				const outer = ends.find((node) => node?.kind !== "pool");
 				expect(link).toMatchObject({
 					amount: outer?.amount,
 					transactionCount: outer?.transactionCount,
@@ -608,20 +675,246 @@ describe("ReportService Cash Flow", () => {
 		});
 	});
 
-	it("says when only Spend from Goal is left out", () => {
-		db.insert(schema.goal)
-			.values({
-				id: "trip",
-				budgetId: "budget",
-				name: "Trip",
-				kind: "save_up",
-				targetAmount: 100_000,
-			})
+	it("worked example: groups by Flex Bucket, with Spend from Goal out and then in", () => {
+		db.insert(schema.categoryGroup)
+			.values([
+				{
+					id: "home",
+					budgetId: "budget",
+					name: "Home",
+					budgetingScope: "by_group",
+					flexBucket: "fixed",
+				},
+				{ id: "lifestyle", budgetId: "budget", name: "Lifestyle" },
+			])
 			.run();
-		addEntry(-8_000, "dining", {
-			goalId: "trip",
-			goalLinkKind: "spend_from_goal",
+		db.insert(schema.category)
+			.values([
+				{
+					id: "home-rent",
+					groupId: "home",
+					name: "Rent",
+					// Dormant: the group plans as one.
+					flexBucket: "flex",
+				},
+				{
+					id: "eating-out",
+					groupId: "lifestyle",
+					name: "Dining",
+					flexBucket: "flex",
+				},
+				{
+					id: "travel",
+					groupId: "lifestyle",
+					name: "Travel",
+					flexBucket: "non_monthly",
+				},
+				{
+					id: "clothing",
+					groupId: "lifestyle",
+					name: "Clothing",
+					flexBucket: "flex",
+				},
+			])
+			.run();
+		addGoal();
+		addEntry(400_000, "salary");
+		addEntry(-220_000, "home-rent");
+		addEntry(-120_000, "eating-out");
+		addEntry(-100_000, "travel", FROM_TRIP);
+		addEntry(-15_000, "clothing");
+		addEntry(25_000, "clothing");
+		const clothing = [
+			{ categoryName: "Clothing", groupName: "Lifestyle", amount: 10_000 },
+		];
+		const ribbons = ({ links }: CashFlowReport) =>
+			links.map(({ label, amount }) => [label, amount]);
+
+		const without = cashFlow({ grouping: "flex_bucket" });
+		expect(without).toMatchObject({
+			totalIncome: 400_000,
+			totalExpenses: 340_000,
+			surplus: 60_000,
+			deficit: 0,
+			savingsRate: 0.15,
+			positiveInflowCategories: clothing,
+			excludedCounts: { spendFromGoal: 1, spendFromGoalAmount: 100_000 },
 		});
+		expect(amounts(without)).toEqual([
+			[["Salary", 400_000]],
+			[["Cash Pool", 400_000]],
+			[
+				["Fixed", 220_000],
+				["Flex", 120_000],
+			],
+			[
+				["Home", 220_000],
+				["Lifestyle", 120_000],
+				["Net Savings", 60_000],
+			],
+		]);
+		expect(ribbons(without)).toEqual([
+			["Salary → Cash Pool", 400_000],
+			["Cash Pool → Fixed", 220_000],
+			["Cash Pool → Flex", 120_000],
+			["Cash Pool → Net Savings", 60_000],
+			["Fixed → Home", 220_000],
+			["Flex → Lifestyle", 120_000],
+		]);
+		expectConserved(without);
+
+		const included = cashFlow({
+			grouping: "flex_bucket",
+			filters: { includeSpendFromGoal: true },
+		});
+		expect(included).toMatchObject({
+			totalIncome: 400_000,
+			totalExpenses: 440_000,
+			surplus: 0,
+			deficit: 40_000,
+			savingsRate: -0.1,
+			positiveInflowCategories: clothing,
+			excludedCounts: { spendFromGoal: 0, spendFromGoalAmount: 0 },
+		});
+		expect(amounts(included)).toEqual([
+			[
+				["Salary", 400_000],
+				["Deficit (From Cash / Savings)", 40_000],
+			],
+			[["Cash Pool", 440_000]],
+			[
+				["Fixed", 220_000],
+				["Non-Monthly", 100_000],
+				["Flex", 120_000],
+			],
+			[
+				["Home", 220_000],
+				["Lifestyle", 220_000],
+			],
+		]);
+		// Lifestyle fans in from both of its buckets.
+		expect(ribbons(included).slice(-3)).toEqual([
+			["Fixed → Home", 220_000],
+			["Non-Monthly → Lifestyle", 100_000],
+			["Flex → Lifestyle", 120_000],
+		]);
+		expectConserved(included);
+	});
+
+	it("sends Uncategorized spending past the Flex Buckets, which it has none of", () => {
+		addEntry(50_000, "salary");
+		addEntry(-20_000, "groceries");
+		addEntry(-5_000);
+		const report = cashFlow({ grouping: "flex_bucket" });
+		expect(amounts(report).slice(2)).toEqual([
+			[["Flex", 20_000]],
+			[
+				["Food", 20_000],
+				["Uncategorized", 5_000],
+				["Net Savings", 25_000],
+			],
+		]);
+		expect(report.links.map(({ label }) => label)).toContain(
+			"Cash Pool → Uncategorized",
+		);
+		expectConserved(report);
+	});
+
+	it("refuses Flex Bucket grouping and Include Spend from Goal in Zero-Based Mode", () => {
+		setMode("zero_based");
+		expect(() => cashFlow({ grouping: "flex_bucket" })).toThrow(
+			expect.objectContaining({
+				status: 422,
+				message: "Flex Bucket grouping is only available in Forecast Mode",
+			}),
+		);
+		expect(() => cashFlow({ filters: { includeSpendFromGoal: true } })).toThrow(
+			expect.objectContaining({ status: 422 }),
+		);
+	});
+
+	it("lists refunded Categories largest first, but no even ones and no income", () => {
+		addEntry(-3_000, "groceries");
+		addEntry(3_000, "groceries");
+		addEntry(-2_000, "bonus");
+		addEntry(1_000, "utilities");
+		addEntry(6_000, "dining");
+		const report = cashFlow();
+		expect(
+			report.positiveInflowCategories.map(({ categoryName, amount }) => [
+				categoryName,
+				amount,
+			]),
+		).toEqual([
+			["Dining", 6_000],
+			["Utilities", 1_000],
+		]);
+		expect(report).toMatchObject({ totalFlow: 0, totalIncome: 0, nodes: [] });
+	});
+
+	it("counts each Spend from Goal purchase it leaves out, split lines apart, under the filters", () => {
+		addGoal();
+		addEntry(-8_000, "dining", FROM_TRIP);
+		const split = addEntry(-6_000, null);
+		db.insert(schema.transactionSplit)
+			.values(
+				[
+					{ id: "a", categoryId: "dining", amount: -1_000, ...FROM_TRIP },
+					{ id: "b", categoryId: "groceries", amount: -2_000, ...FROM_TRIP },
+					{ id: "c", categoryId: "groceries", amount: -3_000 },
+				].map((line) => ({ ...line, transactionId: split })),
+			)
+			.run();
+		// Neither is left out for its Goal: one is hidden, one a contribution.
+		addEntry(-500, "dining", { ...FROM_TRIP, isHidden: true });
+		addEntry(900, "salary", { goalId: "trip", goalLinkKind: "contribution" });
+
+		const report = cashFlow();
+		expect(report.totalExpenses).toBe(3_000);
+		expect(report.excludedCounts).toMatchObject({
+			hidden: 1,
+			spendFromGoal: 3,
+			spendFromGoalAmount: 11_000,
+		});
+		expect(
+			cashFlow({ filters: { include: { categoryIds: ["groceries"] } } })
+				.excludedCounts,
+		).toMatchObject({ spendFromGoal: 1, spendFromGoalAmount: 2_000 });
+
+		const included = cashFlow({ filters: { includeSpendFromGoal: true } });
+		expect(included.totalExpenses).toBe(14_000);
+		expect(included.excludedCounts).toMatchObject({
+			spendFromGoal: 0,
+			spendFromGoalAmount: 0,
+		});
+	});
+
+	it("counts a transfer once, as hidden when either of its sides is", () => {
+		const hide = (...ids: string[]) => {
+			for (const id of ids) {
+				db.update(schema.transaction)
+					.set({ isHidden: true })
+					.where(eq(schema.transaction.id, id))
+					.run();
+			}
+		};
+		addTransfer("checking", "savings", 1_000);
+		hide(`out-${entries}`, `into-${entries}`);
+		addTransfer("checking", "savings", 2_000);
+		hide(`into-${entries}`);
+		addTransfer("checking", "visa", 3_000);
+		hide(`out-${entries}`);
+		addTransfer("checking", "savings", 4_000);
+		expect(cashFlow().excludedCounts).toMatchObject({
+			transfers: 1,
+			creditCardPayments: 0,
+			hidden: 3,
+		});
+	});
+
+	it("says when only Spend from Goal is left out", () => {
+		addGoal();
+		addEntry(-8_000, "dining", FROM_TRIP);
 		const filters = { include: { goalIds: ["trip"] } };
 		expect(cashFlow({ filters })).toMatchObject({
 			totalFlow: 0,

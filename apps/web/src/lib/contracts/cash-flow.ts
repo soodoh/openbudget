@@ -1,17 +1,43 @@
 import { z } from "zod";
-import type { Minor } from "./common";
+import type { BudgetMode, Minor } from "./common";
+import type { PositiveInflowCategory } from "./planning";
 import type { ReportComparison } from "./report-comparison";
 import type { ReportDrillDownTargetInput } from "./report-drill-down";
 import type { ReportDateRange } from "./report-period";
 
-/** What the outflow side of the Cash Flow Report shows a band for. */
-export const CASH_FLOW_GROUPINGS = ["category_group", "category"] as const;
+/**
+ * What the outflow side of the Cash Flow Report shows a band for. `flex_bucket`
+ * puts a column of Flex Buckets ahead of the Category Groups.
+ */
+export const CASH_FLOW_GROUPINGS = [
+	"category_group",
+	"category",
+	"flex_bucket",
+] as const;
 export type CashFlowGrouping = (typeof CASH_FLOW_GROUPINGS)[number];
 export const DEFAULT_CASH_FLOW_GROUPING: CashFlowGrouping = "category_group";
 export const CASH_FLOW_GROUPING_LABELS: Record<CashFlowGrouping, string> = {
 	category_group: "Category Group",
 	category: "Category",
+	flex_bucket: "Flex Bucket",
 };
+
+/** Why a Budget Mode can't use the grouping, or `null` when it can. */
+export function cashFlowGroupingModeRefusal(
+	grouping: CashFlowGrouping,
+	mode: BudgetMode,
+): string | null {
+	return grouping === "flex_bucket" && mode !== "forecast"
+		? "Flex Bucket grouping is only available in Forecast Mode"
+		: null;
+}
+
+/** The groupings a Budget Mode offers. */
+export function cashFlowGroupings(mode: BudgetMode): CashFlowGrouping[] {
+	return CASH_FLOW_GROUPINGS.filter(
+		(grouping) => cashFlowGroupingModeRefusal(grouping, mode) === null,
+	);
+}
 
 /**
  * How many Payees Zero-Based income names before the rest become Other Income.
@@ -61,15 +87,32 @@ export interface CashFlowLink extends CashFlowBand {
 	targetId: string;
 }
 
-/** What the period left out, by reason. The report's filters apply to them too. */
+/**
+ * What the period left out, by reason. The report's filters apply to them too.
+ * The two sides of a transfer count once, under one reason.
+ */
 export interface CashFlowExcludedCounts {
-	/** Other paired transfers. The two sides of one count once. */
+	/** Paired transfers that are no other reason's. */
 	transfers: number;
 	/** Transfers with a credit card, and Credit Card Payment Category lines. */
 	creditCardPayments: number;
 	/** Pending Transactions that are not yet in the ledger. */
 	pending: number;
+	/** Hidden transactions, and transfers with either Budget Account side hidden. */
 	hidden: number;
+	/**
+	 * Spend from Goal purchases, unless they are included: effective ledger
+	 * lines, so a split transaction counts each of its own.
+	 */
+	spendFromGoal: number;
+	/** What those purchases come to; never negative. */
+	spendFromGoalAmount: Minor;
+}
+
+export interface CashFlowPositiveInflow extends PositiveInflowCategory {
+	/** Refunds and spending both, as `drillDown` lists them. */
+	transactionCount: number;
+	drillDown: CashFlowDrillDownTarget;
 }
 
 /**
@@ -95,6 +138,8 @@ export interface CashFlowReport extends ReportDateRange {
 	/** By column, then in display order. Empty when nothing flowed. */
 	nodes: CashFlowNode[];
 	links: CashFlowLink[];
+	/** Largest first. None of them is in a band or a total. */
+	positiveInflowCategories: CashFlowPositiveInflow[];
 	excludedCounts: CashFlowExcludedCounts;
 }
 
