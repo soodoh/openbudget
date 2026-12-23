@@ -25,7 +25,8 @@ import {
 import { classifyReportLine } from "./classify-report-line";
 import type { ReportFilter } from "./report-filter";
 
-const INCOME_COLOR = "var(--chart-2)";
+/** As in Income vs. Expense, and no Category Group's color. */
+const INCOME_COLOR = "var(--primary)";
 const DEFICIT_COLOR = "var(--destructive)";
 const POOL_COLOR = "var(--muted-foreground)";
 const SAVINGS_COLOR = "var(--series-6)";

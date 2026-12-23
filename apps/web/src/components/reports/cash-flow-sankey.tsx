@@ -17,7 +17,7 @@ import { cn } from "@/lib/utils";
 
 const LABEL_GAP = 10;
 /** About what fits beside a node; the tooltip and accessible name have it all. */
-const LABEL_LENGTH = 30;
+const LABEL_LENGTH = 29;
 
 function shortLabel(label: string): string {
 	const characters = [...label];
@@ -79,7 +79,7 @@ export function CashFlowSankey({
 				role="group"
 				aria-label="Cash flow diagram"
 				viewBox={`0 0 ${SANKEY_WIDTH} ${layout.height}`}
-				className="h-auto w-full min-w-[720px]"
+				className="h-auto w-full min-w-[640px]"
 			>
 				<g className="fill-muted-foreground text-[11px] font-medium">
 					<text x={0} y={12}>

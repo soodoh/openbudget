@@ -1,9 +1,9 @@
 import type { CashFlowLink, CashFlowNode } from "@/lib/contracts/cash-flow";
 
-export const SANKEY_WIDTH = 820;
+export const SANKEY_WIDTH = 720;
 export const SANKEY_NODE_WIDTH = 14;
 /** Room beside the outer columns for their labels. */
-const LABEL_WIDTH = 200;
+const LABEL_WIDTH = 190;
 /** Room above the columns for their headings and the pool's label. */
 const TOP = 48;
 const BOTTOM = 12;

@@ -59,7 +59,7 @@ export function CashFlow({
 
 	return (
 		<ReportBody range={data}>
-			<div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_17rem]">
+			<div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_17rem]">
 				<ReportChart title="Cash flow">
 					<CashFlowSankey
 						report={data}

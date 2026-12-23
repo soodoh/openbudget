@@ -192,6 +192,11 @@ it("balances a deficit in the rail and on the income side", async () => {
 	await expect
 		.element(diagram.getByText("Deficit (From Cash / Savings)"))
 		.toBeVisible();
+	// Its whole name fits beside the band.
+	const label = diagram.getByText("Deficit (From Cash / Savings)").element();
+	expect(label.getBoundingClientRect().left).toBeGreaterThanOrEqual(
+		diagram.element().getBoundingClientRect().left,
+	);
 	expect(equation()).toEqual([
 		["Total Income", "$3,000.00"],
 		["+ Deficit Bridge", "$600.00"],
