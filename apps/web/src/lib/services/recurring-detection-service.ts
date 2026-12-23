@@ -34,7 +34,7 @@ import {
 	advanceScheduledDate,
 	averageIntervalDays,
 	getTodayInTimezone,
-	keepAnchorDay,
+	usesAnchorDay,
 } from "../planning/occurrences";
 import { liveLink } from "./occurrence-state";
 import { type DbExecutor, requireBudget } from "./payee-service";
@@ -281,8 +281,6 @@ interface CadenceChain {
 	drift: number;
 	/** Total change in amount from each of its rows to the next. */
 	amountChange: number;
-	/** The day of month it is due on, kept where a short month clamps it. */
-	anchorDay: number;
 }
 
 /**
@@ -301,17 +299,37 @@ function steadiest(chains: CadenceChain[]): CadenceChain | null {
 }
 
 /**
- * The steadiest way to read `rows` (oldest first) as one stream on
- * `frequency` that isn't overdue today, leaving out only isolated rows: never
- * two in a row. The caller decides how many it may leave out. Between rows
- * that fit equally well, the later in `rows` stays.
+ * Days from `date` to the nearest `anchorDay` of a month, clamped in short
+ * months. That may be in the month before or after: a bill due on the 1st can
+ * post on the 31st.
  */
-function findCadenceChain(
+function daysFromAnchor(date: Day, anchorDay: number): number {
+	const month = monthFromDay(date);
+	return Math.min(
+		...[-1, 0, 1].map((delta) =>
+			dayDistance(clampDayToMonth(addMonths(month, delta), anchorDay), date),
+		),
+	);
+}
+
+/**
+ * The steadiest chain when a month-based `frequency` is due on `anchorDay`.
+ * Other cadences have no anchor (null): each row is due one interval after the
+ * one before it. Either way a row's drift depends on at most the row before
+ * it, so the steadiest chain ending at each row is all that needs keeping.
+ */
+function findAnchoredChain(
 	rows: DetectionRow[],
 	frequency: DetectedRecurringFrequency,
 	today: Day,
+	anchorDay: number | null,
 ): CadenceChain | null {
 	const { minGap, maxGap } = CADENCES[frequency];
+	const driftOf = (row: DetectionRow, previous: DetectionRow | null) => {
+		if (anchorDay !== null) return daysFromAnchor(row.date, anchorDay);
+		const expected = previous && advanceScheduledDate(previous.date, frequency);
+		return expected ? dayDistance(expected, row.date) : 0;
+	};
 	/** The steadiest chain ending at each row. */
 	const endingAt: (CadenceChain | null)[] = [];
 	for (const [index, row] of rows.entries()) {
@@ -321,9 +339,8 @@ function findCadenceChain(
 				row,
 				previous: null,
 				skipped: index,
-				drift: 0,
+				drift: driftOf(row, null),
 				amountChange: 0,
-				anchorDay: dayOfMonth(row.date),
 			});
 		}
 		for (const skipped of [0, 1]) {
@@ -331,26 +348,13 @@ function findCadenceChain(
 			if (!previous) continue;
 			const gap = dayDistance(previous.row.date, row.date);
 			if (gap < minGap || gap > maxGap) continue;
-			// A first row on a short month's last day may be a clamped one, so the
-			// second row settles the day of month.
-			const anchorDay = previous.previous
-				? previous.anchorDay
-				: keepAnchorDay(frequency, previous.row.date, dayOfMonth(row.date));
-			const expected = advanceScheduledDate(
-				previous.row.date,
-				frequency,
-				null,
-				anchorDay,
-			);
 			chains.push({
 				row,
 				previous,
 				skipped: previous.skipped + skipped,
-				drift:
-					previous.drift + (expected ? dayDistance(expected, row.date) : 0),
+				drift: previous.drift + driftOf(row, previous.row),
 				amountChange:
 					previous.amountChange + Math.abs(row.amount - previous.row.amount),
-				anchorDay: keepAnchorDay(frequency, row.date, anchorDay),
 			});
 		}
 		endingAt.push(steadiest(chains));
@@ -362,6 +366,29 @@ function findCadenceChain(
 			: [];
 	});
 	return steadiest(complete);
+}
+
+/**
+ * The steadiest way to read `rows` (oldest first) as one stream on
+ * `frequency` that isn't overdue today, leaving out only isolated rows: never
+ * two in a row. The caller decides how many it may leave out. Month-based
+ * cadences try each row's day of month as the due day, so one bill moved by a
+ * weekend doesn't move the day the others are measured from. Between rows of
+ * one date that fit equally well, the later in `rows` stays.
+ */
+function findCadenceChain(
+	rows: DetectionRow[],
+	frequency: DetectedRecurringFrequency,
+	today: Day,
+): CadenceChain | null {
+	const anchorDays = usesAnchorDay(frequency)
+		? [...new Set(rows.map(({ date }) => dayOfMonth(date)))]
+		: [null];
+	return steadiest(
+		anchorDays.flatMap(
+			(anchorDay) => findAnchoredChain(rows, frequency, today, anchorDay) ?? [],
+		),
+	);
 }
 
 /** A chain's rows, oldest first. */

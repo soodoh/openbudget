@@ -655,6 +655,59 @@ describe("RecurringDetectionService", () => {
 			},
 		);
 
+		const BILLS_ON_THE_5TH = [
+			"2025-12-05",
+			"2026-01-05",
+			"2026-02-05",
+			"2026-03-05",
+			"2026-04-06",
+			"2026-05-05",
+		];
+		const BILLS_ON_THE_1ST = [
+			"2026-03-02",
+			"2026-04-01",
+			"2026-05-01",
+			"2026-06-01",
+			"2026-07-01",
+			"2026-08-03",
+			"2026-09-01",
+		];
+		it.each([
+			{ bills: BILLS_ON_THE_5TH, oneOff: "2026-05-06", today: "2026-05-07" },
+			{ bills: BILLS_ON_THE_1ST, oneOff: "2026-09-02", today: "2026-09-05" },
+			{ bills: BILLS_ON_THE_1ST, oneOff: "2026-09-03", today: "2026-09-05" },
+		])(
+			"keeps the on-time bill after a weekend moved one, not a one-off row on $oneOff",
+			({ bills, oneOff, today }) => {
+				for (const [index, date] of bills.entries()) {
+					ledgerRow({ payeeId: "power", date, amount: -9_000 - index * 100 });
+				}
+				fee(oneOff);
+				const [candidate] = detect(new Date(`${today}T12:00:00Z`));
+				expect(candidate.history.map(({ date }) => date)).toEqual(bills);
+				expect(candidate.maxAmount).toBe(-9_000);
+			},
+		);
+
+		it("keeps the bill on the stream's day even when a one-off row's amount is closer to the next bill", () => {
+			const bills: [string, number][] = [
+				["2026-01-31", -20_000],
+				["2026-02-28", -10_000],
+				["2026-03-31", -11_000],
+				["2026-04-30", -12_000],
+				["2026-05-31", -13_000],
+				["2026-06-30", -14_000],
+			];
+			for (const [date, amount] of bills) {
+				ledgerRow({ payeeId: "power", date, amount });
+			}
+			fee("2026-01-28", -5_000);
+			const [candidate] = detect(new Date("2026-07-01T12:00:00Z"));
+			expect(
+				candidate.history.map(({ date, amount }) => [date, amount]),
+			).toEqual(bills);
+		});
+
 		it.each([
 			{ billId: "a", feeId: "b" },
 			{ billId: "b", feeId: "a" },
