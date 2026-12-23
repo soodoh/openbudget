@@ -305,7 +305,7 @@ describe("/api/budgets/$budgetId/scheduled-transactions routes", () => {
 				amount: 500,
 				cleared: false,
 				transferTransactionId: parent.id,
-				scheduledTransactionId: schedule.id,
+				scheduledTransactionId: null,
 			});
 			expect(
 				new PayeeService(db).list(target).find(({ id }) => id === payee.id)
@@ -633,7 +633,7 @@ describe("/api/budgets/$budgetId/scheduled-transactions routes", () => {
 				amount: 5000,
 				cleared: true,
 				transferTransactionId: source.id,
-				scheduledTransactionId: schedule.id,
+				scheduledTransactionId: null,
 			},
 		]);
 	});
