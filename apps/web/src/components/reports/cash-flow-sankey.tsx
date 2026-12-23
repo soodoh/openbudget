@@ -6,6 +6,7 @@ import {
 	SANKEY_LABEL_HEIGHT,
 	SANKEY_LABEL_WIDTH,
 	SANKEY_NODE_WIDTH,
+	SANKEY_WIDTH,
 } from "@/components/reports/cash-flow-layout";
 import {
 	Tooltip,
@@ -79,16 +80,14 @@ export function CashFlowSankey({
 			<svg
 				role="group"
 				aria-label="Cash flow diagram"
-				viewBox={`0 0 ${layout.width} ${layout.height}`}
-				className="h-auto w-full"
-				// Any narrower and the labels are too small, so it scrolls instead.
-				style={{ minWidth: Math.round((layout.width * 8) / 9) }}
+				viewBox={`0 0 ${SANKEY_WIDTH} ${layout.height}`}
+				className="h-auto w-full min-w-[640px]"
 			>
 				<g className="fill-muted-foreground text-[11px] font-medium">
 					<text x={0} y={12}>
 						{headings.first}
 					</text>
-					<text x={layout.width} y={12} textAnchor="end">
+					<text x={SANKEY_WIDTH} y={12} textAnchor="end">
 						{headings.last}
 					</text>
 				</g>

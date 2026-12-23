@@ -1,7 +1,6 @@
 import type { CashFlowLink, CashFlowNode } from "@/lib/contracts/cash-flow";
 
-/** Leaves room for the labels between the columns. */
-const widthFor = (columnCount: number) => (columnCount > 3 ? 860 : 720);
+export const SANKEY_WIDTH = 720;
 export const SANKEY_NODE_WIDTH = 14;
 /** Room beside the outer columns for their labels. */
 export const SANKEY_LABEL_WIDTH = 190;
@@ -38,17 +37,16 @@ export interface PlacedLink extends CashFlowLink {
 }
 
 /**
- * Places the bands in an SVG. One scale covers every column, so heights compare
- * across them, and the drawing grows taller rather than squeezing the bands of a
- * long column. A link that skips columns gets a lane below their nodes, so it
- * never runs behind one.
+ * Places the bands in an SVG `SANKEY_WIDTH` wide. One scale covers every column,
+ * so heights compare across them, and the drawing grows taller rather than
+ * squeezing the bands of a long column. A link that skips columns gets a lane
+ * below their nodes, so it never runs behind one.
  */
 export function layOutCashFlow(
 	nodes: CashFlowNode[],
 	links: CashFlowLink[],
-): { nodes: PlacedNode[]; links: PlacedLink[]; width: number; height: number } {
+): { nodes: PlacedNode[]; links: PlacedLink[]; height: number } {
 	const lastColumn = Math.max(...nodes.map(({ column }) => column));
-	const width = widthFor(lastColumn + 1);
 	const nodeById = new Map(nodes.map((node) => [node.id, node]));
 	const heightOf = ({ percentOfFlow }: CashFlowNode) =>
 		Math.max(MIN_NODE_HEIGHT, (percentOfFlow / 100) * FLOW_HEIGHT);
@@ -66,7 +64,7 @@ export function layOutCashFlow(
 		});
 	const xOf = (column: number) =>
 		SANKEY_LABEL_WIDTH +
-		((width - 2 * SANKEY_LABEL_WIDTH - SANKEY_NODE_WIDTH) * column) /
+		((SANKEY_WIDTH - 2 * SANKEY_LABEL_WIDTH - SANKEY_NODE_WIDTH) * column) /
 			lastColumn;
 	const columns = Array.from({ length: lastColumn + 1 }, (_, column) => {
 		const inColumn = nodes.filter((node) => node.column === column);
@@ -155,7 +153,6 @@ export function layOutCashFlow(
 				]),
 			};
 		}),
-		width,
 		height: TOP + tallest + BOTTOM,
 	};
 }
