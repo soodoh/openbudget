@@ -19,6 +19,7 @@ import {
 } from "@/lib/contracts/report-filters";
 import { monthsReportPeriod } from "@/lib/contracts/report-period";
 import { ReportService } from "@/lib/services/report-service";
+import { expectCashFlowShape } from "../cash-flow-shape";
 import { createTestDb } from "../test-utils";
 
 const MARCH = monthsReportPeriod("2026-03", "2026-03");
@@ -208,37 +209,6 @@ describe("ReportService Cash Flow", () => {
 		);
 	const kinds = ({ nodes }: CashFlowReport) => nodes.map(({ kind }) => kind);
 
-	/** Checks the accounting equation, and that the bands carry exactly it. */
-	function expectConserved(report: CashFlowReport) {
-		const { totalIncome, totalExpenses, deficit, surplus, totalFlow } = report;
-		expect(totalIncome + deficit).toBe(totalFlow);
-		expect(totalExpenses + surplus).toBe(totalFlow);
-		expect(Math.min(deficit, surplus)).toBe(0);
-		for (const band of [...report.nodes, ...report.links]) {
-			expect(band.amount, band.label).toBeGreaterThan(0);
-			expect(Number.isInteger(band.amount)).toBe(true);
-		}
-		expect(JSON.stringify(report)).not.toMatch(/NaN|Infinity/);
-
-		const sum = (bands: { amount: number }[]) =>
-			bands.reduce((total, { amount }) => total + amount, 0);
-		const pool = report.nodes.find(({ kind }) => kind === "pool");
-		for (const node of report.nodes) {
-			const inflow = report.links.filter(
-				({ targetId }) => targetId === node.id,
-			);
-			const outflow = report.links.filter(
-				({ sourceId }) => sourceId === node.id,
-			);
-			if (node.column > 0) expect(sum(inflow)).toBe(node.amount);
-			// A band that feeds others hands on all of it.
-			if (node.column < 2 || node.kind === "bucket" || outflow.length > 0) {
-				expect(sum(outflow)).toBe(node.amount);
-			}
-		}
-		expect(sum(pool ? [pool] : [])).toBe(totalFlow);
-	}
-
 	it("flows income through the pool to Category Groups and Net Savings in a surplus", () => {
 		addEntry(500_000, "salary");
 		addEntry(-200_000, "rent");
@@ -296,7 +266,7 @@ describe("ReportService Cash Flow", () => {
 			"Cash Pool → Food",
 			"Cash Pool → Net Savings",
 		]);
-		expectConserved(byGroup);
+		expectCashFlowShape(byGroup);
 
 		const byCategory = cashFlow({ grouping: "category" });
 		expect(columns(byCategory)[2]).toEqual([
@@ -311,7 +281,7 @@ describe("ReportService Cash Flow", () => {
 			sublabel: "Living",
 			groupId: "living",
 		});
-		expectConserved(byCategory);
+		expectCashFlowShape(byCategory);
 	});
 
 	/** The ticket's March: Living and Food, and Home Supplies refunded past zero. */
@@ -365,7 +335,7 @@ describe("ReportService Cash Flow", () => {
 				["Food → Groceries", 70_000],
 				["Food → Dining", 20_000],
 			]);
-			expectConserved(report);
+			expectCashFlowShape(report);
 		},
 	);
 
@@ -392,7 +362,7 @@ describe("ReportService Cash Flow", () => {
 				["Groceries", 70_000],
 			],
 		]);
-		expectConserved(report);
+		expectCashFlowShape(report);
 	});
 
 	it("breaks every expense group into its Categories, whatever the grouping", () => {
@@ -405,7 +375,9 @@ describe("ReportService Cash Flow", () => {
 			"group_to_category",
 			"flex_bucket",
 		] as const) {
-			const { groups } = cashFlow({ grouping });
+			const report = cashFlow({ grouping });
+			expectCashFlowShape(report);
+			const { groups } = report;
 			expect(
 				groups.map(({ group, categories, links }) => ({
 					group: [group.id, group.amount, group.column],
@@ -477,7 +449,7 @@ describe("ReportService Cash Flow", () => {
 				["Groceries", 120_000, 33.3],
 			],
 		]);
-		expectConserved(report);
+		expectCashFlowShape(report);
 	});
 
 	it("handles break-even, no income, no expenses and an empty period", () => {
@@ -501,21 +473,21 @@ describe("ReportService Cash Flow", () => {
 			[["Cash Pool", 4_000, 100]],
 			[["Uncategorized", 4_000, 100]],
 		]);
-		expectConserved(noIncome);
+		expectCashFlowShape(noIncome);
 
 		addEntry(4_000, "salary");
 		const breakEven = cashFlow();
 		expect(breakEven).toMatchObject({ deficit: 0, surplus: 0 });
 		expect(breakEven.savingsRate).toBe(0);
 		expect(kinds(breakEven)).toEqual(["income", "pool", "category"]);
-		expectConserved(breakEven);
+		expectCashFlowShape(breakEven);
 
 		const onlyIncome = cashFlow({
 			filters: { include: { categoryIds: ["salary"] } },
 		});
 		expect(onlyIncome).toMatchObject({ surplus: 4_000, savingsRate: 1 });
 		expect(kinds(onlyIncome)).toEqual(["income", "pool", "savings"]);
-		expectConserved(onlyIncome);
+		expectCashFlowShape(onlyIncome);
 	});
 
 	it("shows Forecast income by Category with Uncategorized Income, and none that nets negative", () => {
@@ -539,7 +511,7 @@ describe("ReportService Cash Flow", () => {
 			],
 		]);
 		expect(report.totalIncome).toBe(101_000);
-		expectConserved(report);
+		expectCashFlowShape(report);
 	});
 
 	describe("Zero-Based income", () => {
@@ -570,7 +542,7 @@ describe("ReportService Cash Flow", () => {
 				["Delta", 20_000, 3.8],
 				["Other Income", 20_000, 3.8],
 			]);
-			expectConserved(report);
+			expectCashFlowShape(report);
 		});
 
 		it("names income without a Payee, and ranks it by amount", () => {
@@ -676,7 +648,7 @@ describe("ReportService Cash Flow", () => {
 				spendFromGoalAmount: 0,
 			},
 		});
-		expectConserved(report);
+		expectCashFlowShape(report);
 	});
 
 	it("narrows every figure and excluded count by the filters", () => {
@@ -747,7 +719,7 @@ describe("ReportService Cash Flow", () => {
 				addPayee(name, 1_000 * (index + 1));
 			}
 			const report = cashFlow({ grouping, filters });
-			expectConserved(report);
+			expectCashFlowShape(report);
 
 			const lines = (target: ReportDrillDownTargetInput) => {
 				const { total, count } = reports().getDrillDown(
@@ -968,7 +940,7 @@ describe("ReportService Cash Flow", () => {
 			["Fixed → Home", 220_000],
 			["Flex → Lifestyle", 120_000],
 		]);
-		expectConserved(without);
+		expectCashFlowShape(without);
 
 		const included = cashFlow({
 			grouping: "flex_bucket",
@@ -1005,7 +977,7 @@ describe("ReportService Cash Flow", () => {
 			["Non-Monthly → Lifestyle", 100_000],
 			["Flex → Lifestyle", 120_000],
 		]);
-		expectConserved(included);
+		expectCashFlowShape(included);
 	});
 
 	it("sends Uncategorized spending past the Flex Buckets, which it has none of", () => {
@@ -1024,7 +996,7 @@ describe("ReportService Cash Flow", () => {
 		expect(report.links.map(({ label }) => label)).toContain(
 			"Cash Pool → Uncategorized",
 		);
-		expectConserved(report);
+		expectCashFlowShape(report);
 	});
 
 	it("refuses Flex Bucket grouping and Include Spend from Goal in Zero-Based Mode", () => {

@@ -3,6 +3,7 @@ import {
 	type ReportHandler,
 } from "@/__tests__/components/reports/report-stub";
 import type {
+	CashFlowDrillDownTarget,
 	CashFlowGroupBreakdown,
 	CashFlowLink,
 	CashFlowNode,
@@ -82,6 +83,11 @@ export function makeCashFlow(
 	};
 }
 
+/** The target the service gives a band of spending. */
+const netSpending = (
+	include: NonNullable<CashFlowDrillDownTarget["filters"]>["include"],
+): CashFlowDrillDownTarget => ({ role: "net_spending", filters: { include } });
+
 type Leaf = Pick<CashFlowNode, "id" | "label" | "amount">;
 
 const leaf = (label: string, amount: number): Leaf => ({
@@ -120,10 +126,7 @@ function groupBreakdown(
 			sublabel: group.label,
 			color: group.color,
 			transactionCount: 1,
-			drillDown: {
-				role: "net_spending",
-				filters: { include: { categoryIds: [band.id.split(":")[1]] } },
-			},
+			drillDown: netSpending({ categoryIds: [band.id.split(":")[1]] }),
 			percentOfFlow: (band.amount / report.totalFlow) * 100,
 		}),
 	);
@@ -142,11 +145,31 @@ function groupBreakdown(
  * Travel, a Spend from Goal purchase, is Non-Monthly.
  */
 export function makeFlexCashFlow(includeSpendFromGoal: boolean) {
-	const home = { id: "home", label: "Home", amount: 220_000 };
-	const dining = { id: "lifestyle", label: "Lifestyle", amount: 120_000 };
+	const home = { groupId: "home", label: "Home", amount: 220_000 };
+	const dining = { groupId: "lifestyle", label: "Lifestyle", amount: 120_000 };
 	const travel = { ...dining, amount: 100_000 };
 	const salary = { id: "salary", label: "Salary", amount: 400_000 };
 	const savings = { id: "savings", label: "Net Savings", amount: 60_000 };
+	const bucket = (
+		flexBucket: "fixed" | "non_monthly" | "flex",
+		label: string,
+		amount: number,
+	) => ({
+		id: `bucket:${flexBucket}`,
+		label,
+		amount,
+		kind: "bucket" as const,
+		drillDown: netSpending({ flexBuckets: [flexBucket] }),
+	});
+	const fixed = {
+		...bucket("fixed", "Fixed", home.amount),
+		color: "var(--series-3)",
+	};
+	const nonMonthly = {
+		...bucket("non_monthly", "Non-Monthly", travel.amount),
+		color: "var(--series-7)",
+	};
+	const flex = bucket("flex", "Flex", dining.amount);
 	const balanced = makeCashFlow(
 		[
 			{ ...salary, kind: "income" },
@@ -162,58 +185,45 @@ export function makeFlexCashFlow(includeSpendFromGoal: boolean) {
 				: []),
 		],
 		[
-			{
-				...home,
-				id: "fixed",
-				label: "Fixed",
-				kind: "bucket",
-				color: "var(--series-3)",
-			},
-			...(includeSpendFromGoal
-				? [
-						{
-							id: "non_monthly",
-							label: "Non-Monthly",
-							amount: 100_000,
-							kind: "bucket" as const,
-							color: "var(--series-7)",
-						},
-					]
-				: []),
-			{ ...dining, id: "flex", label: "Flex", kind: "bucket" },
+			fixed,
+			...(includeSpendFromGoal ? [nonMonthly] : []),
+			flex,
 			...(includeSpendFromGoal
 				? []
 				: [{ ...savings, kind: "savings" as const }]),
 		],
 	);
+	/** As a breakdown places them; among the report's nodes they move right. */
 	const groups = [
 		home,
 		{ ...dining, amount: includeSpendFromGoal ? 220_000 : 120_000 },
 	].map(
 		(band): CashFlowNode => ({
 			...band,
-			groupId: band.id,
+			id: `group:${band.groupId}`,
 			kind: "group",
-			column: 3,
+			column: 2,
 			color: "var(--series-2)",
 			transactionCount: 1,
-			drillDown: {},
+			drillDown: netSpending({ categoryGroupIds: [band.groupId] }),
 			percentOfFlow: (band.amount / balanced.totalFlow) * 100,
 		}),
 	);
 	const bucketLink = (
-		sourceId: string,
-		source: string,
-		to: Pick<CashFlowNode, "id" | "label" | "amount">,
+		from: ReturnType<typeof bucket>,
+		to: typeof home,
 	): CashFlowLink => ({
-		id: `${sourceId}->${to.id}`,
-		sourceId,
-		targetId: to.id,
-		label: `${source} → ${to.label}`,
+		id: `${from.id}->group:${to.groupId}`,
+		sourceId: from.id,
+		targetId: `group:${to.groupId}`,
+		label: `${from.label} → ${to.label}`,
 		amount: to.amount,
 		color: "var(--series-2)",
 		transactionCount: 1,
-		drillDown: {},
+		drillDown: netSpending({
+			...from.drillDown.filters?.include,
+			categoryGroupIds: [to.groupId],
+		}),
 	});
 	const leaves: Record<string, Leaf[]> = {
 		home: [leaf("Rent", 220_000)],
@@ -225,22 +235,20 @@ export function makeFlexCashFlow(includeSpendFromGoal: boolean) {
 	return {
 		...balanced,
 		groups: groups.map((group) =>
-			groupBreakdown(balanced, group, leaves[group.id]),
+			groupBreakdown(balanced, group, leaves[group.groupId as string]),
 		),
 		nodes: [
 			...balanced.nodes.filter(({ kind }) => kind !== "savings"),
-			...groups,
+			...groups.map((group) => ({ ...group, column: 3 })),
 			...balanced.nodes
 				.filter(({ kind }) => kind === "savings")
 				.map((node) => ({ ...node, column: 3 })),
 		],
 		links: [
 			...balanced.links,
-			bucketLink("fixed", "Fixed", home),
-			...(includeSpendFromGoal
-				? [bucketLink("non_monthly", "Non-Monthly", travel)]
-				: []),
-			bucketLink("flex", "Flex", dining),
+			bucketLink(fixed, home),
+			...(includeSpendFromGoal ? [bucketLink(nonMonthly, travel)] : []),
+			bucketLink(flex, dining),
 		],
 		excludedCounts: {
 			transfers: 2,
@@ -301,6 +309,7 @@ export function makeGroupedCashFlow(
 				color,
 				kind: "group" as const,
 				transactionCount: 2,
+				drillDown: netSpending({ categoryGroupIds: [groupId] }),
 			})),
 			{
 				id: "savings",
