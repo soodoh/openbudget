@@ -1,5 +1,11 @@
 # web
 
+## 0.74.0
+
+### Minor Changes
+
+- 7411b19: In Forecast Mode, the Goals page now has the Loan Planner in its rail, below your Goals. Pay Down Goals open their linked loans and carried card balances there.
+
 ## 0.73.0
 
 ### Minor Changes
