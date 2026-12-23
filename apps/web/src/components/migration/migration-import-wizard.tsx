@@ -1608,37 +1608,56 @@ function MigrationPreviewStep({
 								<h4 className="text-sm font-medium">
 									Paired transfers ({transferPairing.paired.length})
 								</h4>
-								<table className="w-full text-sm" aria-label="Paired transfers">
-									<thead>
-										<tr className="border-b text-left text-muted-foreground">
-											<th className="py-1 font-normal">From</th>
-											<th className="py-1 font-normal">To</th>
-											<th className="py-1 font-normal">Dates</th>
-											<th className="py-1 text-right font-normal">Amount</th>
-											<th className="py-1 text-right font-normal">Timing</th>
-										</tr>
-									</thead>
-									<tbody>
-										{transferPairing.paired.map((pair, index) => (
-											// biome-ignore lint/suspicious/noArrayIndexKey: identical transfers can repeat
-											<tr key={index} className="border-b last:border-0">
-												<td className="py-1">{pair.fromAccount}</td>
-												<td className="py-1">{pair.toAccount}</td>
-												<td className="py-1 tabular-nums">
-													{pair.outflowDate === pair.inflowDate
-														? pair.outflowDate
-														: `${pair.outflowDate} → ${pair.inflowDate}`}
-												</td>
-												<td className="py-1 text-right tabular-nums">
-													{formatSafeCurrency(pair.amount, currency)}
-												</td>
-												<td className="py-1 text-right">
-													{formatDayDistance(pair.dayDistance)}
-												</td>
+								<div className="overflow-x-auto">
+									<table
+										className="w-full text-xs sm:text-sm"
+										aria-label="Paired transfers"
+									>
+										<thead>
+											<tr className="border-b text-left text-muted-foreground">
+												<th className="py-1 font-normal">From</th>
+												<th className="py-1 pl-2 sm:pl-3 font-normal">To</th>
+												<th className="py-1 pl-2 sm:pl-3 font-normal">Dates</th>
+												<th className="py-1 pl-2 sm:pl-3 text-right font-normal">
+													Amount
+												</th>
+												<th className="py-1 pl-2 sm:pl-3 text-right font-normal">
+													Timing
+												</th>
 											</tr>
-										))}
-									</tbody>
-								</table>
+										</thead>
+										<tbody>
+											{transferPairing.paired.map((pair, index) => (
+												// biome-ignore lint/suspicious/noArrayIndexKey: identical transfers can repeat
+												<tr key={index} className="border-b last:border-0">
+													<td className="py-1">{pair.fromAccount}</td>
+													<td className="py-1 pl-2 sm:pl-3">
+														{pair.toAccount}
+													</td>
+													<td className="py-1 pl-2 sm:pl-3 tabular-nums">
+														<span className="whitespace-nowrap">
+															{pair.outflowDate}
+														</span>
+														{pair.outflowDate !== pair.inflowDate && (
+															<>
+																{" → "}
+																<span className="whitespace-nowrap">
+																	{pair.inflowDate}
+																</span>
+															</>
+														)}
+													</td>
+													<td className="py-1 pl-2 sm:pl-3 text-right tabular-nums">
+														{formatSafeCurrency(pair.amount, currency)}
+													</td>
+													<td className="py-1 pl-2 sm:pl-3 text-right">
+														{formatDayDistance(pair.dayDistance)}
+													</td>
+												</tr>
+											))}
+										</tbody>
+									</table>
+								</div>
 							</div>
 						)}
 						{transferPairing.unpaired.length > 0 && (
