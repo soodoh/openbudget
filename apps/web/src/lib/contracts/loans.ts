@@ -56,3 +56,55 @@ export function loanTermsRefusal(
 	if (terms === null) return "A Loan Account must have loan terms";
 	return liabilityTermsRefusal(terms);
 }
+
+/** The terms a credit card **Budget Account** can store, both or neither. */
+export const cardTermsSchema = z.strictObject({
+	aprBasisPoints: liabilityApr,
+	minimumPayment: paymentAmount,
+});
+export type CardTerms = z.infer<typeof cardTermsSchema>;
+
+/** Whether the account is a credit card **Budget Account**, which can have terms. */
+export function takesCardTerms(type: AccountType, onBudget: boolean): boolean {
+	return type === "credit_card" && onBudget;
+}
+
+/**
+ * Why an account can't have card `terms`, or null when it can. Shared by
+ * `AccountService` and Migration Import validation.
+ */
+export function cardTermsRefusal(
+	type: AccountType,
+	onBudget: boolean,
+	terms: unknown,
+): string | null {
+	return terms === null || takesCardTerms(type, onBudget)
+		? null
+		: "Card terms apply only to credit card Budget Accounts";
+}
+
+/** The two columns of `financial_account` that hold a card's terms. */
+export interface CardTermsColumns {
+	cardAprBasisPoints: number | null;
+	cardMinimumPayment: number | null;
+}
+
+/** A card's saved terms, or null when it has none. */
+export function cardTermsFromColumns({
+	cardAprBasisPoints,
+	cardMinimumPayment,
+}: CardTermsColumns): CardTerms | null {
+	return cardAprBasisPoints === null || cardMinimumPayment === null
+		? null
+		: {
+				aprBasisPoints: cardAprBasisPoints,
+				minimumPayment: cardMinimumPayment,
+			};
+}
+
+export function cardTermsToColumns(terms: CardTerms | null): CardTermsColumns {
+	return {
+		cardAprBasisPoints: terms?.aprBasisPoints ?? null,
+		cardMinimumPayment: terms?.minimumPayment ?? null,
+	};
+}

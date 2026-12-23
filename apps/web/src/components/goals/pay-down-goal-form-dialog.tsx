@@ -18,7 +18,7 @@ import {
 	SelectTrigger,
 	SelectValue,
 } from "@/components/ui/select";
-import type { Minor } from "@/lib/contracts/common";
+import type { AccountType, Minor } from "@/lib/contracts/common";
 import {
 	createPayDownGoalInput,
 	isTrackedByGoal,
@@ -42,7 +42,8 @@ const NO_CATEGORY_LABEL = "No expense Category";
 interface LiabilityDraft {
 	accountId: string;
 	accountName: string;
-	/** Set when a **Loan Account** profile supplies the terms. */
+	accountType: AccountType;
+	/** Set when the account saves its own terms. */
 	loanTerms: LiabilityTerms | null;
 	/** Whether its minimum counts in this Goal's Monthly Planned. */
 	tracked: boolean;
@@ -63,6 +64,7 @@ function initialDrafts(
 		(liability): LiabilityDraft => ({
 			accountId: liability.accountId,
 			accountName: liability.accountName,
+			accountType: liability.accountType,
 			loanTerms: liability.hasLoanProfile ? liability : null,
 			tracked: isTrackedByGoal(liability),
 			selected: true,
@@ -77,9 +79,10 @@ function initialDrafts(
 			({ accountId }) => !linked.some((link) => link.accountId === accountId),
 		)
 		.map(
-			({ accountId, accountName, loanTerms }): LiabilityDraft => ({
+			({ accountId, accountName, accountType, loanTerms }): LiabilityDraft => ({
 				accountId,
 				accountName,
+				accountType,
 				loanTerms,
 				tracked: true,
 				selected: false,
@@ -307,7 +310,7 @@ function LiabilityFields({
 	onChange: (patch: Partial<LiabilityDraft>) => void;
 }) {
 	const formatAmount = useFormatAmount();
-	const { accountId, accountName, loanTerms } = draft;
+	const { accountId, accountName, accountType, loanTerms } = draft;
 	const categoryOptions = expenseCategories.filter(
 		({ id, isHidden }) => !isHidden || id === draft.expenseCategoryId,
 	);
@@ -326,11 +329,14 @@ function LiabilityFields({
 				<div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
 					{loanTerms ? (
 						<p className="text-muted-foreground sm:col-span-3">
-							From its Loan Account:{" "}
-							{(loanTerms.aprBasisPoints / 100).toFixed(2)}% APR,{" "}
-							{formatAmount(loanTerms.minimumPayment, currency)}/mo minimum,
-							including {formatAmount(loanTerms.monthlyEscrowFees, currency)}{" "}
-							escrow and fees.
+							{accountType === "credit_card"
+								? "From its credit card"
+								: "From its Loan Account"}
+							: {(loanTerms.aprBasisPoints / 100).toFixed(2)}% APR,{" "}
+							{formatAmount(loanTerms.minimumPayment, currency)}/mo minimum
+							{accountType !== "credit_card" &&
+								`, including ${formatAmount(loanTerms.monthlyEscrowFees, currency)} escrow and fees`}
+							.
 						</p>
 					) : (
 						<>

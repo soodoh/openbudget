@@ -32,9 +32,19 @@ import {
 	TRACKING_ACCOUNT_TYPES,
 } from "@/lib/contracts/common";
 import type { AccountSummary } from "@/lib/contracts/ledger";
-import type { LoanTerms, LoanTermsPatch } from "@/lib/contracts/loans";
+import {
+	type CardTerms,
+	type LoanTerms,
+	type LoanTermsPatch,
+	takesCardTerms,
+} from "@/lib/contracts/loans";
 import { useUpdateAccount } from "@/lib/hooks/use-accounts";
 import { AccountNotesField } from "./account-notes-field";
+import {
+	CardTermsFields,
+	parseCardTermsDraft,
+	toCardTermsDraft,
+} from "./card-terms-fields";
 import {
 	LoanTermsFields,
 	parseLoanTermsDraft,
@@ -62,6 +72,13 @@ function changedLoanTerms(
 		: null;
 }
 
+function sameCardTerms(a: CardTerms | null, b: CardTerms | null): boolean {
+	return (
+		a?.aprBasisPoints === b?.aprBasisPoints &&
+		a?.minimumPayment === b?.minimumPayment
+	);
+}
+
 interface EditAccountDialogProps {
 	budgetId: string;
 	account: AccountSummary;
@@ -81,13 +98,17 @@ export function EditAccountDialog({
 	onOpenChange,
 }: EditAccountDialogProps) {
 	const subtypeOptions = subtypesOf(account.type);
-	const { loanTerms } = account;
+	const { loanTerms, cardTerms } = account;
+	const isCard = takesCardTerms(account.type, account.onBudget);
 	const [name, setName] = useState(account.name);
 	const [subtype, setSubtype] = useState<AccountType>(account.type);
 	const [termsDraft, setTermsDraft] = useState(
 		() => loanTerms && toLoanTermsDraft(loanTerms, currency),
 	);
 	const [autoInterest, setAutoInterest] = useState(account.autoInterestEnabled);
+	const [cardDraft, setCardDraft] = useState(() =>
+		toCardTermsDraft(cardTerms, currency),
+	);
 	const [notes, setNotes] = useState(account.notes ?? "");
 	const [attributedUserId, setAttributedUserId] = useState<string | null>(
 		account.attributedUserId ?? null,
@@ -106,6 +127,7 @@ export function EditAccountDialog({
 			setSubtype(account.type);
 			setTermsDraft(loanTerms && toLoanTermsDraft(loanTerms, currency));
 			setAutoInterest(account.autoInterestEnabled);
+			setCardDraft(toCardTermsDraft(cardTerms, currency));
 			setNotes(account.notes ?? "");
 			setAttributedUserId(account.attributedUserId ?? null);
 			setApplyToExisting(false);
@@ -119,6 +141,7 @@ export function EditAccountDialog({
 		account.attributedUserId,
 		loanTerms,
 		account.autoInterestEnabled,
+		cardTerms,
 		currency,
 	]);
 
@@ -132,6 +155,13 @@ export function EditAccountDialog({
 		const terms = termsDraft && parseLoanTermsDraft(termsDraft, currency);
 		if (typeof terms === "string") {
 			setError(terms);
+			return;
+		}
+		const nextCardTerms = isCard
+			? parseCardTermsDraft(cardDraft, currency)
+			: cardTerms;
+		if (typeof nextCardTerms === "string") {
+			setError(nextCardTerms);
 			return;
 		}
 		setError(null);
@@ -150,6 +180,9 @@ export function EditAccountDialog({
 					: {}),
 				...(subtype !== account.type ? { type: subtype } : {}),
 				...(changedTerms ? { loanTerms: changedTerms } : {}),
+				...(sameCardTerms(cardTerms, nextCardTerms)
+					? {}
+					: { cardTerms: nextCardTerms }),
 				...(autoInterest !== null &&
 				autoInterest !== account.autoInterestEnabled
 					? { autoInterestEnabled: autoInterest }
@@ -275,6 +308,15 @@ export function EditAccountDialog({
 							draft={termsDraft}
 							currency={currency}
 							onChange={(patch) => setTermsDraft({ ...termsDraft, ...patch })}
+						/>
+					)}
+
+					{isCard && (
+						<CardTermsFields
+							idPrefix="edit-account"
+							draft={cardDraft}
+							currency={currency}
+							onChange={(patch) => setCardDraft({ ...cardDraft, ...patch })}
 						/>
 					)}
 
