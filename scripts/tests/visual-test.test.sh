@@ -191,7 +191,8 @@ if grep -Eq '^build ' "$docker_log"; then
 fi
 grep -Fq 'VISUAL_REPEAT=2' "$docker_log"
 
-# 3b. app --update <filter> uses --update-snapshots=all so Playwright treats filter as test pattern.
+# 3b. app --update <filter> uses --update-snapshots=changed, so matching PNGs are
+# left alone. The explicit value keeps the filter from being read as the option's.
 e2e_update_stage="$tmp/e2e-update-stage"
 mkdir -p "$e2e_update_stage/apps/web/e2e/visual/__screenshots__/login.visual.spec.ts/chromium-desktop-1280"
 printf 'updated-e2e-png' > "$e2e_update_stage/apps/web/e2e/visual/__screenshots__/login.visual.spec.ts/chromium-desktop-1280/login-page.png"
@@ -208,7 +209,7 @@ tar -C "$e2e_update_stage" -cf "$tmp/e2e-updates.tar" apps/web/e2e/visual/__scre
 		STUB_UPDATE_TAR="$tmp/e2e-updates.tar" \
 		bash "$work/apps/web/scripts/visual-test.sh" app --update login
 )
-grep -Fq -- '--update-snapshots=all' "$docker_log"
+grep -Fq -- '--update-snapshots=changed' "$docker_log"
 [[ "$(cat "$work/apps/web/e2e/visual/__screenshots__/login.visual.spec.ts/chromium-desktop-1280/login-page.png")" == "updated-e2e-png" ]]
 
 # 4. Failure copies diff artifacts out of container into apps/web/visual-results/<suite>/

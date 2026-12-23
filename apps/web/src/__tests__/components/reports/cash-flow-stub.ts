@@ -43,7 +43,7 @@ export function makeCashFlow(
 		targetId: to.id,
 		label: `${from.label} → ${to.label}`,
 		amount: outer.amount,
-		color: "var(--series-1)",
+		color: outer.color ?? "var(--series-1)",
 		transactionCount: outer.transactionCount ?? 1,
 		drillDown: {},
 	});
@@ -72,9 +72,130 @@ export function makeCashFlow(
 			creditCardPayments: 0,
 			pending: 0,
 			hidden: 0,
+			spendFromGoal: 0,
+			spendFromGoalAmount: 0,
 		},
+		positiveInflowCategories: [],
 		...overrides,
 	};
+}
+
+/**
+ * March's worked example by Flex Bucket: Lifestyle's Dining is Flex, and its
+ * Travel, a Spend from Goal purchase, is Non-Monthly.
+ */
+export function makeFlexCashFlow(includeSpendFromGoal: boolean) {
+	const home = { id: "home", label: "Home", amount: 220_000 };
+	const dining = { id: "lifestyle", label: "Lifestyle", amount: 120_000 };
+	const travel = { ...dining, amount: 100_000 };
+	const salary = { id: "salary", label: "Salary", amount: 400_000 };
+	const savings = { id: "savings", label: "Net Savings", amount: 60_000 };
+	const balanced = makeCashFlow(
+		[
+			{ ...salary, kind: "income" },
+			...(includeSpendFromGoal
+				? [
+						{
+							id: "deficit",
+							label: "Deficit (From Cash / Savings)",
+							amount: 40_000,
+							kind: "deficit" as const,
+						},
+					]
+				: []),
+		],
+		[
+			{
+				...home,
+				id: "fixed",
+				label: "Fixed",
+				kind: "bucket",
+				color: "var(--series-3)",
+			},
+			...(includeSpendFromGoal
+				? [
+						{
+							id: "non_monthly",
+							label: "Non-Monthly",
+							amount: 100_000,
+							kind: "bucket" as const,
+							color: "var(--series-7)",
+						},
+					]
+				: []),
+			{ ...dining, id: "flex", label: "Flex", kind: "bucket" },
+			...(includeSpendFromGoal
+				? []
+				: [{ ...savings, kind: "savings" as const }]),
+		],
+	);
+	const groups = [
+		home,
+		{ ...dining, amount: includeSpendFromGoal ? 220_000 : 120_000 },
+	].map(
+		(band): CashFlowNode => ({
+			...band,
+			kind: "group",
+			column: 3,
+			color: "var(--series-2)",
+			transactionCount: 1,
+			drillDown: {},
+			percentOfFlow: (band.amount / balanced.totalFlow) * 100,
+		}),
+	);
+	const bucketLink = (
+		sourceId: string,
+		source: string,
+		to: Pick<CashFlowNode, "id" | "label" | "amount">,
+	): CashFlowLink => ({
+		id: `${sourceId}->${to.id}`,
+		sourceId,
+		targetId: to.id,
+		label: `${source} → ${to.label}`,
+		amount: to.amount,
+		color: "var(--series-2)",
+		transactionCount: 1,
+		drillDown: {},
+	});
+	return {
+		...balanced,
+		nodes: [
+			...balanced.nodes.filter(({ kind }) => kind !== "savings"),
+			...groups,
+			...balanced.nodes
+				.filter(({ kind }) => kind === "savings")
+				.map((node) => ({ ...node, column: 3 })),
+		],
+		links: [
+			...balanced.links,
+			bucketLink("fixed", "Fixed", home),
+			...(includeSpendFromGoal
+				? [bucketLink("non_monthly", "Non-Monthly", travel)]
+				: []),
+			bucketLink("flex", "Flex", dining),
+		],
+		excludedCounts: {
+			transfers: 2,
+			creditCardPayments: 1,
+			pending: 3,
+			hidden: 0,
+			spendFromGoal: includeSpendFromGoal ? 0 : 1,
+			spendFromGoalAmount: includeSpendFromGoal ? 0 : 100_000,
+		},
+		positiveInflowCategories: [
+			{
+				categoryId: "clothing",
+				categoryName: "Clothing",
+				groupName: "Lifestyle",
+				amount: 10_000,
+				transactionCount: 2,
+				drillDown: {
+					role: "net_inflow",
+					filters: { include: { categoryIds: ["clothing"] } },
+				},
+			},
+		],
+	} satisfies CashFlowReport;
 }
 
 /** A function answers by the request's query, such as its `grouping`. */
