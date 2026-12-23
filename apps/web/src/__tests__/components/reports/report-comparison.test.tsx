@@ -80,11 +80,15 @@ it("compares Total Spending with the prior period until another comparison is ch
 
 	// The choice holds across reports.
 	await openTab("Spending Trends");
+	// Both spending reports have this figure, so look only in the new one's panel.
+	const trends = page.getByRole("tabpanel", { name: "Spending Trends" });
 	await expect
-		.element(change("Total Spending"))
+		.element(trends.getByTestId("report-change-Total Spending"))
 		.toMatchTextContent("+$200.00 (+66.7%)Unfavorable");
 	await expect
-		.element(page.getByTestId("report-stat-Total Spending").getByRole("button"))
+		.element(
+			trends.getByTestId("report-stat-Total Spending").getByRole("button"),
+		)
 		.toHaveTextContent("$120.50");
 });
 

@@ -107,7 +107,15 @@ it.each([["Spending Breakdown"], ["Spending Trends"], ["Income vs. Expense"]])(
 		await renderReports({ mode: "forecast" });
 		await page.getByRole("tab", { name: tab }).click();
 
-		await button("Turn on Include Spend from Goal").click();
+		// The outgoing report's panel, which offers it too, stays mounted for a
+		// moment after the tab click.
+		await page
+			.getByRole("tabpanel", { name: tab })
+			.getByRole("button", {
+				name: "Turn on Include Spend from Goal",
+				exact: true,
+			})
+			.click();
 
 		await expect.element(spendFromGoal()).toBeChecked();
 		const report = {
@@ -143,7 +151,11 @@ it("shows a Goal pill on linked rows in the drill-down", async () => {
 	});
 	await renderReportsPage();
 	await page.getByRole("tab", { name: "Income vs. Expense" }).click();
-	await page.getByRole("button", { name: "$120.50" }).first().click();
+	await page
+		.getByRole("tabpanel", { name: "Income vs. Expense" })
+		.getByRole("button", { name: "$120.50" })
+		.first()
+		.click();
 
 	await expect
 		.element(page.getByTestId("drill-down-row-bought"))
