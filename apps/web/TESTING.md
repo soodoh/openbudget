@@ -172,7 +172,8 @@ Vitest failure screenshots and other generated artifacts are written under
 `.vitest/` and are ignored by Git.
 
 To look at a component's layout, add a temporary screenshot after `render()`,
-run the test, open the PNG, then remove the call. From a test in
+run the test, open the PNG, then remove the call: `architecture.test.ts` rejects
+a committed one in `src/__tests__/components/`. From a test in
 `src/__tests__/components/<area>/`:
 
 ```ts
