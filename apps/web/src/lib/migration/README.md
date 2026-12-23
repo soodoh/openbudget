@@ -216,7 +216,14 @@ file read first wins: with matching headers that is the one whose first row is
 newest. Overlapping
 split exports deduplicate via Monarch's `Id` (`monarch:<id>`) with a
 deterministic SHA-256 content-hash fallback incorporating per-file occurrence
-index so genuine same-day duplicate purchases survive. Non-zero `Transfer` and
+index so genuine same-day duplicate purchases survive. Older exports have no
+`Id` column, so rows with and without an `Id` also match on the fallback's
+content (account, date, amount, merchant, original statement, notes and
+category). An `Id` matches every content that some file lists it with, so a
+recategorized transaction still matches its older copy. In each file, an `Id`
+absorbs at most one row without one, and none when the file lists that `Id`
+itself. The row with the `Id` is kept, in any file order. A row whose content no
+file lists with an `Id` doesn't match and imports. Non-zero `Transfer` and
 `Credit Card Payment` rows pair reciprocally across distinct accounts within ±3
 days, clearing `categoryRef` on same-boundary pairs; unpaired transfer rows and
 `Owner` labels surface in `MigrationPreview` with non-blocking warnings.
