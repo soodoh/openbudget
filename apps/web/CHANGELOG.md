@@ -1,5 +1,17 @@
 # web
 
+## 0.81.2
+
+### Patch Changes
+
+- ca7b8bd: Fix the Migration Import preview's Unpaired transfers table running its column headers together and wrapping dates on phones.
+
+## 0.81.1
+
+### Patch Changes
+
+- 58f14d5: A Monarch Money import now gives the same result whatever order its Transactions CSV files are uploaded in.
+
 ## 0.81.0
 
 ### Minor Changes

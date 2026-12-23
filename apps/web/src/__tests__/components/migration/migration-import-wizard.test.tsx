@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { type Locator, page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { MigrationImportWizard } from "@/components/migration/migration-import-wizard";
@@ -432,7 +432,10 @@ async function renderWizard(queryClient = new QueryClient()) {
 	const onCommitted = vi.fn();
 	const rendered = await render(
 		<QueryClientProvider client={queryClient}>
-			<MigrationImportWizard onCommitted={onCommitted} />
+			{/* The app shell's phone padding. */}
+			<div className="p-4">
+				<MigrationImportWizard onCommitted={onCommitted} />
+			</div>
 		</QueryClientProvider>,
 	);
 	return { onCommitted, queryClient, unmount: rendered.unmount };
@@ -672,6 +675,109 @@ it("uploads and removes multiple Monarch Transactions CSV files, renders the Mon
 			}),
 		}),
 	);
+});
+
+/** The boxes of an element's text, one for each line it is laid out on. */
+function textRects(element: Element): DOMRect[] {
+	const range = document.createRange();
+	range.selectNodeContents(element);
+	return [...range.getClientRects()];
+}
+
+it("spaces the unpaired transfer columns and keeps the date on one line on a phone", async () => {
+	const { innerWidth, innerHeight } = window;
+	onTestFinished(() => page.viewport(innerWidth, innerHeight));
+	await page.viewport(390, 844);
+	stubApi({
+		...monarchPreview,
+		transferPairing: {
+			paired: [],
+			unpaired: [
+				{
+					account: "Everyday Checking",
+					date: "2026-03-05",
+					amount: -123_456,
+					payee: null,
+					categoryLabel: "Transfer",
+				},
+			],
+		},
+	});
+	await renderWizard();
+
+	await page.getByRole("radio", { name: "Monarch Money" }).click();
+	await page
+		.getByLabelText("Choose Monarch Transactions CSV files")
+		.upload(new File(["Date,Amount\n"], "a.csv", { type: "text/csv" }));
+	await page.getByRole("button", { name: "Preview Import" }).click();
+
+	const table = page.getByRole("table", { name: "Unpaired transfers" });
+	await expect.element(table).toBeVisible();
+
+	const headers = [...table.element().querySelectorAll("th")].flatMap(
+		textRects,
+	);
+	expect(headers).toHaveLength(5);
+	for (const [index, header] of headers.slice(1).entries()) {
+		expect(header.left - headers[index].right).toBeGreaterThanOrEqual(8);
+	}
+	expect(textRects(table.getByText("2026-03-05").element())).toHaveLength(1);
+	const container = table.element().parentElement as HTMLElement;
+	expect(container.scrollWidth).toBeLessThanOrEqual(container.clientWidth);
+});
+
+it("spaces the paired transfer columns and keeps each date whole on a phone", async () => {
+	const { innerWidth, innerHeight } = window;
+	onTestFinished(() => page.viewport(innerWidth, innerHeight));
+	await page.viewport(390, 844);
+	stubApi({
+		...monarchPreview,
+		transferPairing: {
+			paired: [
+				{
+					fromAccount: "Everyday Checking",
+					toAccount: "Rainy Day Savings",
+					outflowDate: "2026-02-27",
+					inflowDate: "2026-03-01",
+					amount: 123_456,
+					dayDistance: 2,
+					categoryLabel: "Transfer",
+				},
+			],
+			unpaired: [],
+		},
+	});
+	await renderWizard();
+
+	await page.getByRole("radio", { name: "Monarch Money" }).click();
+	await page
+		.getByLabelText("Choose Monarch Transactions CSV files")
+		.upload(new File(["Date,Amount\n"], "a.csv", { type: "text/csv" }));
+	await page.getByRole("button", { name: "Preview Import" }).click();
+
+	const table = page.getByRole("table", { name: "Paired transfers" });
+	await expect.element(table).toBeVisible();
+
+	const headers = [...table.element().querySelectorAll("th")].flatMap(
+		textRects,
+	);
+	expect(headers).toHaveLength(5);
+	for (const [index, header] of headers.slice(1).entries()) {
+		expect(header.left - headers[index].right).toBeGreaterThanOrEqual(8);
+	}
+	for (const date of ["2026-02-27", "2026-03-01"]) {
+		const element = table.getByText(date, { exact: false }).element();
+		const text = element.textContent ?? "";
+		const node = document
+			.createTreeWalker(element, NodeFilter.SHOW_TEXT)
+			.nextNode() as Text;
+		const range = document.createRange();
+		range.setStart(node, text.indexOf(date));
+		range.setEnd(node, text.indexOf(date) + date.length);
+		expect(range.getClientRects()).toHaveLength(1);
+	}
+	const container = table.element().parentElement as HTMLElement;
+	expect(container.scrollWidth).toBeLessThanOrEqual(container.clientWidth);
 });
 
 it("blocks Monarch commit when preview reports malformed CSV errors", async () => {
