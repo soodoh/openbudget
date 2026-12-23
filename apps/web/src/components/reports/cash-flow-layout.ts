@@ -15,6 +15,16 @@ export const SANKEY_LABEL_HEIGHT = 32;
 /** Keeps a tiny node visible. */
 const MIN_NODE_HEIGHT = 2;
 
+/** What stands in a column: a node, or a ribbon on its way past it. */
+interface Slot {
+	key: string;
+	height: number;
+	/** Room above it for a label. */
+	above: number;
+	/** All the height it takes, with its label. */
+	slot: number;
+}
+
 export interface PlacedNode extends CashFlowNode {
 	x: number;
 	y: number;
@@ -29,46 +39,80 @@ export interface PlacedLink extends CashFlowLink {
 /**
  * Places the bands in an SVG `SANKEY_WIDTH` wide. One scale covers every column,
  * so heights compare across them, and the drawing grows taller rather than
- * squeezing the bands of a long column.
+ * squeezing the bands of a long column. A link that skips columns gets a lane
+ * below their nodes, so it never runs behind one.
  */
 export function layOutCashFlow(
 	nodes: CashFlowNode[],
 	links: CashFlowLink[],
 ): { nodes: PlacedNode[]; links: PlacedLink[]; height: number } {
 	const lastColumn = Math.max(...nodes.map(({ column }) => column));
+	const nodeById = new Map(nodes.map((node) => [node.id, node]));
+	const heightOf = ({ percentOfFlow }: CashFlowNode) =>
+		Math.max(MIN_NODE_HEIGHT, (percentOfFlow / 100) * FLOW_HEIGHT);
+	/** The links that pass `column` by, without a node in it. */
+	const passing = (column: number) =>
+		links.flatMap((link) => {
+			const source = nodeById.get(link.sourceId);
+			const target = nodeById.get(link.targetId);
+			return source &&
+				target &&
+				source.column < column &&
+				column < target.column
+				? { link, height: (link.amount / source.amount) * heightOf(source) }
+				: [];
+		});
 	const xOf = (column: number) =>
 		SANKEY_LABEL_WIDTH +
 		((SANKEY_WIDTH - 2 * SANKEY_LABEL_WIDTH - SANKEY_NODE_WIDTH) * column) /
 			lastColumn;
 	const columns = Array.from({ length: lastColumn + 1 }, (_, column) => {
-		const slots = nodes
-			.filter((node) => node.column === column)
-			.map((node) => {
-				const height = Math.max(
-					MIN_NODE_HEIGHT,
-					(node.percentOfFlow / 100) * FLOW_HEIGHT,
-				);
-				return { node, height, slot: Math.max(height, SANKEY_LABEL_HEIGHT) };
-			});
+		const inColumn = nodes.filter((node) => node.column === column);
+		const isOuter = column === 0 || column === lastColumn;
+		// A lone inner node's label fits in the room above the columns.
+		const above = isOuter || inColumn.length === 1 ? 0 : SANKEY_LABEL_HEIGHT;
+		const slots: Slot[] = [
+			...inColumn.map((node) => {
+				const height = heightOf(node);
+				return {
+					key: node.id,
+					height,
+					above,
+					slot: above + Math.max(height, isOuter ? SANKEY_LABEL_HEIGHT : 0),
+				};
+			}),
+			...passing(column).map(({ link, height }) => ({
+				key: laneKey(link, column),
+				height,
+				above: 0,
+				slot: height,
+			})),
+		];
 		const height =
 			slots.reduce((sum, { slot }) => sum + slot, 0) + GAP * (slots.length - 1);
 		return { slots, height };
 	});
 	const tallest = Math.max(...columns.map(({ height }) => height));
 
-	const placed = new Map<string, PlacedNode>();
-	for (const [column, { slots, height: columnHeight }] of columns.entries()) {
+	const tops = new Map<string, number>();
+	for (const { slots, height: columnHeight } of columns) {
 		let top = TOP + (tallest - columnHeight) / 2;
-		for (const { node, height, slot } of slots) {
-			placed.set(node.id, {
-				...node,
-				x: xOf(column),
-				y: top + (slot - height) / 2,
-				height,
-			});
+		for (const { key, height, above, slot } of slots) {
+			tops.set(key, top + above + (slot - above - height) / 2);
 			top += slot + GAP;
 		}
 	}
+	const placed = new Map(
+		nodes.map((node): [string, PlacedNode] => [
+			node.id,
+			{
+				...node,
+				x: xOf(node.column),
+				y: tops.get(node.id) ?? TOP,
+				height: heightOf(node),
+			},
+		]),
+	);
 
 	/** Where the next link meets each side of a node. */
 	const used = new Map<string, number>();
@@ -87,20 +131,52 @@ export function layOutCashFlow(
 			if (!source || !target) return [];
 			const from = takeEnd(source, "out", link.amount);
 			const to = takeEnd(target, "in", link.amount);
-			const start = source.x + SANKEY_NODE_WIDTH;
-			const end = target.x;
-			const middle = (start + end) / 2;
+			const lanes = Array.from(
+				{ length: Math.max(0, target.column - source.column - 1) },
+				(_, index) => {
+					const column = source.column + 1 + index;
+					const top = tops.get(laneKey(link, column)) ?? from.top;
+					const x = xOf(column);
+					const bottom = top + from.bottom - from.top;
+					return [
+						{ x, top, bottom },
+						{ x: x + SANKEY_NODE_WIDTH, top, bottom },
+					];
+				},
+			).flat();
 			return {
 				...link,
-				path: [
-					`M ${start} ${from.top}`,
-					`C ${middle} ${from.top}, ${middle} ${to.top}, ${end} ${to.top}`,
-					`L ${end} ${to.bottom}`,
-					`C ${middle} ${to.bottom}, ${middle} ${from.bottom}, ${start} ${from.bottom}`,
-					"Z",
-				].join(" "),
+				path: ribbon([
+					{ x: source.x + SANKEY_NODE_WIDTH, ...from },
+					...lanes,
+					{ x: target.x, ...to },
+				]),
 			};
 		}),
 		height: TOP + tallest + BOTTOM,
 	};
+}
+
+/** The slot a link takes in a column it only passes. */
+function laneKey({ id }: CashFlowLink, column: number): string {
+	return `lane:${column}:${id}`;
+}
+
+/** The outline of a band through `stops`: along their tops, and back below. */
+function ribbon(stops: { x: number; top: number; bottom: number }[]): string {
+	const edge = (points: { x: number; y: number }[]) =>
+		points.slice(1).map(({ x, y }, index) => {
+			const from = points[index];
+			const middle = (from.x + x) / 2;
+			return `C ${middle} ${from.y}, ${middle} ${y}, ${x} ${y}`;
+		});
+	const tops = stops.map(({ x, top }) => ({ x, y: top }));
+	const bottoms = stops.map(({ x, bottom }) => ({ x, y: bottom })).reverse();
+	return [
+		`M ${tops[0].x} ${tops[0].y}`,
+		...edge(tops),
+		`L ${bottoms[0].x} ${bottoms[0].y}`,
+		...edge(bottoms),
+		"Z",
+	].join(" ");
 }

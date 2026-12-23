@@ -309,9 +309,35 @@ describe("in-app report routes", () => {
 		expect(await expenses(`${march}&grouping=category`)).toMatchObject([
 			{ kind: "category", label: "Dining", amount: 5_000 },
 		]);
+		const byBucket = await get(handler, `${march}&grouping=flex_bucket`);
+		expect(((await byBucket.json()) as CashFlowReport).nodes).toMatchObject([
+			{ kind: "deficit" },
+			{ kind: "pool" },
+			{ kind: "bucket", label: "Flex", column: 2 },
+			{ kind: "group", label: "Food", column: 3 },
+		]);
 		const refused = await get(handler, `${march}&grouping=payee`);
 		expect(refused.status).toBe(400);
 		expect(await refused.json()).toEqual({ error: "Invalid report grouping" });
+	});
+
+	it.each([
+		[
+			"grouping=flex_bucket",
+			"Flex Bucket grouping is only available in Forecast Mode",
+		],
+		[
+			`filters=${encodeURIComponent('{"includeSpendFromGoal":true}')}`,
+			"The Goal filter and Include Spend from Goal are only available in Forecast Mode",
+		],
+	])("cash-flow answers 422 to %s in Zero-Based Mode", async (query, error) => {
+		db.update(schema.budget).set({ mode: "zero_based" }).run();
+		const response = await get(
+			await loadHandler("cash-flow"),
+			`startDate=2026-03-01&endDate=2026-03-31&${query}`,
+		);
+		expect(response.status).toBe(422);
+		expect(await response.json()).toEqual({ error });
 	});
 
 	it("drill-down reads its target, search and cursor, and refuses malformed ones", async () => {

@@ -19,6 +19,7 @@ import type {
 	ReportPeriod,
 } from "@/lib/contracts/report-period";
 import { useFormatAmount } from "@/lib/hide-amounts";
+import { cn } from "@/lib/utils";
 
 export type ReportProps = {
 	budgetId: string;
@@ -40,6 +41,8 @@ export type ReportProps = {
 	onIncludeCurrentMonthChange: (include: boolean) => void;
 	/** Turns on Include Spend from Goal, from a report that is empty without it. */
 	onIncludeSpendFromGoal: () => void;
+	/** Sets Include Spend from Goal, from a report that has its control. */
+	onSpendFromGoalChange: (include: boolean) => void;
 };
 
 const monthFormatter = new Intl.DateTimeFormat("en-US", {
@@ -134,19 +137,48 @@ export function ReportEmpty({
 	);
 }
 
+/** The Include Spend from Goal control. Forecast Mode only. */
+export function SpendFromGoalCheckbox({
+	filters,
+	onChange,
+	className,
+	...props
+}: {
+	filters: ReportFilters;
+	onChange: (include: boolean) => void;
+	className?: string;
+	"aria-describedby"?: string;
+}) {
+	return (
+		<label className={cn("inline-flex items-center gap-2 text-sm", className)}>
+			<input
+				type="checkbox"
+				className="size-4 rounded border-input accent-primary"
+				checked={filters.includeSpendFromGoal === true}
+				onChange={(event) => onChange(event.target.checked)}
+				{...props}
+			/>
+			Include Spend from Goal
+		</label>
+	);
+}
+
 /** A loaded report under the dates the server resolved its period to. */
 export function ReportBody({
 	range,
 	children,
 }: {
-	range: ReportDateRange;
+	/** Left out while it loads, by a report that shows controls meanwhile. */
+	range: ReportDateRange | undefined;
 	children: React.ReactNode;
 }) {
 	return (
 		<div className="space-y-4">
-			<p className="text-sm text-muted-foreground">
-				{formatReportDateRange(range)}
-			</p>
+			{range && (
+				<p className="text-sm text-muted-foreground">
+					{formatReportDateRange(range)}
+				</p>
+			)}
 			{children}
 		</div>
 	);
