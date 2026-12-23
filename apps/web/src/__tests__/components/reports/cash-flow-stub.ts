@@ -3,6 +3,7 @@ import {
 	type ReportHandler,
 } from "@/__tests__/components/reports/report-stub";
 import type {
+	CashFlowGroupBreakdown,
 	CashFlowLink,
 	CashFlowNode,
 	CashFlowReport,
@@ -67,6 +68,7 @@ export function makeCashFlow(
 			...sources.map((band) => link(band, pool, band)),
 			...uses.map((band) => link(pool, band, band)),
 		],
+		groups: [],
 		excludedCounts: {
 			transfers: 0,
 			creditCardPayments: 0,
@@ -77,6 +79,61 @@ export function makeCashFlow(
 		},
 		positiveInflowCategories: [],
 		...overrides,
+	};
+}
+
+type Leaf = Pick<CashFlowNode, "id" | "label" | "amount">;
+
+const leaf = (label: string, amount: number): Leaf => ({
+	id: `category:${label.toLowerCase()}`,
+	label,
+	amount,
+});
+
+/** A group of `report` apart from the rest, with `leaves` as its Categories. */
+function groupBreakdown(
+	report: CashFlowReport,
+	group: CashFlowNode,
+	leaves: Leaf[],
+): CashFlowGroupBreakdown {
+	const pool = report.nodes.find(({ kind }) => kind === "pool") as CashFlowNode;
+	const link = (
+		from: CashFlowNode,
+		to: CashFlowNode,
+		outer: CashFlowNode,
+	): CashFlowLink => ({
+		id: `${from.id}->${to.id}`,
+		sourceId: from.id,
+		targetId: to.id,
+		label: `${from.label} → ${to.label}`,
+		amount: outer.amount,
+		color: outer.color,
+		transactionCount: outer.transactionCount,
+		drillDown: {},
+	});
+	const categories = leaves.map(
+		(band): CashFlowNode => ({
+			...band,
+			kind: "category",
+			column: 3,
+			groupId: group.groupId,
+			sublabel: group.label,
+			color: group.color,
+			transactionCount: 1,
+			drillDown: {
+				role: "net_spending",
+				filters: { include: { categoryIds: [band.id.split(":")[1]] } },
+			},
+			percentOfFlow: (band.amount / report.totalFlow) * 100,
+		}),
+	);
+	return {
+		group,
+		categories,
+		links: [
+			link(pool, group, group),
+			...categories.map((category) => link(group, category, category)),
+		],
 	};
 }
 
@@ -135,6 +192,7 @@ export function makeFlexCashFlow(includeSpendFromGoal: boolean) {
 	].map(
 		(band): CashFlowNode => ({
 			...band,
+			groupId: band.id,
 			kind: "group",
 			column: 3,
 			color: "var(--series-2)",
@@ -157,8 +215,18 @@ export function makeFlexCashFlow(includeSpendFromGoal: boolean) {
 		transactionCount: 1,
 		drillDown: {},
 	});
+	const leaves: Record<string, Leaf[]> = {
+		home: [leaf("Rent", 220_000)],
+		lifestyle: [
+			leaf("Dining", 120_000),
+			...(includeSpendFromGoal ? [leaf("Travel", 100_000)] : []),
+		],
+	};
 	return {
 		...balanced,
+		groups: groups.map((group) =>
+			groupBreakdown(balanced, group, leaves[group.id]),
+		),
 		nodes: [
 			...balanced.nodes.filter(({ kind }) => kind !== "savings"),
 			...groups,
@@ -196,6 +264,86 @@ export function makeFlexCashFlow(includeSpendFromGoal: boolean) {
 			},
 		],
 	} satisfies CashFlowReport;
+}
+
+/**
+ * March's worked example: Living and Food beside Net Savings, and Home Supplies
+ * refunded past what it spent. `group_to_category` adds the leaf column.
+ */
+export function makeGroupedCashFlow(
+	grouping: "category_group" | "group_to_category" = "category_group",
+	{ livingName = "Living" }: { livingName?: string } = {},
+): CashFlowReport {
+	const spending = [
+		{
+			groupId: "living",
+			label: livingName,
+			amount: 230_000,
+			color: "var(--series-1)",
+			leaves: [leaf("Rent", 200_000), leaf("Utilities", 30_000)],
+		},
+		{
+			groupId: "food",
+			label: "Food",
+			amount: 90_000,
+			color: "var(--series-2)",
+			leaves: [leaf("Groceries", 70_000), leaf("Dining", 20_000)],
+		},
+	];
+	const report = makeCashFlow(
+		[{ id: "income:salary", label: "Salary", amount: 500_000, kind: "income" }],
+		[
+			...spending.map(({ groupId, label, amount, color }) => ({
+				id: `group:${groupId}`,
+				groupId,
+				label,
+				amount,
+				color,
+				kind: "group" as const,
+				transactionCount: 2,
+			})),
+			{
+				id: "savings",
+				label: "Net Savings",
+				amount: 180_000,
+				kind: "savings",
+				color: "var(--series-6)",
+			},
+		],
+	);
+	const groups = spending.map(({ groupId, leaves }) =>
+		groupBreakdown(
+			report,
+			report.nodes.find(({ id }) => id === `group:${groupId}`) as CashFlowNode,
+			leaves,
+		),
+	);
+	const leafColumn = grouping === "group_to_category";
+	return {
+		...report,
+		nodes: [
+			...report.nodes,
+			...(leafColumn ? groups.flatMap(({ categories }) => categories) : []),
+		],
+		links: [
+			...report.links,
+			...(leafColumn ? groups.flatMap(({ links }) => links.slice(1)) : []),
+		],
+		groups,
+		positiveInflowCategories: [
+			{
+				categoryId: "supplies",
+				categoryName: "Home Supplies",
+				groupName: livingName,
+				amount: 4_000,
+				transactionCount: 2,
+				drillDown: {
+					role: "net_inflow",
+					filters: { include: { categoryIds: ["supplies"] } },
+				},
+			},
+		],
+	};
 }
 
 /** A function answers by the request's query, such as its `grouping`. */

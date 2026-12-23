@@ -3,6 +3,7 @@ import { payee } from "@/db/schema";
 import {
 	CASH_FLOW_TOP_PAYEES,
 	type CashFlowDrillDownTarget,
+	type CashFlowGroupBreakdown,
 	type CashFlowGrouping,
 	type CashFlowLink,
 	type CashFlowNode,
@@ -63,6 +64,14 @@ interface Uses {
 	bucketLinks: CashFlowLink[];
 	/** The last column. The pool feeds those that no bucket does. */
 	bands: Band[];
+	/** Whichever of the columns takes what goes no further, such as Net Savings. */
+	direct: Band[];
+}
+
+/** An expense Category Group and its Categories, before they are placed. */
+interface GroupSpending {
+	group: Band;
+	categories: Band[];
 }
 
 /**
@@ -133,7 +142,7 @@ export function computeCashFlow(
 			kind: "deficit",
 		});
 	}
-	const uses = expenseUses(
+	const { uses, groups } = expenseUses(
 		expenses,
 		grouping,
 		categoryById,
@@ -144,7 +153,7 @@ export function computeCashFlow(
 		},
 	);
 	if (surplus > 0) {
-		uses.bands.push({
+		uses.direct.push({
 			...everyLine,
 			id: "savings",
 			label: "Net Savings",
@@ -155,6 +164,14 @@ export function computeCashFlow(
 	}
 
 	const totalFlow = totals.income.amount + deficit;
+	const pool: Band = {
+		...everyLine,
+		id: "pool",
+		label: "Cash Pool",
+		amount: totalFlow,
+		color: POOL_COLOR,
+		kind: "pool",
+	};
 	return {
 		startDate,
 		endDate,
@@ -164,14 +181,8 @@ export function computeCashFlow(
 		surplus,
 		totalFlow,
 		savingsRate: reportSavingsRate({ income: totals.income.amount, net }),
-		...poolGraph(sources, uses, {
-			...everyLine,
-			id: "pool",
-			label: "Cash Pool",
-			amount: totalFlow,
-			color: POOL_COLOR,
-			kind: "pool",
-		}),
+		...poolGraph(sources, uses, pool),
+		groups: groups.map((group) => groupBreakdown(group, pool)),
 		positiveInflowCategories: netInflows(leftOutExpenses, categoryById),
 	};
 }
@@ -323,17 +334,17 @@ function expenseUses(
 	categoryById: Map<string, LedgerCategoryMeta>,
 	groups: { id: string }[],
 	loadFlexBuckets: () => Map<string, FlexBucket>,
-): Uses {
+): { uses: Uses; groups: GroupSpending[] } {
 	const colorIndexes = new Map(groups.map(({ id }, index) => [id, index]));
 	const groupColor = (groupId: string) =>
 		reportSeriesColor(colorIndexes.get(groupId) ?? null);
-	const bands: Band[] = [];
+	const uncategorized: Band[] = [];
 	const spending: CategorySpending[] = [];
 	for (const [id, flow] of expenses) {
 		const category = id === null ? undefined : categoryById.get(id);
 		if (category) spending.push({ category, flow });
 		else {
-			bands.push({
+			uncategorized.push({
 				id: "expense:uncategorized",
 				label: "Uncategorized",
 				amount: flow.amount,
@@ -344,32 +355,82 @@ function expenseUses(
 			});
 		}
 	}
+	const byGroup = groupSpending(spending, groupColor);
 	if (grouping === "flex_bucket") {
 		const byBucket = flexBucketUses(spending, loadFlexBuckets(), groupColor);
-		return { ...byBucket, bands: [...byBucket.bands, ...bands] };
+		const bands = [...byBucket.bands, ...uncategorized];
+		return {
+			uses: { ...byBucket, bands, direct: bands },
+			groups: byGroup,
+		};
 	}
-	bands.push(
+	if (grouping === "group_to_category") {
+		const buckets = [
+			...byGroup.map(({ group }) => group),
+			...uncategorized,
+		].sort(byAmount);
+		return {
+			uses: {
+				buckets,
+				bucketLinks: byGroup.flatMap(({ group, categories }) =>
+					categories.map((category) => bandLink(group, category, category)),
+				),
+				bands: byGroup.flatMap(({ categories }) => categories),
+				direct: buckets,
+			},
+			groups: byGroup,
+		};
+	}
+	const bands = [
 		...(grouping === "category"
-			? spending.map(({ category, flow }) => ({
-					id: `category:${category.id}`,
-					label: category.name,
-					sublabel: category.groupName,
-					groupId: category.groupId,
-					amount: flow.amount,
-					color: groupColor(category.groupId),
-					kind: "category" as const,
-					transactionCount: flow.count,
-					drillDown: netSpending({ categoryIds: [category.id] }),
-				}))
-			: groupBands(spending, groupColor)),
-	);
-	return { buckets: [], bucketLinks: [], bands: bands.sort(byAmount) };
+			? byGroup.flatMap(({ categories }) => categories)
+			: byGroup.map(({ group }) => group)),
+		...uncategorized,
+	].sort(byAmount);
+	return {
+		uses: { buckets: [], bucketLinks: [], bands, direct: bands },
+		groups: byGroup,
+	};
 }
 
 /** One Category's net spending. */
 interface CategorySpending {
 	category: LedgerCategoryMeta;
 	flow: Flow;
+}
+
+/** The Category Groups with spending, largest first, each with its Categories. */
+function groupSpending(
+	spending: CategorySpending[],
+	groupColor: (groupId: string) => string,
+): GroupSpending[] {
+	return groupBands(spending, groupColor)
+		.sort(byAmount)
+		.map((group) => ({
+			group,
+			categories: spending
+				.filter(({ category }) => category.groupId === group.groupId)
+				.map(({ category, flow }) => categoryBand(category, flow, group.color))
+				.sort(byAmount),
+		}));
+}
+
+function categoryBand(
+	category: LedgerCategoryMeta,
+	flow: Flow,
+	color: string,
+): Band {
+	return {
+		id: `category:${category.id}`,
+		label: category.name,
+		sublabel: category.groupName,
+		groupId: category.groupId,
+		amount: flow.amount,
+		color,
+		kind: "category",
+		transactionCount: flow.count,
+		drillDown: netSpending({ categoryIds: [category.id] }),
+	};
 }
 
 function groupBands(
@@ -406,7 +467,7 @@ function flexBucketUses(
 	spending: CategorySpending[],
 	bucketByCategory: Map<string, FlexBucket>,
 	groupColor: (groupId: string) => string,
-): Uses {
+): Omit<Uses, "direct"> {
 	const parts = FLEX_BUCKETS.flatMap((bucket) => {
 		const inBucket = spending.filter(
 			({ category }) => bucketByCategory.get(category.id) === bucket,
@@ -481,6 +542,25 @@ function bandLink(
 	};
 }
 
+/** A band's place in the drawing, its share taken of everything that flowed. */
+function placeBand(band: Band, column: number, pool: Band): CashFlowNode {
+	return { ...band, column, percentOfFlow: (band.amount / pool.amount) * 100 };
+}
+
+function groupBreakdown(
+	{ group, categories }: GroupSpending,
+	pool: Band,
+): CashFlowGroupBreakdown {
+	return {
+		group: placeBand(group, 2, pool),
+		categories: categories.map((category) => placeBand(category, 3, pool)),
+		links: [
+			bandLink(pool, group, group),
+			...categories.map((category) => bandLink(group, category, category)),
+		],
+	};
+}
+
 /**
  * Links every source to the pool, and the pool to every bucket and to every use
  * that no bucket feeds. Links are in the order of the bands they join.
@@ -494,11 +574,8 @@ function poolGraph(
 	const hasBuckets = buckets.length > 0;
 	const fed = new Set(bucketLinks.map(({ targetId }) => targetId));
 	const fromPool = [...buckets, ...bands.filter(({ id }) => !fed.has(id))];
-	const node = (column: number) => (band: Band) => ({
-		...band,
-		column,
-		percentOfFlow: (band.amount / pool.amount) * 100,
-	});
+	const node = (column: number) => (band: Band) =>
+		placeBand(band, column, pool);
 	return {
 		nodes: [
 			...sources.map(node(0)),
