@@ -2005,6 +2005,19 @@ export const PAYOFF_STRATEGY_LABELS: Record<PayoffStrategy, string> = {
 	snowball: "Snowball",
 };
 
+/** The ways to test a payoff idea on one loan in the **Loan Planner**. */
+export const LOAN_WHAT_IF_TABS = [
+	"extra_monthly",
+	"lump_sum",
+	"target_date",
+] as const;
+export type LoanWhatIfTab = (typeof LOAN_WHAT_IF_TABS)[number];
+export const LOAN_WHAT_IF_TAB_LABELS: Record<LoanWhatIfTab, string> = {
+	extra_monthly: "Extra Monthly",
+	lump_sum: "One-Time Lump Sum",
+	target_date: "Target Payoff Date",
+};
+
 /** Progress classification for a **Goal** projection. */
 export const GOAL_STATUSES = ["ahead", "on_track", "at_risk"] as const;
 export type GoalStatus = (typeof GOAL_STATUSES)[number];

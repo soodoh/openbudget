@@ -78,11 +78,13 @@ export async function renderPlanner({
 	await page.viewport(width, 900);
 	let current = accounts;
 	const patches: { url: string; body: unknown }[] = [];
+	const methods: string[] = [];
 	vi.stubGlobal(
 		"fetch",
 		vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
 			const url = String(input);
 			const method = init?.method ?? "GET";
+			methods.push(method);
 			if (url === ACCOUNTS_URL && method === "GET") {
 				return Response.json(current);
 			}
@@ -128,9 +130,15 @@ export async function renderPlanner({
 			</HideAmountsProvider>
 		</QueryClientProvider>,
 	);
-	return { patches };
+	return { patches, methods };
 }
 
 export const rail = () =>
 	page.getByRole("complementary", { name: "Loans list" });
 export const detail = () => page.getByRole("region", { name: "Loan Detail" });
+export const schedule = () =>
+	page.getByRole("table", { name: /^Amortization Schedule/ });
+export const rowTexts = () =>
+	Array.from(schedule().element().querySelectorAll("tbody tr"), (row) =>
+		Array.from(row.children, (cell) => cell.textContent),
+	);

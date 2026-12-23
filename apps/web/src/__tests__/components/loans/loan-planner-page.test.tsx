@@ -14,15 +14,10 @@ import {
 	makeLoan,
 	rail,
 	renderPlanner,
+	rowTexts,
+	schedule,
 	TERMS,
 } from "./loan-planner-harness";
-
-const schedule = () =>
-	page.getByRole("table", { name: /^Amortization Schedule/ });
-const rowTexts = () =>
-	Array.from(schedule().element().querySelectorAll("tbody tr"), (row) =>
-		Array.from(row.children, (cell) => cell.textContent),
-	);
 
 beforeEach(() => {
 	vi.useFakeTimers({ toFake: ["Date"] });

@@ -113,9 +113,10 @@ export const apiV1NetWorthReportSchema = apiV1Component(
 		),
 );
 
-/** The Budget's currency labels, which every report carries beside its amounts. */
-const reportDescription =
-	"Gives the same totals as the in-app report over the same dates with no filters.";
+const duePostingsDescription =
+	"Scheduled Transactions and loan interest that are due are posted by the server's scheduled tick or when the Budget is opened in the app, not by this request.";
+
+const reportDescription = `Gives the same totals as the in-app report over the same dates with no filters. ${duePostingsDescription}`;
 
 export const getSpendingReport = defineBudgetEndpoint(
 	{
@@ -189,8 +190,7 @@ export const getNetWorthReport = defineBudgetEndpoint(
 		path: "/budgets/{budgetId}/reports/net-worth",
 		operationId: "getNetWorthReport",
 		summary: "Net worth over time",
-		description:
-			"Assets, liabilities and net worth at the end of each month of a range. Balances follow the same rules as the in-app report with no filters. Every month has a month-end point, including the current one, for which the in-app report shows today's live balances instead.",
+		description: `Assets, liabilities and net worth at the end of each month of a range. Balances follow the same rules as the in-app report with no filters. Every month has a month-end point, including the current one, for which the in-app report shows today's live balances instead. ${duePostingsDescription}`,
 		tag: "Reports",
 		access: "read",
 		query: monthRangeQuery,

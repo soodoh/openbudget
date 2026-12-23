@@ -52,8 +52,9 @@ export function LoanPlannerPage({
 					)}
 				</div>
 				<p className="text-xs text-muted-foreground">
-					See when each Loan Account and card balance is paid off at its minimum
-					payment, and compare strategies for paying them off together.
+					See when each Loan Account and card balance is paid off, try paying
+					extra without changing your data, and compare strategies for paying
+					them off together.
 				</p>
 			</div>
 

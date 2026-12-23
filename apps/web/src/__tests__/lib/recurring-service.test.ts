@@ -2,7 +2,10 @@ import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 import * as schema from "@/db/schema";
 import type { CreateScheduledInput } from "@/lib/contracts/planning";
-import { canEnterOccurrence } from "@/lib/contracts/recurring";
+import {
+	canEnterOccurrence,
+	type RecurringOccurrenceDto,
+} from "@/lib/contracts/recurring";
 import { generateId } from "@/lib/id";
 import { CategoryService } from "@/lib/services/category-service";
 import { RecurringService } from "@/lib/services/recurring-service";
@@ -2908,6 +2911,146 @@ describe("RecurringService", () => {
 			).toThrow(expect.objectContaining({ status: 403 }));
 			expect(statuses(NOW)[0]).toEqual(["2026-03-02", "skipped", "skipped"]);
 			expect(nextDateOf(weekly)).toBe("2026-03-09");
+		});
+	});
+
+	describe("posted occurrences after an account change", () => {
+		const MARCH = "2026-03-03";
+
+		/** What the month and the history each resolve March's occurrence to. */
+		function marchResolutions(scheduleId: string) {
+			const view = ({ dueDate, resolution }: RecurringOccurrenceDto) => [
+				dueDate,
+				resolution?.via ?? null,
+				resolution?.transactionId ?? null,
+			];
+			return {
+				month: month()
+					.occurrences.filter((row) => row.scheduleId === scheduleId)
+					.map(view),
+				history: recurring
+					.getScheduleHistory("budget", scheduleId, NOW)
+					.map(view),
+			};
+		}
+
+		function resolvedBy(transactionId: string) {
+			const row = [MARCH, "schedule", transactionId];
+			return { month: [row], history: [row] };
+		}
+
+		/** Skip, Link and Enter Now all refuse March, writing nothing. */
+		function expectMarchLocked(scheduleId: string) {
+			const spare = ledgerRow({ date: MARCH, amount: -299 });
+			const before = db.select().from(schema.transaction).all();
+			const refusal = expect.objectContaining({
+				status: 409,
+				message: "Scheduled occurrence has already been posted",
+			});
+			expect(() =>
+				schedules.skipOccurrence("budget", scheduleId, MARCH),
+			).toThrow(refusal);
+			expect(() =>
+				schedules.linkOccurrence("budget", scheduleId, MARCH, spare, "editor"),
+			).toThrow(refusal);
+			expect(() =>
+				schedules.postOccurrence("budget", scheduleId, MARCH),
+			).toThrow(refusal);
+			expect(db.select().from(schema.transaction).all()).toEqual(before);
+		}
+
+		function post(scheduleId: string): string {
+			return schedules.postOccurrence("budget", scheduleId, MARCH)
+				.transactionId;
+		}
+
+		it.each(["active", "paused", "ended"] as const)(
+			"keeps a posted occurrence of a schedule moved to another account and then %s",
+			(status) => {
+				const bill = schedule({ nextDate: MARCH });
+				const posted = post(bill);
+				schedules.update("budget", bill, { accountId: "savings", status });
+
+				expect(marchResolutions(bill)).toEqual(resolvedBy(posted));
+				if (status === "active") expectMarchLocked(bill);
+			},
+		);
+
+		it("keeps a posted occurrence whose transaction moved to another account in the register", () => {
+			const bill = schedule({ nextDate: MARCH });
+			const posted = post(bill);
+			new TransactionService(db).update("budget", posted, {
+				accountId: "savings",
+			});
+
+			expect(marchResolutions(bill)).toEqual(resolvedBy(posted));
+			expectMarchLocked(bill);
+		});
+
+		it.each([
+			["swaps its accounts", "savings", "checking"],
+			["changes only its destination", "checking", "card"],
+			["moves both its accounts", "card", "savings"],
+		])(
+			"resolves a transfer to its primary transaction, never the counterpart, after the schedule %s",
+			(_change, accountId, transferAccountId) => {
+				db.insert(schema.financialAccount)
+					.values({
+						id: "card",
+						budgetId: "budget",
+						name: "Card",
+						type: "credit_card",
+					})
+					.run();
+				const transfer = schedule({
+					nextDate: MARCH,
+					payeeId: null,
+					transferAccountId: "savings",
+				});
+				const posted = post(transfer);
+				schedules.update("budget", transfer, { accountId, transferAccountId });
+
+				expect(marchResolutions(transfer)).toEqual(resolvedBy(posted));
+
+				// Hiding both sides leaves neither to resolve March; showing only the
+				// counterpart again must not bring it back.
+				db.update(schema.transaction).set({ isHidden: true }).run();
+				db.update(schema.transaction)
+					.set({ isHidden: false })
+					.where(eq(schema.transaction.transferTransactionId, posted))
+					.run();
+				expect(marchResolutions(transfer)).toEqual({
+					month: [[MARCH, null, null]],
+					history: [],
+				});
+			},
+		);
+
+		it("resolves a split transfer to its parent, never the counterpart, after the schedule moves to the counterpart's account", () => {
+			const split = schedule({
+				nextDate: MARCH,
+				splits: [
+					{ amount: -200, transferAccountId: "savings" },
+					{ amount: -99 },
+				],
+			});
+			const posted = post(split);
+			schedules.update("budget", split, {
+				accountId: "savings",
+				splits: [
+					{ amount: -200, transferAccountId: "checking" },
+					{ amount: -99 },
+				],
+			});
+
+			expect(marchResolutions(split)).toEqual(resolvedBy(posted));
+			expectMarchLocked(split);
+
+			db.update(schema.transaction)
+				.set({ isHidden: true })
+				.where(eq(schema.transaction.id, posted))
+				.run();
+			expect(marchResolutions(split).history).toEqual([]);
 		});
 	});
 

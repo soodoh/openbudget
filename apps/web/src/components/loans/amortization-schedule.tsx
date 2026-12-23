@@ -1,7 +1,13 @@
 import { useState } from "react";
 import { formatGoalMonth } from "@/components/goals/goal-projection-chart";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+	Card,
+	CardContent,
+	CardDescription,
+	CardHeader,
+	CardTitle,
+} from "@/components/ui/card";
 import { useFormatAmount } from "@/lib/hide-amounts";
 import type { AmortizationRow } from "@/lib/planning/loan-planner";
 
@@ -14,14 +20,19 @@ const COLUMNS = [
 	["endingBalance", "Ending Balance"],
 ] as const;
 
-/** A debt's payments month by month: the first year, or all of them. */
+/**
+ * A debt's payments month by month: the first year, or all of them. `plan` says
+ * which payments they are.
+ */
 export function AmortizationSchedule({
 	loanName,
 	schedule,
+	plan,
 	currency,
 	showEscrow,
 }: {
 	loanName: string;
+	plan: string;
 	schedule: readonly AmortizationRow[];
 	currency: string;
 	/** False for a debt that can't have escrow or fees. */
@@ -36,6 +47,9 @@ export function AmortizationSchedule({
 		<Card>
 			<CardHeader>
 				<CardTitle className="text-sm">Amortization Schedule</CardTitle>
+				<CardDescription data-testid="schedule-plan" className="text-xs">
+					{plan}
+				</CardDescription>
 			</CardHeader>
 			<CardContent className="space-y-3">
 				<div className="overflow-x-auto">
