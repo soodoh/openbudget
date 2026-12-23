@@ -113,7 +113,7 @@ export const apiV1NetWorthReportSchema = apiV1Component(
 		),
 );
 
-const duePostingsDescription =
+export const duePostingsDescription =
 	"Scheduled Transactions and loan interest that are due are posted by the server's scheduled tick or when the Budget is opened in the app, not by this request.";
 
 const reportDescription = `Gives the same totals as the in-app report over the same dates with no filters. ${duePostingsDescription}`;

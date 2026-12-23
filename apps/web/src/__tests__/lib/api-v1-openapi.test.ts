@@ -39,6 +39,7 @@ describe("/api/v1 OpenAPI document", () => {
 			"/budgets/{budgetId}/months/{month}",
 			"/budgets/{budgetId}/payees",
 			"/budgets/{budgetId}/payees/{payeeId}",
+			"/budgets/{budgetId}/reports/cash-flow",
 			"/budgets/{budgetId}/reports/income-expense",
 			"/budgets/{budgetId}/reports/net-worth",
 			"/budgets/{budgetId}/reports/spending",
