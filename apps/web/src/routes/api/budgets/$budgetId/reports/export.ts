@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { db } from "@/db";
-import { requireBudgetAccess } from "@/lib/auth-middleware";
+import { requireCaughtUpBudget } from "@/lib/caught-up-budget";
 import { parseReportExportParams } from "@/lib/contracts/report-export";
 import { parseReportGroupingParam } from "@/lib/contracts/report-grouping";
 import { respondWithReport } from "@/lib/report-route";
@@ -13,7 +13,7 @@ export const Route = createFileRoute("/api/budgets/$budgetId/reports/export")({
 	server: {
 		handlers: {
 			GET: async ({ request, params }) => {
-				const { user } = await requireBudgetAccess(
+				const { user } = await requireCaughtUpBudget(
 					request,
 					params.budgetId,
 					"viewer",
