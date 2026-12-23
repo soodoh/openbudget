@@ -58,6 +58,7 @@ import { forecastFreshStartHooks } from "./forecast-fresh-start";
 import { readAccountCarryOvers } from "./fresh-start-accounts";
 import { cloneGoals } from "./goal-fresh-start";
 import { saveLoanProfile } from "./loan-account-profile";
+import { savePairedCategory } from "./loan-category-pairing";
 import { requireWriteRole, ServiceError } from "./payee-service";
 import { cloneSavedReports } from "./saved-report-service";
 import { cloneTransactionRules } from "./transaction-rule-fresh-start";
@@ -704,6 +705,18 @@ export class BudgetService {
 						categoryName: cat.name,
 						groupName: sourceGroup.name,
 					});
+				}
+			}
+
+			// Only Zero-Based Mode pairs loans. The copied Targets already follow
+			// the loans' terms.
+			if (sourceMode === "zero_based" && targetMode === "zero_based") {
+				for (const { account, loan } of accounts) {
+					const accountId = accountIds.get(account.id);
+					const pairedCategoryId =
+						loan?.pairedCategoryId && categoryIds.get(loan.pairedCategoryId);
+					if (accountId && pairedCategoryId)
+						savePairedCategory(tx, accountId, pairedCategoryId);
 				}
 			}
 

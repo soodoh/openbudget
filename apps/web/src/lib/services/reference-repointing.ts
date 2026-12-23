@@ -17,6 +17,7 @@ import {
 	type ReportFilterIdField,
 	reportFiltersInput,
 } from "@/lib/contracts/report-filters";
+import { movePairings } from "@/lib/services/loan-category-pairing";
 import { PAYEE_FOREIGN_KEY_KINDS } from "@/lib/services/payee-references";
 import type { DbExecutor } from "@/lib/services/payee-service";
 import { mapRuleReferences } from "@/lib/transaction-rule-references";
@@ -81,6 +82,7 @@ function repointColumns(
 			.run();
 	}
 	repointLiabilityLinks(tx, replacedIds, survivorId);
+	movePairings(tx, replacedIds, survivorId);
 }
 
 function repointRules(
@@ -156,8 +158,8 @@ function repointSavedReports(
 
 /**
  * Points every reference in the Budget from the `replaced` rows to `survivorId`:
- * ledger, schedule and Goal liability foreign keys, Transaction Rules and Saved
- * Report filters. Rules and reports that name no replaced row are not written.
+ * ledger, schedule, Goal liability and loan pairing foreign keys, Transaction
+ * Rules and Saved Report filters. Rules and reports that name no replaced row are not written.
  *
  * Call inside the transaction that then deletes the replaced rows: the foreign
  * keys are ON DELETE SET NULL, so deleting first loses them. The caller checks

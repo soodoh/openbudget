@@ -12,11 +12,12 @@ import {
 import { AmortizationSchedule } from "./amortization-schedule";
 import { formatApr } from "./format-apr";
 import { LoanInterestCard } from "./loan-interest-card";
+import { LoanPairingFooter } from "./loan-pairing-footer";
 import { hasTerms, type PlannerLoan } from "./use-planner-loans";
 
 /**
  * One debt at its current terms: payoff, **Amortization Schedule** and, for a
- * **Loan Account**, interest and escrow. Give it the account ID as its `key`,
+ * **Loan Account**, interest, escrow and its **Paired Category**. Give it the account ID as its `key`,
  * so switching debts starts it over.
  */
 export function LoanDetail({
@@ -109,12 +110,20 @@ export function LoanDetail({
 			)}
 
 			{loan.kind === "loan" && (
-				<LoanInterestCard
-					budgetId={budgetId}
-					loan={loan}
-					currency={currency}
-					readOnly={readOnly}
-				/>
+				<>
+					<LoanInterestCard
+						budgetId={budgetId}
+						loan={loan}
+						currency={currency}
+						readOnly={readOnly}
+					/>
+					<LoanPairingFooter
+						budgetId={budgetId}
+						loan={loan}
+						currency={currency}
+						readOnly={readOnly}
+					/>
+				</>
 			)}
 		</div>
 	);

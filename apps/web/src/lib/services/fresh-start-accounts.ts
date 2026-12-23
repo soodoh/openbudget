@@ -29,6 +29,8 @@ export interface AccountCarryOver {
 	loan: {
 		terms: LoanTerms;
 		autoInterestEnabled: boolean;
+		/** The source's **Paired Category**, copied between Zero-Based Budgets. */
+		pairedCategoryId: string | null;
 		/** A **Bank Connection** syncs the source account. */
 		linked: boolean;
 	} | null;
@@ -76,6 +78,7 @@ export function readAccountCarryOvers(
 			ledgerBalance: sql<number>`coalesce(sum(${transaction.amount}), 0)`,
 			loanTerms: loanTermsColumns,
 			autoInterestEnabled: loanAccountProfile.autoInterestEnabled,
+			pairedCategoryId: loanAccountProfile.pairedCategoryId,
 			linkId: bankAccountLink.id,
 		})
 		.from(financialAccount)
@@ -93,7 +96,14 @@ export function readAccountCarryOvers(
 		.orderBy(asc(financialAccount.sortOrder), asc(financialAccount.id))
 		.all()
 		.map(
-			({ account, ledgerBalance, loanTerms, autoInterestEnabled, linkId }) =>
+			({
+				account,
+				ledgerBalance,
+				loanTerms,
+				autoInterestEnabled,
+				pairedCategoryId,
+				linkId,
+			}) =>
 				isHoldingsValuedAccount(account)
 					? {
 							account,
@@ -109,6 +119,7 @@ export function readAccountCarryOvers(
 									? {
 											terms: loanTerms,
 											autoInterestEnabled,
+											pairedCategoryId,
 											linked: linkId !== null,
 										}
 									: null,

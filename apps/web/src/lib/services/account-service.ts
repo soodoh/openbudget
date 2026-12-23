@@ -45,6 +45,12 @@ import type {
 	UpdateAccountInput,
 } from "@/lib/contracts/ledger";
 import {
+	type LoanPairing,
+	loanPairingModeRefusal,
+	loanPairingSchema,
+	pairedAccountRefusal,
+} from "@/lib/contracts/loan-pairing";
+import {
 	type CardTerms,
 	type CardTermsColumns,
 	cardTermsFromColumns,
@@ -70,6 +76,8 @@ import { createInvestmentValuationResolvers } from "@/lib/market-data/fx-cache";
 import type { FxRateRefresher } from "@/lib/market-data/fx-rate-service";
 import { createFxRateService } from "@/lib/market-data/fx-runtime";
 import { ruleReferenceIds } from "@/lib/transaction-rule-references";
+import { requireModeAllows } from "./budget-mode-guard";
+import { CategoryService, requireCategoryInBudget } from "./category-service";
 import { catchUpDuePostings } from "./due-postings";
 import {
 	deleteLoanProfile,
@@ -77,6 +85,11 @@ import {
 	readLoanProfile,
 	saveLoanProfile,
 } from "./loan-account-profile";
+import {
+	pairLoan,
+	savePairedCategory,
+	syncPairedTarget,
+} from "./loan-category-pairing";
 import { requireAttributionMember } from "./member-attribution";
 import {
 	type DbExecutor,
@@ -100,6 +113,7 @@ const accountFields = z.object({
 	attributedUserId: z.string().min(1).nullable().optional(),
 	loanTerms: loanTermsPatchSchema.optional(),
 	cardTerms: cardTermsSchema.nullable().optional(),
+	pairing: loanPairingSchema.nullable().optional(),
 });
 const createInput = accountFields.extend({
 	valuationMode: z.enum(INVESTMENT_VALUATION_MODES).optional(),
@@ -157,6 +171,7 @@ function accountSummaries(
 			linkedCategoryId: category.id,
 			loanTerms: loanTermsColumns,
 			autoInterestEnabled: loanAccountProfile.autoInterestEnabled,
+			pairedCategoryId: loanAccountProfile.pairedCategoryId,
 			cardAprBasisPoints: financialAccount.cardAprBasisPoints,
 			cardMinimumPayment: financialAccount.cardMinimumPayment,
 		})
@@ -451,6 +466,32 @@ function requireCardTermsAllowed(
 }
 
 /**
+ * Pairs an account, whose terms are saved, with an existing Category or one it
+ * creates. 422s in Forecast Mode, or when the account isn't an open loan.
+ */
+function applyLoanPairing(
+	tx: DbExecutor,
+	budgetId: string,
+	account: { id: string; type: AccountType; closed: boolean },
+	pairing: LoanPairing,
+): void {
+	requireModeAllows(tx, budgetId, loanPairingModeRefusal, {
+		createError: (message, status) => new ServiceError(status, message),
+	});
+	const refusal = pairedAccountRefusal(account.type, account.closed);
+	if (refusal) throw new ServiceError(422, refusal);
+	const { id: categoryId } =
+		"newCategory" in pairing
+			? new CategoryService(tx).createCategory(
+					budgetId,
+					pairing.newCategory.groupId,
+					{ name: pairing.newCategory.name },
+				)
+			: requireCategoryInBudget(tx, budgetId, pairing.categoryId);
+	pairLoan(tx, account.id, categoryId, pairing.targetAmount);
+}
+
+/**
  * Inserts an account at the end of the Budget's order inside the caller's
  * open DB transaction, with its Credit Card Payment category when a Zero-Based
  * Budget gets an on-budget credit card, and its profile, with auto-interest on
@@ -713,6 +754,13 @@ export class AccountService {
 				cardTerms: parsed.cardTerms,
 				today: budgetValuationDate(tx, budgetId, this.now()),
 			});
+			if (parsed.pairing)
+				applyLoanPairing(
+					tx,
+					budgetId,
+					{ id, type, closed: false },
+					parsed.pairing,
+				);
 			if (openingBalance !== 0) {
 				postSystemBalanceEntry(tx, budgetId, {
 					accountId: id,
@@ -829,6 +877,7 @@ export class AccountService {
 					loanTerms,
 					autoInterestEnabled,
 					cardTerms,
+					pairing,
 					...accountInput
 				} = input;
 				requireCardTermsAllowed(nextType, nextOnBudget, cardTerms ?? null);
@@ -892,6 +941,19 @@ export class AccountService {
 					});
 				} else if (loanProfile) {
 					deleteLoanProfile(tx, accountId);
+				}
+				const nextClosed = input.closed ?? current.closed;
+				if (pairing) {
+					applyLoanPairing(
+						tx,
+						budgetId,
+						{ id: accountId, type: nextType, closed: nextClosed },
+						pairing,
+					);
+				} else if (pairing === null || nextClosed) {
+					savePairedCategory(tx, accountId, null);
+				} else {
+					syncPairedTarget(tx, accountId);
 				}
 				// A closed account no longer syncs, so its Pending Transactions go.
 				if (input.closed && !current.closed) {

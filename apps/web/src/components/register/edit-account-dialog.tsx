@@ -39,12 +39,18 @@ import {
 	takesCardTerms,
 } from "@/lib/contracts/loans";
 import { useUpdateAccount } from "@/lib/hooks/use-accounts";
+import { useLoanPairingOptions } from "@/lib/hooks/use-loan-pairing";
 import { AccountNotesField } from "./account-notes-field";
 import {
 	CardTermsFields,
 	parseCardTermsDraft,
 	toCardTermsDraft,
 } from "./card-terms-fields";
+import {
+	LoanPairingFields,
+	parseLoanPairingDraft,
+	toLoanPairingDraft,
+} from "./loan-pairing-fields";
 import {
 	LoanTermsFields,
 	parseLoanTermsDraft,
@@ -105,6 +111,13 @@ export function EditAccountDialog({
 	const [termsDraft, setTermsDraft] = useState(
 		() => loanTerms && toLoanTermsDraft(loanTerms, currency),
 	);
+	const { pairedCategoryId } = account;
+	const pairing = useLoanPairingOptions(budgetId, account.id, {
+		enabled: open && loanTerms !== null && !account.closed,
+	});
+	const [pairingDraft, setPairingDraft] = useState(() =>
+		toLoanPairingDraft(pairedCategoryId),
+	);
 	const [autoInterest, setAutoInterest] = useState(account.autoInterestEnabled);
 	const [cardDraft, setCardDraft] = useState(() =>
 		toCardTermsDraft(cardTerms, currency),
@@ -126,6 +139,7 @@ export function EditAccountDialog({
 			setName(account.name);
 			setSubtype(account.type);
 			setTermsDraft(loanTerms && toLoanTermsDraft(loanTerms, currency));
+			setPairingDraft(toLoanPairingDraft(pairedCategoryId));
 			setAutoInterest(account.autoInterestEnabled);
 			setCardDraft(toCardTermsDraft(cardTerms, currency));
 			setNotes(account.notes ?? "");
@@ -140,6 +154,7 @@ export function EditAccountDialog({
 		account.notes,
 		account.attributedUserId,
 		loanTerms,
+		pairedCategoryId,
 		account.autoInterestEnabled,
 		cardTerms,
 		currency,
@@ -155,6 +170,18 @@ export function EditAccountDialog({
 		const terms = termsDraft && parseLoanTermsDraft(termsDraft, currency);
 		if (typeof terms === "string") {
 			setError(terms);
+			return;
+		}
+		const nextPairing =
+			terms &&
+			parseLoanPairingDraft(pairingDraft, {
+				pairedCategoryId,
+				minimumPayment: terms.minimumPayment,
+				options: pairing.options,
+				currency,
+			});
+		if (typeof nextPairing === "string") {
+			setError(nextPairing);
 			return;
 		}
 		const nextCardTerms = isCard
@@ -180,6 +207,7 @@ export function EditAccountDialog({
 					: {}),
 				...(subtype !== account.type ? { type: subtype } : {}),
 				...(changedTerms ? { loanTerms: changedTerms } : {}),
+				...(terms && nextPairing !== undefined ? { pairing: nextPairing } : {}),
 				...(sameCardTerms(cardTerms, nextCardTerms)
 					? {}
 					: { cardTerms: nextCardTerms }),
@@ -308,6 +336,20 @@ export function EditAccountDialog({
 							draft={termsDraft}
 							currency={currency}
 							onChange={(patch) => setTermsDraft({ ...termsDraft, ...patch })}
+						/>
+					)}
+
+					{pairing.available && (
+						<LoanPairingFields
+							idPrefix="edit-account"
+							draft={pairingDraft}
+							pairedCategoryId={pairedCategoryId}
+							options={pairing.options}
+							error={pairing.error}
+							currency={currency}
+							onChange={(patch) =>
+								setPairingDraft((current) => ({ ...current, ...patch }))
+							}
 						/>
 					)}
 

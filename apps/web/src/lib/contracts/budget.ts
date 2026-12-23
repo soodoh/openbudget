@@ -4,6 +4,7 @@ import {
 	type AvatarMode,
 	type BudgetMode,
 	type BudgetRole,
+	type CategoryGroupKind,
 	type CategoryPlanStatus,
 	type Day,
 	type FlexBucket,
@@ -102,6 +103,7 @@ export interface GridCategory {
 export interface GridGroup {
 	id: string;
 	name: string;
+	kind: CategoryGroupKind;
 	sortOrder: number;
 	isHidden: boolean;
 	assigned: Minor;

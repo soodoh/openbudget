@@ -474,6 +474,7 @@ const backupSchema = z.object({
 			autoInterestEnabled: z.boolean(),
 			interestStartsAfter: day.nullable(),
 			lastInterestPostedMonth: optionalMonth,
+			pairedCategoryId: id.nullable(),
 		}),
 	),
 	scheduledTransactions: z
@@ -639,6 +640,7 @@ function normalize(backup: Backup): NormalizedBudgetImport {
 				autoInterestEnabled,
 				interestStartsAfter,
 				lastInterestPostedMonth,
+				pairedCategoryId,
 				...loanTerms
 			}) => [
 				accountId,
@@ -649,6 +651,7 @@ function normalize(backup: Backup): NormalizedBudgetImport {
 						startsAfter: interestStartsAfter,
 						lastPostedMonth: lastInterestPostedMonth,
 					},
+					pairedCategoryRef: pairedCategoryId,
 				},
 			],
 		),
@@ -1286,6 +1289,23 @@ function upgradeFromVersion13(
 	return { ...record, formatVersion: 14 };
 }
 
+/**
+ * Reads a formatVersion 14 file as version 15. Version 15 adds each loan's
+ * Paired Category, which version 14 loans had none of.
+ */
+function upgradeFromVersion14(
+	record: Record<string, unknown>,
+): Record<string, unknown> {
+	return {
+		...record,
+		loanAccountProfiles: mapRows(record.loanAccountProfiles, (row) => ({
+			...row,
+			pairedCategoryId: null,
+		})),
+		formatVersion: 15,
+	};
+}
+
 type KnownRowIds = Record<RuleRowReferenceKind, ReadonlySet<string>>;
 
 function missingRowReferencesWarning(dead: readonly RuleReference[]): string {
@@ -1658,6 +1678,7 @@ export function parseOpenBudgetBackup(contents: string): MigrationParseResult {
 	if (formatVersion <= 11) upgraded = upgradeFromVersion11(upgraded);
 	if (formatVersion <= 12) upgraded = upgradeFromVersion12(upgraded);
 	if (formatVersion <= 13) upgraded = upgradeFromVersion13(upgraded);
+	if (formatVersion <= 14) upgraded = upgradeFromVersion14(upgraded);
 	const parsed = backupSchema.safeParse(upgraded);
 	if (!parsed.success)
 		return { ok: false, errors: [describeSchemaError(parsed.error)] };
@@ -1692,7 +1713,7 @@ export function parseOpenBudgetBackup(contents: string): MigrationParseResult {
 }
 
 /**
- * Restores an OpenBudget **Budget Backup**: `formatVersion` 2 to 14, written by
+ * Restores an OpenBudget **Budget Backup**: `formatVersion` 2 to 15, written by
  * `ExportService.exportBackup`, or an older unversioned export (OpenBudget 0.2
  * to 0.6). The restored Budget keeps the backup's own **Budget Mode**
  * (ADR-0001), except a v0.2.0 export, which is Zero-Based. Switching goes

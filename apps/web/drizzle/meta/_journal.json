@@ -456,6 +456,13 @@
       "when": 1797980684981,
       "tag": "0064_card_terms",
       "breakpoints": true
+    },
+    {
+      "idx": 65,
+      "version": "6",
+      "when": 1797984434960,
+      "tag": "0065_loan_category_pairing",
+      "breakpoints": true
     }
   ]
 }

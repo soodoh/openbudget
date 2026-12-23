@@ -35,6 +35,12 @@ import {
 	manualPriceRefusal,
 } from "@/lib/contracts/investments";
 import {
+	loanPairingModeRefusal,
+	pairedAccountRefusal,
+	pairedCategoryRefusal,
+	pairedTargetRefusal,
+} from "@/lib/contracts/loan-pairing";
+import {
 	cardTermsRefusal,
 	cardTermsSchema,
 	loanTermsRefusal,
@@ -562,6 +568,46 @@ export function validateNormalizedImport(
 				);
 			targetCategories.add(t.categoryRef);
 		}
+	const targetsByCategory = new Map(
+		data.targets.map((t) => [t.categoryRef, t]),
+	);
+	const pairedCategories = new Set<string>();
+	for (const {
+		name,
+		type,
+		closed,
+		loanTerms,
+		pairedCategoryRef = null,
+	} of data.accounts) {
+		if (pairedCategoryRef === null) continue;
+		const owner = `Account "${name}"'s Paired Category`;
+		requireRef(categories, pairedCategoryRef, owner, "Category");
+		if (pairedCategories.has(pairedCategoryRef))
+			fail(
+				`Two loans are paired with the same Category (${pairedCategoryRef}).`,
+			);
+		pairedCategories.add(pairedCategoryRef);
+		const cat = categories.get(pairedCategoryRef);
+		const group = cat && groups.get(cat.groupRef);
+		failRefusals(owner, [
+			loanPairingModeRefusal(mode),
+			pairedAccountRefusal(type, closed),
+			cat && group
+				? pairedCategoryRefusal({
+						groupKind: group.kind,
+						linkedAccountId: cat.linkedAccountRef,
+					})
+				: null,
+		]);
+		// Only Zero-Based Mode has the Target the pairing needs.
+		if (mode !== "zero_based" || !loanTerms) continue;
+		const pairedTarget = targetsByCategory.get(pairedCategoryRef);
+		if (!pairedTarget) fail(`${owner} has no Target.`);
+		else
+			failRefusals(owner, [
+				pairedTargetRefusal({ name, ...loanTerms }, pairedTarget),
+			]);
+	}
 	const snoozes = new Set<string>();
 	if (modeAllows(data.targetSnoozes, "zero_based", "Target Snoozes"))
 		for (const s of data.targetSnoozes) {

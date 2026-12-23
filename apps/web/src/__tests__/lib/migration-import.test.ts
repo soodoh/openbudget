@@ -3259,6 +3259,154 @@ describe("Migration Import: Scheduled Transactions and Account Balance Snapshots
 			});
 		});
 
+		describe("Paired Category", () => {
+			/** The worked example with a $400.00 loan paired with Groceries. */
+			function backUpPairedLoan() {
+				const source = seedWorkedExample(db, ownerId);
+				const group = new CategoryService(db).createGroup(source.budget.id, {
+					name: "Debt",
+				});
+				new AccountService(db).create(source.budget.id, {
+					name: "Car Loan",
+					type: "loan_auto",
+					loanTerms: { minimumPayment: 40_000, paymentDueDay: 15 },
+					pairing: {
+						newCategory: { groupId: group.id, name: "Car Payment" },
+						targetAmount: 45_000,
+					},
+				});
+				return JSON.parse(backupOf(source.budget.id));
+			}
+
+			type Rows = Record<string, unknown>[];
+			const editRows = (
+				backup: Record<string, unknown>,
+				section: string,
+				changes: Record<string, unknown>,
+				matches: (row: Record<string, unknown>) => boolean = () => true,
+			) => ({
+				...backup,
+				[section]: (backup[section] as Rows).map((row) =>
+					matches(row) ? { ...row, ...changes } : row,
+				),
+			});
+
+			async function restore(backup: Record<string, unknown>) {
+				const { id } = await service.commit(restorerId, {
+					source: SOURCE,
+					contents: JSON.stringify(backup),
+					name: "Restored",
+				});
+				const categoryId = new CategoryService(db)
+					.listCategories(id)
+					.find(({ name }) => name === "Car Payment")?.id;
+				const loan = new AccountService(db)
+					.list(id)
+					.find(({ name }) => name === "Car Loan");
+				return { categoryId, loan, id };
+			}
+
+			it("round-trips the pairing, which still holds the restored Target", async () => {
+				const { id, categoryId = "", loan } = await restore(backUpPairedLoan());
+
+				expect(loan?.pairedCategoryId).toBe(categoryId);
+				expect(() =>
+					new TargetService(db).delete(id, categoryId, "owner"),
+				).toThrow("Car Loan");
+			});
+
+			it("restores a formatVersion 14 backup unpaired, with its Target", async () => {
+				const v14 = backupAtVersion(backUpPairedLoan(), 14);
+				v14.loanAccountProfiles = (v14.loanAccountProfiles as Rows).map(
+					({ pairedCategoryId: _pairing, ...row }) => row,
+				);
+
+				const { id, categoryId, loan } = await restore(v14);
+
+				expect(loan?.pairedCategoryId).toBeNull();
+				expect(new TargetService(db).list(id)).toContainEqual(
+					expect.objectContaining({ categoryId, amount: 45_000 }),
+				);
+			});
+
+			it.each<[string, (backup: Record<string, unknown>) => unknown, string]>([
+				[
+					"in a Forecast Budget",
+					(backup) => ({
+						...backup,
+						budget: { ...(backup.budget as object), mode: "forecast" },
+					}),
+					"only available in Zero-Based Mode",
+				],
+				[
+					"with a missing Category",
+					(backup) =>
+						editRows(backup, "loanAccountProfiles", {
+							pairedCategoryId: "gone",
+						}),
+					"refers to a missing Category (gone)",
+				],
+				[
+					"on a closed loan",
+					(backup) =>
+						editRows(
+							backup,
+							"accounts",
+							{ closed: true },
+							({ name }) => name === "Car Loan",
+						),
+					"A closed loan can't be paired",
+				],
+				[
+					"whose Target is below the minimum",
+					(backup) =>
+						editRows(backup, "loanAccountProfiles", { minimumPayment: 45_001 }),
+					"can't be less than the loan's minimum payment",
+				],
+				[
+					"without a Target",
+					(backup) => ({ ...backup, targets: [], targetSnoozes: [] }),
+					"has no Target",
+				],
+				[
+					"with a Credit Card Payment Category",
+					(backup) =>
+						editRows(backup, "loanAccountProfiles", {
+							pairedCategoryId: (backup.categories as Rows).find(
+								({ linkedAccountId }) => linkedAccountId !== null,
+							)?.id,
+						}),
+					"A Credit Card Payment Category can't be paired",
+				],
+				[
+					"shared by two loans",
+					(backup) => {
+						const [profile] = backup.loanAccountProfiles as Rows;
+						const loan = (backup.accounts as Rows).find(
+							({ name }) => name === "Car Loan",
+						);
+						return {
+							...backup,
+							accounts: [
+								...(backup.accounts as Rows),
+								{ ...loan, id: "van", name: "Van" },
+							],
+							loanAccountProfiles: [profile, { ...profile, accountId: "van" }],
+						};
+					},
+					"Two loans are paired with the same Category",
+				],
+			])("refuses a pairing %s", async (_case, damage, message) => {
+				const preview = await service.preview({
+					source: SOURCE,
+					contents: JSON.stringify(damage(backUpPairedLoan())),
+				});
+
+				expect(preview.canCommit).toBe(false);
+				expect(preview.errors.join(" ")).toContain(message);
+			});
+		});
+
 		describe("credit card terms", () => {
 			const CARD_TERMS = { aprBasisPoints: 1999, minimumPayment: 12_000 };
 

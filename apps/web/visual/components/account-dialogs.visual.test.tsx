@@ -7,6 +7,7 @@ import { ReconcileDialog } from "@/components/register/reconcile-dialog";
 import type { GridData } from "@/lib/contracts/budget";
 import type { AccountSummary } from "@/lib/contracts/ledger";
 import { makeAccount } from "../../src/__tests__/account-fixture";
+import { pairingResponses } from "../../src/__tests__/loan-pairing-fixture";
 import { captureVisual } from "../capture";
 import {
 	freezeVisualDate,
@@ -31,11 +32,23 @@ const SHORT_VIEWPORTS = {
 	phone: { width: 390, height: 640 },
 } as const;
 
-/** Tall enough for a Loan Account's terms without scrolling. */
+/** Tall enough for a Loan Account's terms and pairing without scrolling. */
 const TALL_VIEWPORTS = {
-	desktop: { width: 1280, height: 1100 },
-	phone: { width: 390, height: 1400 },
+	desktop: { width: 1280, height: 1300 },
+	phone: { width: 390, height: 1700 },
 } as const;
+
+/** Answers what a Loan Account's pairing reads, with `account` in the Budget. */
+function stubPairingApi(account?: AccountSummary) {
+	const responses = pairingResponses("budget-1", { carTarget: 250_000 });
+	stubVisualApi((url) =>
+		url === "/api/budgets/budget-1/accounts"
+			? account
+				? [account]
+				: []
+			: responses[url.split("?")[0]],
+	);
+}
 
 /** Scrolls a capped-height dialog to its footer. */
 async function scrollToEnd(dialog: Element) {
@@ -72,10 +85,14 @@ describe.each(VIEWPORTS)("account dialogs on %s", (viewport) => {
 	});
 
 	it("renders Add Account for a loan", async () => {
+		stubPairingApi();
 		const dialog = await openAddAccount(
 			{ defaultType: "loan_mortgage" },
 			TALL_VIEWPORTS[viewport],
 		);
+		await expect
+			.element(dialog.getByRole("combobox", { name: "Category" }))
+			.toBeVisible();
 
 		await captureVisual(dialog, `add-account-loan-${viewport}`);
 	});
@@ -132,21 +149,24 @@ describe.each(VIEWPORTS)("account dialogs on %s", (viewport) => {
 	});
 
 	it("renders Edit Account for a loan", async () => {
-		const dialog = await openEditAccount(
-			makeAccount({
-				name: "Home Mortgage",
-				type: "loan_mortgage",
-				onBudget: false,
-				loanTerms: {
-					aprBasisPoints: 625,
-					minimumPayment: 218_000,
-					monthlyEscrowFees: 42_000,
-					paymentDueDay: 17,
-				},
-				autoInterestEnabled: true,
-			}),
-			TALL_VIEWPORTS[viewport],
-		);
+		const mortgage = makeAccount({
+			name: "Home Mortgage",
+			type: "loan_mortgage",
+			onBudget: false,
+			loanTerms: {
+				aprBasisPoints: 625,
+				minimumPayment: 218_000,
+				monthlyEscrowFees: 42_000,
+				paymentDueDay: 17,
+			},
+			autoInterestEnabled: true,
+			pairedCategoryId: "car-payment",
+		});
+		stubPairingApi(mortgage);
+		const dialog = await openEditAccount(mortgage, TALL_VIEWPORTS[viewport]);
+		await expect
+			.element(dialog.getByRole("combobox", { name: "Category" }))
+			.toMatchTextContent("Car Payment");
 
 		await captureVisual(dialog, `edit-account-loan-${viewport}`);
 	});
@@ -306,6 +326,7 @@ const gridData: GridData = {
 		{
 			id: "group",
 			name: "Essentials",
+			kind: "expense",
 			sortOrder: 0,
 			isHidden: false,
 			assigned: 75000,
