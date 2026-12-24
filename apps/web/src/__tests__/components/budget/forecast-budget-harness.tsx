@@ -72,6 +72,10 @@ export interface ForecastHarnessOptions {
 	hiddenGiftPlanned?: Minor;
 	hiddenGiftBucket?: FlexBucket;
 	hiddenGiftRolloverStartMonth?: Month;
+	/** Groceries' Flex Bucket before the test starts (default `flex`). */
+	groceriesBucket?: FlexBucket;
+	/** Seeds Rent with Rollover already on from the current month. */
+	rentRolloverStartBalance?: Minor;
 	transactions?: Array<TransactionDto & { onBudget?: boolean }>;
 	transactionPageSize?: number;
 	onBeforeCalendarResponse?: (year: number) => Promise<void>;
@@ -145,7 +149,7 @@ export function stubForecastBudgetApi(options: ForecastHarnessOptions = {}) {
 					groupId: "grp-everyday",
 					name: "Groceries",
 					isHidden: false,
-					flexBucket: "flex",
+					flexBucket: options.groceriesBucket ?? "flex",
 				},
 				{
 					id: "cat-coffee",
@@ -231,6 +235,20 @@ export function stubForecastBudgetApi(options: ForecastHarnessOptions = {}) {
 				earlierPeriods: [],
 			},
 		],
+		...(options.rentRolloverStartBalance !== undefined
+			? ([
+					[
+						"category:cat-rent",
+						{
+							enabled: true,
+							startMonth: currentMonth,
+							startBalance: options.rentRolloverStartBalance,
+							disabledFromMonth: null,
+							earlierPeriods: [],
+						},
+					],
+				] satisfies [string, RolloverSettings][])
+			: []),
 		...(options.hiddenGiftRolloverStartMonth
 			? ([
 					[
@@ -246,10 +264,7 @@ export function stubForecastBudgetApi(options: ForecastHarnessOptions = {}) {
 				] satisfies [string, RolloverSettings][])
 			: []),
 	]);
-	const configuredRollovers = new Set<string>([
-		"category:cat-insurance",
-		...(options.hiddenGiftRolloverStartMonth ? ["category:cat-gifts"] : []),
-	]);
+	const configuredRollovers = new Set<string>(rolloverSettings.keys());
 	const moves: RolloverMove[] = [];
 	const resets = new Map<string, { month: Month; balance: Minor }[]>();
 
