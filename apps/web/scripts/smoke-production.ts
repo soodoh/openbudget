@@ -33,6 +33,8 @@ type BudgetDetails = Pick<BudgetSummary, "id" | "name" | "currency">;
 type Session = { user: { email: string } };
 
 const month = "2026-11";
+// Below Docker's default 10 s stop timeout, above srvx's 5 s graceful timeout.
+const SHUTDOWN_TIMEOUT_MS = 8_000;
 const hideAmountsPath = "/api/settings/hide-amounts";
 
 const differentiateWithoutColorPath =
@@ -64,8 +66,13 @@ async function secretFile(name: string, value: string): Promise<string> {
 // Never let the developer's own instance settings or secrets reach the server.
 const INSTANCE_ENV =
 	/^(OPENBUDGET_|BETTER_AUTH_|AUTH_SECRET$|DATABASE_URL$|GOOGLE_CLIENT_|GITHUB_CLIENT_|BANK_SYNC_|SYNC_SCHEDULER_|SCHEDULED_TRANSACTION_)/;
+// srvx skips graceful shutdown when CI or TEST is set, and the shutdown check
+// must run the path an operator's server takes.
+const SHUTDOWN_SKIP_ENV = /^(CI|TEST)$/;
 const inheritedEnv = Object.fromEntries(
-	Object.entries(process.env).filter(([name]) => !INSTANCE_ENV.test(name)),
+	Object.entries(process.env).filter(
+		([name]) => !INSTANCE_ENV.test(name) && !SHUTDOWN_SKIP_ENV.test(name),
+	),
 );
 const server = Bun.spawn(["bun", "scripts/start.ts"], {
 	cwd: new URL("..", import.meta.url).pathname,
@@ -1086,6 +1093,22 @@ async function checkStandardBudget(
 	);
 }
 
+/** As `docker compose stop` does: SIGTERM, then the server must exit by itself. */
+async function checkShutdown() {
+	const deadline = setTimeout(
+		() => server.kill("SIGKILL"),
+		SHUTDOWN_TIMEOUT_MS,
+	);
+	server.kill("SIGTERM");
+	const exitCode = await server.exited;
+	clearTimeout(deadline);
+	assert.equal(
+		exitCode,
+		0,
+		`Production server did not exit with code 0 within ${SHUTDOWN_TIMEOUT_MS} ms of SIGTERM (exit code ${exitCode}, signal ${server.signalCode})`,
+	);
+}
+
 try {
 	let ready = false;
 	for (let attempt = 0; attempt < 100; attempt++) {
@@ -1263,11 +1286,14 @@ try {
 	await importer("/api/auth/sign-out", "POST", {});
 	await importer("/api/auth/sign-in/email", "POST", importerAccount);
 	await checkMonarchImport(importer);
+	await checkShutdown();
 	console.log(
-		"Production smoke passed: SSR, auth, budget CRUD, templates, categories, money movement, credit cards, planning, scheduled auto-posting, CSV imports, the Monarch Migration Import, Reports, exports, settings, Hide Amounts, Differentiate Without Color, Focused Views, Starred Accounts, sharing, access isolation, Fresh Start, and Personal Access Tokens.",
+		"Production smoke passed: SSR, auth, budget CRUD, templates, categories, money movement, credit cards, planning, scheduled auto-posting, CSV imports, the Monarch Migration Import, Reports, exports, settings, Hide Amounts, Differentiate Without Color, Focused Views, Starred Accounts, sharing, access isolation, Fresh Start, Personal Access Tokens, and graceful shutdown.",
 	);
 } finally {
-	server.kill();
+	// Still running only if an assertion failed. SIGKILL, so a hung server cannot
+	// block the check and hide that error.
+	server.kill("SIGKILL");
 	await server.exited;
 	await rm(directory, { recursive: true, force: true });
 }

@@ -75,7 +75,9 @@ cd apps/web && bun run test:run <file> --silent=false
   `toMatchTextContent` for substring matching (`toHaveTextContent` matches exactly).
 - **Production smoke check:** `bun run test:smoke` builds the application and
   checks SSR, APIs, and health probes against a disposable database and
-  generated secret files, starting it through `scripts/start.ts`. It is
+  generated secret files, starting it through `scripts/start.ts`. It ends by
+  sending the server SIGTERM and requires exit code 0 within 8 s. It starts the
+  server without `CI` and `TEST`, which would skip graceful shutdown. It is
   separate from Vitest. The build logs at `warn` level, and
   `bun run check:agent` runs this check last.
   Use this seam for behavior that depends on real sessions, persisted user
