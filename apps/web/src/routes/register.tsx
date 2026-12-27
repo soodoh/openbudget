@@ -1,6 +1,7 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 
+import { SocialLogin } from "@/components/auth/social-login";
 import { Button } from "@/components/ui/button";
 import {
 	Card,
@@ -12,19 +13,21 @@ import {
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Separator } from "@/components/ui/separator";
 import { authClient } from "@/lib/auth-client";
+import { getEnabledSocialProviders } from "@/lib/social-providers-fn";
 
 export const Route = createFileRoute("/register")({
 	validateSearch: (search: Record<string, unknown>): { invite?: string } =>
 		// A Shareable Invite Link token to spend once signed in.
 		typeof search.invite === "string" ? { invite: search.invite } : {},
+	loader: async () => getEnabledSocialProviders(),
 	component: RegisterPage,
 });
 
 function RegisterPage(): React.ReactElement {
 	const navigate = useNavigate();
 	const { invite } = Route.useSearch();
+	const socialProviders = Route.useLoaderData();
 	const [name, setName] = useState("");
 	const [email, setEmail] = useState("");
 	const [password, setPassword] = useState("");
@@ -54,16 +57,6 @@ function RegisterPage(): React.ReactElement {
 		await (invite
 			? navigate({ to: "/invite/$token", params: { token: invite } })
 			: navigate({ to: "/" }));
-	}
-
-	async function handleSocialLogin(
-		provider: "google" | "github",
-	): Promise<void> {
-		setError("");
-		await authClient.signIn.social({
-			provider,
-			callbackURL: invite ? `/invite/${encodeURIComponent(invite)}` : "/",
-		});
 	}
 
 	return (
@@ -117,25 +110,11 @@ function RegisterPage(): React.ReactElement {
 							{loading ? "Creating account..." : "Create account"}
 						</Button>
 					</form>
-					<div className="flex items-center gap-3">
-						<Separator className="flex-1" />
-						<span className="text-xs text-muted-foreground">OR</span>
-						<Separator className="flex-1" />
-					</div>
-					<div className="flex flex-col gap-2">
-						<Button
-							variant="outline"
-							onClick={async () => handleSocialLogin("google")}
-						>
-							Continue with Google
-						</Button>
-						<Button
-							variant="outline"
-							onClick={async () => handleSocialLogin("github")}
-						>
-							Continue with GitHub
-						</Button>
-					</div>
+					<SocialLogin
+						providers={socialProviders}
+						callbackURL={invite ? `/invite/${encodeURIComponent(invite)}` : "/"}
+						onError={setError}
+					/>
 				</CardContent>
 				<CardFooter className="justify-center">
 					<p className="text-sm text-muted-foreground">
