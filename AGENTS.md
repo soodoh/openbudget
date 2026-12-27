@@ -40,7 +40,7 @@ For committed work, say whether it is local-only, pushed to a branch, or in a PR
 
 ### Workflow scripts
 
-- Reviewing a committed range: run `scripts/review-diff.sh <base> [head]` (head defaults to `HEAD`) to materialize `stat.txt`, `index.txt`, `prod.diff`, and `tests.diff`.
+- Reviewing a committed range: run `scripts/review-diff.sh <base> [head]` (head defaults to `HEAD`) to materialize `stat.txt`, `index.txt`, `prod.diff`, `tests.diff`, and `lockfile.txt` (`bun.lock` package version changes).
 - Resequencing a Drizzle migration after merging an updated base branch: run `scripts/resequence-drizzle-migration.sh <base-ref> <migration-name>`.
 
 ### Instance configuration
