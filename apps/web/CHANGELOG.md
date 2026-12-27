@@ -1,5 +1,11 @@
 # web
 
+## 0.81.5
+
+### Patch Changes
+
+- 1d7c6d3: Offer Google and GitHub sign-in only when the instance has them configured, and show an error when a social sign-in fails to start.
+
 ## 0.81.4
 
 ### Patch Changes
