@@ -41,14 +41,18 @@ function RegisterPage(): React.ReactElement {
 		setError("");
 		setLoading(true);
 
-		const { error: signUpError } = await authClient.signUp.email({
-			email,
-			password,
-			name,
-		});
+		const fallback = "Registration failed. Please try again.";
+		// The client rejects, rather than returning an error, when `fetch` fails.
+		const { error: signUpError } = await authClient.signUp
+			.email({
+				email,
+				password,
+				name,
+			})
+			.catch(() => ({ error: { message: fallback } }));
 
 		if (signUpError) {
-			setError(signUpError.message ?? "Registration failed. Please try again.");
+			setError(signUpError.message ?? fallback);
 			setLoading(false);
 			return;
 		}
