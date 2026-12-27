@@ -124,3 +124,35 @@ describe.each(["/login", "/register"])("social sign-in on %s", (path) => {
 		expect(fetchStub).toHaveBeenCalledOnce();
 	});
 });
+
+describe.each([
+	{
+		path: "/login",
+		fields: ["Email", "Password"],
+		submit: "Sign in",
+		fallback: "Login failed. Please try again.",
+	},
+	{
+		path: "/register",
+		fields: ["Name", "Email", "Password"],
+		submit: "Create account",
+		fallback: "Registration failed. Please try again.",
+	},
+])("email form on $path", ({ path, fields, submit, fallback }) => {
+	it("shows a fallback and can be retried when the request never completes", async () => {
+		fetchStub.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+		await renderPage(path, {});
+		for (const field of fields) {
+			await page
+				.getByLabelText(field)
+				.fill(field === "Email" ? "ada@example.com" : "correct-horse");
+		}
+		const submitButton = page.getByRole("button", { name: submit });
+
+		await submitButton.click();
+
+		await expect.element(page.getByText(fallback)).toBeVisible();
+		await expect.element(submitButton).toBeEnabled();
+		expect(fetchStub).toHaveBeenCalledOnce();
+	});
+});

@@ -40,13 +40,17 @@ function LoginPage(): React.ReactElement {
 		setError("");
 		setLoading(true);
 
-		const { error: signInError } = await authClient.signIn.email({
-			email,
-			password,
-		});
+		const fallback = "Login failed. Please try again.";
+		// The client rejects, rather than returning an error, when `fetch` fails.
+		const { error: signInError } = await authClient.signIn
+			.email({
+				email,
+				password,
+			})
+			.catch(() => ({ error: { message: fallback } }));
 
 		if (signInError) {
-			setError(signInError.message ?? "Login failed. Please try again.");
+			setError(signInError.message ?? fallback);
 			setLoading(false);
 			return;
 		}
