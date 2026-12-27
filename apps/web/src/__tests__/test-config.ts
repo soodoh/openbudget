@@ -21,6 +21,8 @@ export interface TestConfigOverrides {
 	apiCorsOrigins?: readonly string[];
 	frankfurterBaseUrl?: string;
 	dataDir?: string;
+	google?: TestOAuthProvider;
+	github?: TestOAuthProvider;
 	attachments?: Pick<
 		Partial<AttachmentConfig>,
 		| "maxBytes"
@@ -29,6 +31,12 @@ export interface TestConfigOverrides {
 		| "orphanSweepGraceMs"
 	> &
 		(AttachmentStorageConfig | { storageDriver?: undefined });
+}
+
+/** A configured sign-in provider: both halves, as `loadConfig` requires. */
+interface TestOAuthProvider {
+	clientId: string;
+	clientSecret: string;
 }
 
 /** An instance configuration built in memory: no env, no secret files. */
@@ -42,8 +50,8 @@ export function testConfig(overrides: TestConfigOverrides = {}): AppConfig {
 		origin: "http://localhost:3000",
 		dataDir: overrides.dataDir ?? "/tmp/openbudget-test",
 		databasePath: ":memory:",
-		google: null,
-		github: null,
+		google: overrides.google ? { clientId: overrides.google.clientId } : null,
+		github: overrides.github ? { clientId: overrides.github.clientId } : null,
 		syncSchedulerEnabled: overrides.syncSchedulerEnabled ?? true,
 		scheduledTransactionTickIntervalMs: 0,
 		apiRateLimitPerMin: overrides.apiRateLimitPerMin ?? 300,
@@ -65,8 +73,8 @@ export function testConfig(overrides: TestConfigOverrides = {}): AppConfig {
 		},
 		secrets: createSecretStore({
 			betterAuthSecret: "test-better-auth-secret-0123456789abcdef",
-			googleClientSecret: null,
-			githubClientSecret: null,
+			googleClientSecret: overrides.google?.clientSecret ?? null,
+			githubClientSecret: overrides.github?.clientSecret ?? null,
 			encryptionKey: overrides.encryptionKey ?? null,
 			previousEncryptionKeys: overrides.previousEncryptionKeys ?? [],
 			bankSyncCronSecret: overrides.bankSyncCronSecret ?? null,
